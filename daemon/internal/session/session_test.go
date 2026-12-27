@@ -395,6 +395,60 @@ func TestBuildEnv(t *testing.T) {
 	if runtime.GOOS != "windows" && got["TERM"] != "xterm-256color" {
 		t.Fatalf("TERM = %q", got["TERM"])
 	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if got["LC_CTYPE"] != utf8Locale {
+		t.Errorf("without a locale, LC_CTYPE = %q", got["LC_CTYPE"])
+	}
+	for _, entry := range []string{"LANG=ko_KR.UTF-8", "LC_ALL=C"} {
+		if env := buildEnv([]string{"LC_CTYPE=", entry}); slices.Contains(env, "LC_CTYPE="+utf8Locale) {
+			t.Errorf("%s was overruled: %q", entry, env)
+		}
+	}
+	if env := buildEnv(nil, map[string]string{"LANG": "ja_JP.eucJP"}); slices.Contains(env, "LC_CTYPE="+utf8Locale) {
+		t.Errorf("a client's LANG was overruled: %q", env)
+	}
+}
+
+// environment notes what it is asked for, and finds a program when it is
+// told to look again.
+type environment struct {
+	touched, updated int
+	found            string
+}
+
+func (e *environment) Touch() { e.touched++ }
+func (e *environment) Update() {
+	e.updated++
+	os.Setenv("PATH", e.found+string(filepath.ListSeparator)+os.Getenv("PATH"))
+}
+
+func TestProgramInstalledAMomentAgo(t *testing.T) {
+	t.Setenv("PATH", os.Getenv("PATH")) // puts it back in the end
+	m, _ := newManager(t)
+	dir, name := t.TempDir(), "worky-new-tool"
+	if runtime.GOOS == "windows" {
+		name += ".bat"
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho hi\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := &environment{found: dir}
+	m.SetEnvironment(env)
+	startHelper(t, m, ptytest.Echo)
+	if env.touched != 1 || env.updated != 0 {
+		t.Errorf("for a program that is there: %+v", env)
+	}
+	if _, perr := m.Create(protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{"worky-new-tool"}}); perr != nil {
+		t.Errorf("a program installed a moment ago: %v", perr)
+	}
+	if env.updated != 1 {
+		t.Errorf("looked %d times", env.updated)
+	}
+	if _, perr := m.Create(protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{"no-such-tool"}}); perr == nil || perr.Code != protocol.ErrSpawnFailed {
+		t.Errorf("a program that is not there at all: %v", perr)
+	}
 }
 
 func TestCloseLetsTheProgramFinish(t *testing.T) {

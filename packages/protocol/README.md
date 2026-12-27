@@ -195,9 +195,10 @@ character as that worktree's entry in its project has it. It is `null` when
 | `session.close` | `{ sessionId }` | `{}` |
 
 - `session.create` without `command` runs the user's default shell. `cwd` is
-  an absolute path. `command` is an argument vector, not a shell string. `env` is added to the daemon's
-  environment. `cols` and `rows` are the starting size. A new session has no
-  size owner.
+  an absolute path. `command` is an argument vector, not a shell string. `env`
+  is added to the environment a terminal would have that the daemon's user
+  opened at that moment. `cols` and `rows` are the starting size. A new session
+  has no size owner.
 - `session.restart` runs an exited session's command again, with the same
   directory and environment, or runs `command` in its place from then on. It
   is an `invalid_request` while the process is running. Clients stay attached:

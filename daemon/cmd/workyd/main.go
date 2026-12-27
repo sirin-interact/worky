@@ -31,6 +31,7 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/session"
 	"github.com/sirin-interact/worky/daemon/internal/share"
 	"github.com/sirin-interact/worky/daemon/internal/termlog"
+	"github.com/sirin-interact/worky/daemon/internal/userenv"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
 )
 
@@ -46,6 +47,13 @@ const (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == userenv.PrintCommand {
+		// What the daemon has the user's shell run. See package userenv.
+		if err := userenv.Print(); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "report" {
 		if err := report(os.Args[2:], os.Stdin); err != nil {
 			fmt.Fprintln(os.Stderr, "workyd report:", err)
@@ -174,6 +182,10 @@ func run() error {
 		return err
 	}
 	defer lock.Release()
+	// Before anything is run, git included. A client that connects meanwhile
+	// waits.
+	environment := userenv.New()
+	environment.Update()
 	watcher, err := watch.New()
 	if err != nil {
 		return fmt.Errorf("watch files: %w", err)
@@ -189,6 +201,7 @@ func run() error {
 		return fmt.Errorf("load sessions: %w", err)
 	}
 	defer sessions.Shutdown()
+	sessions.SetEnvironment(environment)
 	if executable, err := os.Executable(); err == nil {
 		sessions.SetReporting(reportURL(ln.Addr()), executable)
 	}

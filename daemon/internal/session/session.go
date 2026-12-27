@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/termlog"
+	"github.com/sirin-interact/worky/daemon/internal/userenv"
 )
 
 const (
@@ -82,6 +84,17 @@ type Manager struct {
 	onTitle    func(worktree, title string)
 	reportURL  string
 	executable string
+	env        Environment
+}
+
+// Environment sees to the environment that programs inherit from this
+// process.
+type Environment interface {
+	// Touch is called before a program is started.
+	Touch()
+	// Update is called when a program was not found. It may have been
+	// installed a moment ago.
+	Update()
 }
 
 // NewManager returns a Manager with no sessions. logOptions sets how much
@@ -161,6 +174,13 @@ func (m *Manager) SetReporting(url, executable string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reportURL, m.executable = url, executable
+}
+
+// SetEnvironment sets what sees to the environment of the programs.
+func (m *Manager) SetEnvironment(env Environment) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.env = env
 }
 
 // place returns the worktree a directory is in. The caller holds placeMu.
@@ -385,11 +405,21 @@ func (m *Manager) launch(sp spec, cols, rows int) (run *process, argv []string, 
 	if info, err := os.Stat(sp.cwd); err != nil || !info.IsDir() {
 		return nil, nil, protocolError(protocol.ErrInvalidRequest, "cwd %q is not a directory", sp.cwd)
 	}
+	m.mu.Lock()
+	env := m.env
+	m.mu.Unlock()
+	if env != nil {
+		env.Touch()
+	}
 	argv = sp.command
 	if len(argv) == 0 {
 		argv = defaultShell()
 	}
 	path, err := exec.LookPath(commandPath(argv[0], sp.cwd))
+	if errors.Is(err, exec.ErrNotFound) && env != nil {
+		env.Update()
+		path, err = exec.LookPath(commandPath(argv[0], sp.cwd))
+	}
 	if err != nil {
 		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
 	}
@@ -914,16 +944,12 @@ func defaultShell() []string {
 				return []string{name}
 			}
 		}
-		if comspec := os.Getenv("COMSPEC"); comspec != "" {
-			return []string{comspec}
-		}
-		return []string{"cmd.exe"}
 	}
-	if shell := os.Getenv("SHELL"); shell != "" {
-		return []string{shell}
-	}
-	return []string{"/bin/sh"}
+	return []string{userenv.Shell()}
 }
+
+// utf8Locale is the name of a UTF-8 locale that is always there.
+var utf8Locale = map[bool]string{true: "UTF-8", false: "C.UTF-8"}[runtime.GOOS == "darwin"]
 
 // buildEnv returns base with each of extra applied on top, one entry per
 // variable. Off Windows it also describes the terminal the clients emulate.
@@ -958,6 +984,14 @@ func buildEnv(base []string, extra ...map[string]string) []string {
 		for key, value := range vars {
 			set(key, value)
 		}
+	}
+	// Without one of these, programs take text for ASCII. A terminal sets
+	// them where the system does not.
+	if runtime.GOOS != "windows" && !slices.ContainsFunc([]string{"LC_ALL", "LC_CTYPE", "LANG"}, func(name string) bool {
+		i, ok := index[name]
+		return ok && env[i] != name+"="
+	}) {
+		set("LC_CTYPE", utf8Locale)
 	}
 	return env
 }
