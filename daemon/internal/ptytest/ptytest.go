@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -22,9 +23,12 @@ const (
 	// AskDeviceAttributes sends a primary device attributes query, then
 	// behaves like Echo.
 	AskDeviceAttributes = "ask-da"
+	// PrintReport prints report:<URL>, with the URL it was given to report
+	// to, then behaves like Echo.
+	PrintReport = "print-report"
 )
 
-// In either mode the input line FloodLine makes the helper print at least
+// In every mode the input line FloodLine makes the helper print at least
 // FloodSize bytes and then a line holding FloodDone.
 const (
 	FloodLine = "flood"
@@ -39,6 +43,10 @@ const (
 	LastWords     = "last-words"
 )
 
+// An input line that starts with TitlePrefix makes the helper set the window
+// title to the rest of it.
+const TitlePrefix = "title "
+
 // RunHelper turns the process into the helper program when it was started
 // through Command. It does not return in that case.
 func RunHelper() {
@@ -49,10 +57,17 @@ func RunHelper() {
 	if mode == AskDeviceAttributes {
 		fmt.Print("\x1b[c")
 	}
+	if mode == PrintReport {
+		fmt.Printf("report:<%s>\n", os.Getenv("WORKY_REPORT"))
+	}
 	fmt.Println("ready")
 
 	lines := bufio.NewScanner(os.Stdin)
 	for lines.Scan() {
+		if title, ok := strings.CutPrefix(lines.Text(), TitlePrefix); ok {
+			fmt.Printf("\x1b]0;%s\x07", title)
+			continue
+		}
 		switch lines.Text() {
 		case "exit":
 			os.Exit(3)

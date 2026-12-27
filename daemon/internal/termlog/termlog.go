@@ -1,8 +1,8 @@
 // Package termlog keeps a session's terminal output so clients can replay it.
 //
 // A Log holds the most recent output bytes and the points where the terminal
-// size changed. A position in it is an offset: the number of output bytes
-// before it, counted from the start of the session.
+// size changed. A position in it is an offset, which goes up by one for every
+// byte of output.
 package termlog
 
 import (
@@ -26,6 +26,8 @@ type Options struct {
 	CheckpointEvery int
 	// Cols and Rows are the terminal size at the start of the session.
 	Cols, Rows uint16
+	// Start is the offset of the first byte.
+	Start uint64
 }
 
 // Kind says what an Item is.
@@ -60,6 +62,8 @@ type Start struct {
 	Cursor Cursor
 	// Head is the end of the log when the replay was opened.
 	Head uint64
+	// Run is where the output of the program's present run begins.
+	Run uint64
 	// Reset is true when the reader must discard its terminal first. Cols,
 	// Rows and State then describe the terminal at Cursor.Offset.
 	Reset      bool
@@ -82,8 +86,10 @@ type checkpoint struct {
 type Log struct {
 	mu sync.Mutex
 
-	buf         []byte
+	capacity    int
+	buf         []byte // made when there is output to keep
 	start, head uint64 // the log keeps [start, head)
+	run         uint64 // where the output since the last Restart begins
 
 	baseCols, baseRows uint16 // the size at start, before any kept mark
 	cols, rows         uint16 // the size now
@@ -107,12 +113,15 @@ func New(o Options) *Log {
 		o.CheckpointEvery = DefaultCheckpointEvery
 	}
 	return &Log{
-		buf:             make([]byte, o.Capacity),
+		capacity:        o.Capacity,
+		start:           o.Start,
+		head:            o.Start,
+		run:             o.Start,
 		baseCols:        o.Cols,
 		baseRows:        o.Rows,
 		cols:            o.Cols,
 		rows:            o.Rows,
-		checkpoints:     []checkpoint{{offset: 0}},
+		checkpoints:     []checkpoint{{offset: o.Start}},
 		checkpointEvery: uint64(o.CheckpointEvery),
 		watchers:        make(map[chan<- struct{}]struct{}),
 	}
@@ -127,6 +136,9 @@ func (l *Log) Write(p []byte) (primaryDA int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	if l.buf == nil {
+		l.buf = make([]byte, l.capacity)
+	}
 	l.tracker.Write(p)
 
 	// Only the tail of an oversized write can be kept.
@@ -152,6 +164,23 @@ func (l *Log) Write(p []byte) (primaryDA int) {
 
 	l.notify()
 	return l.tracker.TakePrimaryDA()
+}
+
+// Restart empties the log for another run of the session's program. The
+// offsets go on past the ones used so far, so a reader's place in the run
+// before is never taken for a place in the new one.
+func (l *Log) Restart() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.head++
+	l.start, l.run = l.head, l.head
+	l.baseCols, l.baseRows = l.cols, l.rows
+	l.marks = nil
+	l.tracker = vt.Tracker{}
+	l.checkpoints = []checkpoint{{offset: l.head}}
+	l.sinceCheckpoint = 0
+	l.notify()
 }
 
 // dropBefore forgets everything before offset.
@@ -237,7 +266,7 @@ func (l *Log) Open(from, backlog *uint64) Start {
 		// A resize at exactly this offset may not have reached the reader, and
 		// sending it twice does no harm.
 		seq := l.seqFrom(func(m mark) bool { return m.offset >= at })
-		return Start{Cursor: Cursor{Offset: at, markSeq: seq}, Head: l.head}
+		return Start{Cursor: Cursor{Offset: at, markSeq: seq}, Head: l.head, Run: l.run}
 	}
 
 	want := l.start
@@ -269,6 +298,7 @@ func (l *Log) Open(from, backlog *uint64) Start {
 	return Start{
 		Cursor: Cursor{Offset: cp.offset, markSeq: seq},
 		Head:   l.head,
+		Run:    l.run,
 		Reset:  true,
 		Cols:   cols,
 		Rows:   rows,

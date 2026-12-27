@@ -1,6 +1,7 @@
 package session
 
 import (
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -135,20 +136,44 @@ func (s *Session) setActivity(a protocol.Activity) {
 // goIdle runs when the quiet timer fires.
 func (s *Session) goIdle() {
 	s.mu.Lock()
-	if s.closed || s.info.Activity != protocol.ActivityBusy {
-		s.mu.Unlock()
-		return
-	}
-	// The timer may have fired just as more output arrived.
-	if quiet := time.Since(time.Unix(0, s.lastRead.Load())); quiet < idleAfter {
-		s.quiet.Reset(idleAfter - quiet)
-		s.mu.Unlock()
-		return
-	}
-	s.setActivity(protocol.ActivityIdle)
+	changed := s.settle()
 	s.mu.Unlock()
 
-	s.mgr.emitUpdated(s)
+	if changed {
+		s.mgr.emitUpdated(s)
+	}
+}
+
+// settle draws the conclusions from the program's silence, and sets the timer
+// again when there are more to come. It reports whether the session changed.
+// The caller holds s.mu.
+func (s *Session) settle() (changed bool) {
+	if s.closed || s.info.Status != protocol.StatusRunning {
+		return false
+	}
+	wrote := time.Unix(0, s.run.lastRead.Load())
+	if s.info.Activity == protocol.ActivityBusy {
+		// The timer may have fired just as more output arrived.
+		if left := idleAfter - time.Since(wrote); left > 0 {
+			s.quiet.Reset(left)
+			return false
+		}
+		s.setActivity(protocol.ActivityIdle)
+		changed = true
+	}
+	if s.info.State == nil || *s.info.State != protocol.StateWorking {
+		return changed
+	}
+	since := wrote
+	if s.reported.After(since) {
+		since = s.reported
+	}
+	if left := lapseAfter - time.Since(since); left > 0 {
+		s.quiet.Reset(left)
+		return changed
+	}
+	s.info.State, s.info.StateAt = nil, nil
+	return true
 }
 
 // flushTitle reports the title once the program has had time to settle on it.
@@ -156,16 +181,54 @@ func (s *Session) flushTitle() {
 	s.mu.Lock()
 	s.titleTimer = nil
 	closed := s.closed
+	task := taskOf(s.info.Title)
+	changed := task != s.task
+	s.task = task
+	// A shell's title is where it is, not what someone works on.
+	worktree := s.info.Worktree
+	tell := changed && task != "" && worktree != nil && len(s.spec.command) > 0 && !onlyNames(task, s.info.Command[0])
 	s.mu.Unlock()
 
-	if !closed {
-		s.mgr.emitUpdated(s)
+	if closed {
+		return
 	}
+	s.mgr.emitUpdated(s)
+	if changed {
+		s.mgr.saveSoon()
+	}
+	if tell {
+		s.mgr.mu.Lock()
+		fn := s.mgr.onTitle
+		s.mgr.mu.Unlock()
+		if fn != nil {
+			fn(*worktree, task)
+		}
+	}
+}
+
+// taskOf returns what a title says its program works on, without the symbol
+// agents animate in front of it. A path says where a program is, not what it
+// does: Windows titles a new console with one.
+func taskOf(title string) string {
+	if filepath.IsAbs(title) {
+		return ""
+	}
+	return strings.TrimLeftFunc(title, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+}
+
+// onlyNames reports whether a title says no more than which program it is, as
+// "Claude Code" does for claude. Agents start out with such a title.
+func onlyNames(task, program string) bool {
+	name := strings.TrimSuffix(filepath.Base(program), filepath.Ext(program))
+	words := strings.Fields(task)
+	return len(words) <= 2 && strings.EqualFold(words[0], name)
 }
 
 // stopTimers ends the session's timers. The caller holds s.mu.
 func (s *Session) stopTimers() {
-	s.quiet.Stop()
+	if s.quiet != nil {
+		s.quiet.Stop()
+	}
 	if s.titleTimer != nil {
 		s.titleTimer.Stop()
 		s.titleTimer = nil

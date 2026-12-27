@@ -300,3 +300,36 @@ func TestWatch(t *testing.T) {
 	default:
 	}
 }
+
+func TestRestart(t *testing.T) {
+	l := New(Options{Capacity: 64, CheckpointEvery: 8, Cols: 80, Rows: 24, Start: 1000})
+	start := l.Open(nil, nil)
+	if !start.Reset || start.Cursor.Offset != 1000 || start.Head != 1000 || start.Run != 1000 {
+		t.Fatalf("a log that starts at 1000: %+v", start)
+	}
+	l.Write([]byte("\x1b[?1049hfirst run"))
+	l.Resize(100, 30)
+	reader := start.Cursor
+	for {
+		if _, ok := l.Next(&reader, nil, 100); !ok {
+			break
+		}
+	}
+	end := l.Head()
+
+	l.Restart()
+	if item, ok := l.Next(&reader, nil, 100); !ok || item.Kind != Truncated {
+		t.Errorf("a reader of the run before gets %+v, %v", item, ok)
+	}
+	l.Write([]byte("second run"))
+	start = l.Open(&end, nil)
+	if !start.Reset || start.Run != end+1 || start.Cursor.Offset != start.Run || start.Cols != 100 || start.Rows != 30 {
+		t.Errorf("resuming where the run before ended: %+v", start)
+	}
+	if len(start.State) != 0 {
+		t.Errorf("the run before left its modes: %q", start.State)
+	}
+	if got := drain(t, l, &start.Cursor, 100); got != "second run" {
+		t.Errorf("the log holds %q", got)
+	}
+}
