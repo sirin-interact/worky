@@ -27,7 +27,7 @@ Limits: a JSON message is at most 1 MiB. A binary frame payload is at most
 
 The token gives full access to the machine: a client can start any command as
 the daemon's user. The connection is not encrypted, so a daemon must only be
-reached over loopback or a network that is already trusted.
+reached over loopback or a network that is already trusted. See Other machines.
 
 The daemon checks the `Origin` header and refuses a connection from a web page
 that is not the Worky app.
@@ -418,6 +418,54 @@ which.
 
 The same file can be spelled in more than one way, so a client compares two
 paths as strings only where this document says they match.
+
+## Other machines
+
+The daemon listens on loopback. To be reached from another machine it also
+listens on network interfaces its user picks, at the same port. This is meant
+for a private network the user already has, such as Tailscale, which finds the
+way between the machines and encrypts what goes over it. There is no relay.
+
+| Method | Params | Result |
+|---|---|---|
+| `network.list` | none | `{ port, interfaces }` |
+| `network.share` | `{ interfaces }` | `{ port, interfaces }` |
+
+```json
+{
+  "port": 7433,
+  "interfaces": [
+    { "id": "tailscale", "name": "Tailscale", "tailscale": true, "addresses": ["100.79.0.5"], "shared": true, "fixed": false, "error": "" },
+    { "id": "Ethernet", "name": "Ethernet", "tailscale": false, "addresses": ["192.168.0.7"], "shared": false, "fixed": false, "error": "" }
+  ]
+}
+```
+
+- `network.list` gives the interfaces that are up and have an address to share.
+  Public addresses are left out and are not listened on. A private address can
+  still be reached from the internet when a router or a cloud provider forwards
+  to it.
+- `network.share` takes the ids of all interfaces to share. An empty list ends
+  the sharing. The choice is kept over a restart, unless the daemon was started
+  with `-share`.
+- `id` is `tailscale` for Tailscale's interface, whose name depends on the
+  system. Otherwise it is the interface's name, or on macOS, where a VPN's name
+  changes, one that holds its address. Clients take it as it is.
+- `fixed` is true for an interface the daemon was started to listen on with
+  `-addr`. It is `shared` whatever the choice. A daemon started to listen on
+  all of them answers `network.share` with `invalid_request`.
+- A shared interface may be down. It then has no `addresses`, and the daemon
+  listens again a few seconds after it is back.
+- `error` says why the daemon could not listen on a shared interface. It keeps
+  trying.
+- Connections that came in over an interface end a second after it is no longer
+  shared.
+
+A client on the other machine connects to `ws://<address>:<port>/v1/ws` with
+the daemon's token. An IPv6 address goes in brackets. On an interface that is
+not a VPN's, such as Ethernet or Wi-Fi, the token and everything else can be
+read by others on that network, so an app warns before it shares one. The
+machine's own firewall may have to let the port through.
 
 ## Projects
 

@@ -112,6 +112,8 @@ const (
 	MethodTerminalAttach = "terminal.attach"
 	MethodTerminalDetach = "terminal.detach"
 	MethodTerminalResize = "terminal.resize"
+	MethodNetworkList    = "network.list"
+	MethodNetworkShare   = "network.share"
 	MethodProjectList    = "project.list"
 	MethodProjectAdd     = "project.add"
 	MethodProjectRename  = "project.rename"
@@ -288,6 +290,31 @@ type TerminalResizeParams struct {
 	Channel uint32 `json:"channel"`
 	Cols    int    `json:"cols"`
 	Rows    int    `json:"rows"`
+}
+
+// NetworkInterface is a network interface other machines could reach the
+// daemon over.
+type NetworkInterface struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Tailscale bool     `json:"tailscale"`
+	Addresses []string `json:"addresses"`
+	Shared    bool     `json:"shared"`
+	// Fixed is true when the daemon was started to listen there, so that
+	// sharing cannot be turned off.
+	Fixed bool `json:"fixed"`
+	// Error is why the daemon does not listen there although it should, or "".
+	Error string `json:"error"`
+}
+
+// NetworkResult is the result of network.list and network.share.
+type NetworkResult struct {
+	Port       int                `json:"port"`
+	Interfaces []NetworkInterface `json:"interfaces"`
+}
+
+type NetworkShareParams struct {
+	Interfaces []string `json:"interfaces"`
 }
 
 // Project is a git repository the daemon has been told about.

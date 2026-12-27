@@ -89,6 +89,27 @@ export interface Report {
   model?: string;
 }
 
+/** A network interface other machines could reach the daemon over. */
+export interface NetworkInterface {
+  /** "tailscale" for Tailscale's, on every system. */
+  id: string;
+  name: string;
+  tailscale: boolean;
+  /** Without the port. Empty while the interface is down. */
+  addresses: string[];
+  shared: boolean;
+  /** True when the daemon was started to listen there. It then stays shared. */
+  fixed: boolean;
+  /** Why the daemon does not listen there although it should, or "". */
+  error: string;
+}
+
+export interface NetworkResult {
+  port: number;
+  /** Tailscale's first, then by name. */
+  interfaces: NetworkInterface[];
+}
+
 /** A git repository the daemon has been told about. */
 export interface Project {
   id: string;
@@ -348,6 +369,8 @@ export interface Methods {
   "terminal.attach": { params: TerminalAttachParams; result: TerminalAttachResult };
   "terminal.detach": { params: { channel: number }; result: Empty };
   "terminal.resize": { params: TerminalResizeParams; result: Empty };
+  "network.list": { params: Empty; result: NetworkResult };
+  "network.share": { params: { interfaces: string[] }; result: NetworkResult };
   "project.list": { params: Empty; result: { projects: Project[] } };
   "project.add": { params: { path: string }; result: { project: Project } };
   "project.rename": { params: { projectId: string; name: string }; result: Empty };
