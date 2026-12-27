@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/auth"
+	"github.com/sirin-interact/worky/daemon/internal/lockfile"
 	"github.com/sirin-interact/worky/daemon/internal/logfile"
 	"github.com/sirin-interact/worky/daemon/internal/project"
 	"github.com/sirin-interact/worky/daemon/internal/server"
@@ -36,8 +37,13 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-// The log file starts over when it reaches this size.
-const maxLog = 4 << 20
+const (
+	// The log file starts over when it reaches this size.
+	maxLog = 4 << 20
+
+	// How long another daemon in the same directory may take to leave.
+	lockLimit = 15 * time.Second
+)
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "report" {
@@ -96,6 +102,23 @@ func reportURL(addr net.Addr) string {
 	return "http://" + net.JoinHostPort(host, port) + "/v1/report/"
 }
 
+// acquire takes the lock on the config directory. A daemon that is on its way
+// out gives up its port first, and gets the time to end its sessions.
+func acquire(path string) (*lockfile.Lock, error) {
+	for deadline := time.Now().Add(lockLimit); ; time.Sleep(100 * time.Millisecond) {
+		lock, err := lockfile.Acquire(path)
+		if err == nil {
+			return lock, nil
+		}
+		if !errors.Is(err, lockfile.ErrHeld) {
+			return nil, fmt.Errorf("lock %s: %w", path, err)
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("another workyd uses %s", filepath.Dir(path))
+		}
+	}
+}
+
 // list splits a flag's comma-separated value.
 func list(value string) []string {
 	var out []string
@@ -146,6 +169,11 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
+	lock, err := acquire(filepath.Join(dir, "workyd.lock"))
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
 	watcher, err := watch.New()
 	if err != nil {
 		return fmt.Errorf("watch files: %w", err)
@@ -189,7 +217,9 @@ func run() error {
 			Sharer:         sharer,
 			AllowedOrigins: list(*allowOrigins),
 		}),
-		ReadHeaderTimeout: 10 * time.Second,
+		// These end with the handshake of a WebSocket.
+		ReadTimeout: 10 * time.Second,
+		IdleTimeout: time.Minute,
 	}
 
 	errc := make(chan error, 1)
