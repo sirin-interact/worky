@@ -5,7 +5,15 @@ package session
 import (
 	"os"
 	"syscall"
+	"time"
 )
+
+// drainQuiet is long, because it only matters when something holds on to the
+// terminal of a process that is gone.
+const drainQuiet = time.Second
+
+// seesEnd says that reading ends when nobody uses the terminal any more.
+const seesEnd = true
 
 // sysProcAttr makes the child the leader of a new session with the PTY as its
 // controlling terminal, so job control and signals from the keyboard work.

@@ -3,7 +3,14 @@ package session
 import (
 	"os"
 	"syscall"
+	"time"
 )
+
+// drainQuiet is how a console's last output is told: it goes on for as long
+// as the console is open.
+const drainQuiet = 100 * time.Millisecond
+
+const seesEnd = false
 
 // sysProcAttr needs nothing on Windows: the pseudoconsole is attached when the
 // process is created.

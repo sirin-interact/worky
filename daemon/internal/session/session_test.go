@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -522,6 +523,12 @@ func TestCloseEndsWhatTheProgramLeaves(t *testing.T) {
 	select {
 	case <-run.done:
 	default:
+		t.Error("the program is still there")
+	}
+	// The end of the output says that nobody holds the terminal any more.
+	select {
+	case <-ended(run):
+	case <-time.After(waitLimit):
 		t.Error("something still holds the terminal")
 	}
 }
@@ -592,4 +599,84 @@ func TestRepaint(t *testing.T) {
 	if info := s.Info(); info.Rows != 24 || info.Cols != 80 {
 		t.Errorf("the session is left at %dx%d", info.Cols, info.Rows)
 	}
+}
+
+// A program that says something and is gone at once is often one that could
+// not start, and what it said is why.
+func TestShortPrograms(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("there is no program this short")
+	}
+	m, _ := newManager(t)
+	const rounds = 40
+	lost := 0
+	for i := range rounds {
+		// In two pieces, because the second can go missing where the first
+		// does not.
+		n := strconv.Itoa(i)
+		s, perr := m.Create(protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{
+			"/bin/sh", "-c", "echo first-" + n + "; echo second-" + n,
+		}})
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		waitStatus(t, s, protocol.StatusExited)
+		if text := logged(s); !strings.Contains(text, "first-"+n) || !strings.Contains(text, "second-"+n) {
+			lost++
+		}
+		m.Close(s.Info().ID)
+	}
+	if lost > 0 {
+		t.Errorf("the output of %d of %d programs is lost", lost, rounds)
+	}
+}
+
+// logged returns everything in a session's log.
+func logged(s *Session) string {
+	var text strings.Builder
+	cursor := s.Log.Open(nil, nil).Cursor
+	for {
+		item, ok := s.Log.Next(&cursor, nil, 1<<16)
+		if !ok {
+			return text.String()
+		}
+		text.Write(item.Data)
+	}
+}
+
+// What a program leaves behind on the terminal does not make it run on.
+func TestProgramLeavesSomethingBehind(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console takes everyone in it along")
+	}
+	m, _ := newManager(t)
+	s, perr := m.Create(protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{
+		"/bin/sh", "-c", `trap "" HUP; sleep 30 & echo ready`,
+	}})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	start := time.Now()
+	waitStatus(t, s, protocol.StatusExited)
+	if took := time.Since(start); took > waitLimit/2 {
+		t.Errorf("it was over after %v", took)
+	}
+	if text := logged(s); !strings.Contains(text, "ready") {
+		t.Errorf("the log holds %q", text)
+	}
+	if _, perr := m.Restart(protocol.SessionRestartParams{SessionID: s.Info().ID}); perr != nil {
+		t.Errorf("restarting it: %v", perr)
+	}
+}
+
+// ended returns a channel that is closed when nobody uses the terminal any
+// more.
+func ended(run *process) <-chan struct{} {
+	end := make(chan struct{})
+	go func() {
+		defer close(end)
+		for range run.output {
+		}
+	}()
+	return end
 }

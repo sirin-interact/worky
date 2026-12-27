@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -36,8 +35,8 @@ const (
 	primaryDAReply = "\x1b[?1;2c"
 
 	// After the process exits, the PTY is closed once it has been quiet for
-	// drainQuiet, or after drainLimit at the latest.
-	drainQuiet = 50 * time.Millisecond
+	// drainQuiet, or after drainLimit at the latest. Off Windows its end is
+	// seen, unless something the process left behind still holds it.
 	drainLimit = 2 * time.Second
 
 	// How long a process gets to end by itself when its session is closed.
@@ -498,18 +497,10 @@ func (m *Manager) launch(sp spec, cols, rows int) (run *process, argv []string, 
 	cmd.Dir = sp.cwd
 	cmd.Env = buildEnv(os.Environ(), sp.env, m.reportEnv(sp.key))
 	cmd.SysProcAttr = sysProcAttr()
-	if err := pty.Start(cmd); err != nil {
-		_ = pty.Close()
-		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
-	}
-	// The child has its own copy of the slave end. Dropping ours lets reads
-	// from the master end when the last process using the terminal is gone.
-	if unix, ok := pty.(*xpty.UnixPty); ok {
-		_ = unix.Slave().Close()
-	}
-
 	run = &process{
 		pty:    pty,
+		output: make(chan []byte, 32),
+		over:   make(chan struct{}),
 		cmd:    cmd,
 		input:  make(chan []byte, 256),
 		hold:   hold,
@@ -517,6 +508,18 @@ func (m *Manager) launch(sp spec, cols, rows int) (run *process, argv []string, 
 		done:   make(chan struct{}),
 	}
 	run.ctx, run.cancel = context.WithCancel(context.Background())
+	// Reading begins before there is something to read, and goes on whatever
+	// becomes of it. macOS throws away what a program put out and nobody read
+	// when the program is gone, which can be at once.
+	reading := make(chan struct{})
+	go run.read(reading)
+	<-reading
+	if err := pty.Start(cmd); err != nil {
+		run.cancel()
+		close(run.over)
+		_ = pty.Close()
+		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
+	}
 	return run, argv, nil
 }
 
@@ -603,6 +606,8 @@ func (r *process) wroteAt() time.Time { return begun.Add(time.Duration(r.lastRea
 // process is one run of a session's command, in a PTY of its own.
 type process struct {
 	pty    xpty.Pty
+	output chan []byte   // what was read from the PTY, closed at its end
+	over   chan struct{} // closed when nobody waits for output any more
 	cmd    *exec.Cmd
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -610,6 +615,10 @@ type process struct {
 	hold   time.Duration // see SetHold
 	exited chan struct{} // closed when the process is gone
 	done   chan struct{} // closed when its output is logged as well
+
+	// held is set when the terminal was still in use after the process was
+	// gone. It is not to be read before done.
+	held bool
 
 	lastRead atomic.Int64 // when it last put something out, as the time since begun
 
@@ -715,27 +724,59 @@ func (s *Session) Closed() bool {
 	return s.closed
 }
 
-func (s *Session) readLoop(run *process, done chan<- struct{}) {
-	defer close(done)
+// read passes on what the PTY gives. A read cannot be broken off while
+// something holds on to the terminal, so this can outlast the process.
+func (r *process) read(reading chan<- struct{}) {
+	defer close(r.output)
 	buf := make([]byte, 32<<10)
+	close(reading)
 	for {
-		n, err := run.pty.Read(buf)
-		var e effects
-		// Under the lock, so a client that takes the size meanwhile knows
-		// exactly which queries were left for it.
-		s.mu.Lock()
+		n, err := r.pty.Read(buf)
 		if n > 0 {
-			run.wrote()
-			e = s.take(buf[:n])
+			r.wrote()
+			select {
+			case r.output <- slices.Clone(buf[:n]):
+			case <-r.over:
+				return
+			}
 		}
-		if err != nil {
-			e.add(s.unhold())
-		}
-		s.mu.Unlock()
-		s.apply(e)
 		if err != nil {
 			return
 		}
+	}
+}
+
+// readLoop logs what the process puts out, until the end of that or until
+// nobody waits for more.
+func (s *Session) readLoop(run *process, done chan<- struct{}) {
+	defer close(done)
+	defer func() {
+		s.mu.Lock()
+		e := s.unhold()
+		s.mu.Unlock()
+		s.apply(e)
+	}()
+	for {
+		var p []byte
+		var more bool
+		select {
+		case p, more = <-run.output:
+		case <-run.over:
+			// What was read already still counts.
+			select {
+			case p, more = <-run.output:
+			default:
+			}
+		}
+		if !more {
+			return
+		}
+		// Under the lock, so a client that takes the size meanwhile knows
+		// exactly which queries were left for it.
+		s.mu.Lock()
+		e := s.take(p)
+		s.mu.Unlock()
+		s.apply(e)
 	}
 }
 
@@ -855,9 +896,14 @@ func (r *process) end() {
 	// Beside the wait, because on Windows this can last until the process is
 	// gone.
 	go r.closePty()
+	limit := time.After(hangupLimit)
 	select {
 	case <-r.done:
-	case <-time.After(hangupLimit):
+		if r.held && !over {
+			<-limit
+			kill(r.cmd.Process)
+		}
+	case <-limit:
 		if !over {
 			kill(r.cmd.Process)
 		}
@@ -870,9 +916,19 @@ func (r *process) abandon() {
 	r.cancel()
 	_ = r.cmd.Process.Kill()
 	// Closing a console on Windows can wait for its output to be read.
-	go func() { _, _ = io.Copy(io.Discard, r.pty) }()
+	go func() {
+		for range r.output {
+		}
+	}()
 	r.closePty()
 	_ = xpty.WaitProcess(context.Background(), r.cmd)
+}
+
+// dropSlave closes this process's copy of the slave end. A console has none.
+func (r *process) dropSlave() {
+	if unix, ok := r.pty.(*xpty.UnixPty); ok {
+		_ = unix.Slave().Close()
+	}
 }
 
 // closePty closes the PTY once nothing is using it.
@@ -903,6 +959,9 @@ func (r *process) closePty() {
 func (s *Session) waitLoop(run *process, readDone <-chan struct{}) {
 	_ = xpty.WaitProcess(run.ctx, run.cmd)
 	close(run.exited)
+	// The process had its own copy of the slave end. Without ours, reading
+	// ends when the last one that uses the terminal is gone.
+	run.dropSlave()
 
 	// Let the last output arrive before closing the PTY under the reader.
 	// Quiet counts from the exit: a program that was silent before its last
@@ -915,17 +974,30 @@ drain:
 		if last.Before(exited) {
 			last = exited
 		}
-		quiet := time.Since(last)
-		if quiet >= drainQuiet {
+		// Output that waits to be logged is no silence.
+		left := drainQuiet - time.Since(last)
+		if len(run.output) > 0 {
+			left = max(left, 10*time.Millisecond)
+		}
+		if left <= 0 {
 			break
 		}
 		select {
 		case <-readDone:
 			break drain
-		case <-time.After(drainQuiet - quiet):
+		case <-time.After(left):
 		}
 	}
+	select {
+	case <-readDone:
+	default:
+		run.held = seesEnd
+	}
 	run.closePty()
+	if !seesEnd {
+		<-readDone // which the closed console sees to, after its last words
+	}
+	close(run.over)
 	<-readDone
 	run.cancel()
 	close(run.done)
