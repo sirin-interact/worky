@@ -35,7 +35,7 @@ func service(args []string, w io.Writer) error {
 	}
 	// Both end the daemon that runs, and with it this very command, half way
 	// through.
-	if os.Getenv("WORKY_REPORT") != "" {
+	if inSession() {
 		return errors.New("this terminal is a session of the daemon and ends with it; use another one")
 	}
 	if command == "uninstall" {
@@ -74,6 +74,9 @@ func service(args []string, w io.Writer) error {
 	}
 	return nil
 }
+
+// inSession reports whether this command runs in a session of a daemon.
+func inSession() bool { return os.Getenv("WORKY_REPORT") != "" }
 
 var errNotInstalled = errors.New("workyd is not installed as a service")
 

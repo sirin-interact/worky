@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -47,11 +48,31 @@ func stopService() (was bool, err error) {
 func restartService() error {
 	gui, user := domains()
 	for _, domain := range []string{gui, user} {
-		if service := domain + "/" + launchdLabel; tell("launchctl", "print", service) == nil {
+		service := domain + "/" + launchdLabel
+		if tell("launchctl", "print", service) != nil {
+			continue
+		}
+		// launchd can do all of it in one go, and may kill the daemon for
+		// that. Asked to end first, the daemon gets to end its sessions. But
+		// one of those can be where this command runs, and nobody would be
+		// left to start the daemon again.
+		if inSession() || !endGently(service) {
 			return tell("launchctl", "kickstart", "-k", service)
 		}
+		return tell("launchctl", "kickstart", service)
 	}
 	return errNotInstalled
+}
+
+// endGently asks the service's program to end and reports whether it did.
+func endGently(service string) bool {
+	_ = tell("launchctl", "kill", "SIGTERM", service)
+	for deadline := time.Now().Add(stopLimit); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if state, err := ask("launchctl", "print", service); err != nil || !strings.Contains(state, "state = running") {
+			return true
+		}
+	}
+	return false
 }
 
 func installService(command []string, w io.Writer) error {
