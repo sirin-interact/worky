@@ -107,6 +107,7 @@ const (
 	MethodSessionList    = "session.list"
 	MethodSessionCreate  = "session.create"
 	MethodSessionRename  = "session.rename"
+	MethodSessionRestart = "session.restart"
 	MethodSessionClose   = "session.close"
 	MethodTerminalAttach = "terminal.attach"
 	MethodTerminalDetach = "terminal.detach"
@@ -116,6 +117,7 @@ const (
 	MethodProjectRename  = "project.rename"
 	MethodProjectRemove  = "project.remove"
 	MethodWorktreeCreate = "worktree.create"
+	MethodWorktreeRename = "worktree.rename"
 	MethodWorktreeRemove = "worktree.remove"
 	MethodFsRoots        = "fs.roots"
 	MethodFsList         = "fs.list"
@@ -132,6 +134,14 @@ const (
 	MethodGitStage       = "git.stage"
 	MethodGitUnstage     = "git.unstage"
 	MethodGitCommit      = "git.commit"
+	MethodGitDiff        = "git.diff"
+	MethodGitDiscard     = "git.discard"
+	MethodGitBranches    = "git.branches"
+	MethodGitFetch       = "git.fetch"
+	MethodGitPull        = "git.pull"
+	MethodGitPush        = "git.push"
+	MethodGitWatch       = "git.watch"
+	MethodGitUnwatch     = "git.unwatch"
 )
 
 // Events.
@@ -143,6 +153,7 @@ const (
 	EventProjectUpdated = "project.updated"
 	EventProjectRemoved = "project.removed"
 	EventFsChanged      = "fs.changed"
+	EventGitChanged     = "git.changed"
 )
 
 // MaxFileChunk is the most file content one fs.read or fs.write carries.
@@ -154,6 +165,17 @@ type SessionStatus string
 const (
 	StatusRunning SessionStatus = "running"
 	StatusExited  SessionStatus = "exited"
+)
+
+// State is what a session's program says about itself.
+type State string
+
+const (
+	StateWorking State = "working"
+	StateWaiting State = "waiting"
+	StateDone    State = "done"
+	// StateNone takes back what was reported. Only a Report has it.
+	StateNone State = "none"
 )
 
 // Session is one process running in a PTY.
@@ -174,6 +196,19 @@ type Session struct {
 	Activity Activity `json:"activity"`
 	// ActivityAt is when Activity last changed. RFC 3339, UTC.
 	ActivityAt string `json:"activityAt"`
+	// State is nil while the program has not reported one. StateAt is when
+	// it last did.
+	State   *State  `json:"state"`
+	StateAt *string `json:"stateAt"`
+	// Model is the model the program says it uses, or "".
+	Model string `json:"model"`
+}
+
+// Report is the body of POST /v1/report/<key>, by which a session's program
+// says something about itself. What is left out stays as it was.
+type Report struct {
+	State *State  `json:"state,omitempty"`
+	Model *string `json:"model,omitempty"`
 }
 
 // Program names a client or a daemon build.
@@ -223,6 +258,11 @@ type SessionRenameParams struct {
 	Name      string `json:"name"`
 }
 
+type SessionRestartParams struct {
+	SessionID string   `json:"sessionId"`
+	Command   []string `json:"command,omitempty"`
+}
+
 // SessionIDParams is the params of session.close and the data of
 // session.closed.
 type SessionIDParams struct {
@@ -264,6 +304,8 @@ type Worktree struct {
 	Path   string  `json:"path"`
 	Branch *string `json:"branch"`
 	Main   bool    `json:"main"`
+	// Title says what is being worked on there, or is "".
+	Title string `json:"title"`
 }
 
 type ProjectListResult struct {
@@ -298,6 +340,12 @@ type WorktreeCreateParams struct {
 
 type WorktreeResult struct {
 	Worktree Worktree `json:"worktree"`
+}
+
+type WorktreeRenameParams struct {
+	ProjectID string `json:"projectId"`
+	Path      string `json:"path"`
+	Title     string `json:"title"`
 }
 
 type WorktreeRemoveParams struct {

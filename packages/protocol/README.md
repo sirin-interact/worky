@@ -149,12 +149,19 @@ every client connection.
   "createdAt": "2026-11-26T10:00:00Z",
   "title": "Fix the login redirect",
   "activity": "idle",
-  "activityAt": "2026-11-26T10:04:12.5Z"
+  "activityAt": "2026-11-26T10:04:12.5Z",
+  "state": "waiting",
+  "stateAt": "2026-11-26T10:04:10.1Z",
+  "model": "claude-opus-5-6"
 }
 ```
 
 `status` is `running` or `exited`. An exited session stays listed, with its
-output, until it is closed. `sizeOwner` is a client id or `null`.
+output, until it is closed or restarted. `sizeOwner` is a client id or `null`.
+
+The daemon keeps its sessions in a file. After it, or its machine, went down
+they are listed again under the same ids, as `exited` and without their output.
+`exitCode` is `null` for one that was still running then.
 
 `title` is the window title the program last set, with the escape sequences
 OSC 0 or OSC 2, or `""`. Agent CLIs put a summary of their task there. The
@@ -166,6 +173,14 @@ that has gone idle is, as a rule, waiting for its user. The daemon knows
 nothing about any one agent: it only watches for output. An exited session is
 `idle`.
 
+`state`, `stateAt` and `model` are what the program said about itself. `state`
+is `working`, `waiting` when it needs an answer from its user, `done`, or
+`null` when it has not said. It stands until the program says something else or
+exits. `working` also goes back to `null` when the program has written nothing
+for 30 seconds: it was interrupted, or has died. `stateAt` is when it last said so. `model` is `""` when it has not said.
+A client should go by `state` where there is one and by `activity` otherwise.
+See Reports.
+
 `worktree` is the `path` of the worktree that `cwd` is in, character for
 character as that worktree's entry in its project has it. It is `null` when
 `cwd` is in no worktree of a project. See Projects.
@@ -175,12 +190,17 @@ character as that worktree's entry in its project has it. It is `null` when
 | `session.list` | none | `{ sessions }` |
 | `session.create` | `{ cwd, cols, rows, command?, env?, name? }` | `{ session }` |
 | `session.rename` | `{ sessionId, name }` | `{}` |
+| `session.restart` | `{ sessionId, command? }` | `{ session }` |
 | `session.close` | `{ sessionId }` | `{}` |
 
 - `session.create` without `command` runs the user's default shell. `cwd` is
   an absolute path. `command` is an argument vector, not a shell string. `env` is added to the daemon's
   environment. `cols` and `rows` are the starting size. A new session has no
   size owner.
+- `session.restart` runs an exited session's command again, with the same
+  directory and environment, or runs `command` in its place from then on. It
+  is an `invalid_request` while the process is running. Clients stay attached:
+  their streams go on with a reset and then the new output.
 - `session.close` kills the process if it is still running, ends every channel
   attached to the session, and deletes the session and its output.
 
@@ -194,15 +214,63 @@ to.
 | `session.closed` | `{ sessionId }` |
 
 `session.updated` carries the whole session and is sent when its name, status,
-size, size owner, worktree, title or activity changes. A title that changes
-many times a second is reported at most once a second. An event can arrive before the response to
-`session.list`, so a client should apply both by session id.
+size, size owner, worktree, title, activity, state or model changes. A title
+that changes many times a second is reported at most once a second. An event
+can arrive before the response to `session.list`, so a client should apply both
+by session id.
+
+### Reports
+
+A program in a session can say what it is doing, which its output alone does
+not tell. It sends a `POST` to the URL in the environment variable
+`WORKY_REPORT`:
+
+```json
+{ "state": "waiting", "model": "claude-opus-5-6" }
+```
+
+Either field may be left out and then stays as it was. The state `none` takes
+back the state and the model, for a program that ends while its session goes
+on, such as an agent started from a shell. The answer is `204`,
+`400` for a malformed report, or `404` when the URL is not that of a running
+session. The URL holds a key that is good for reporting about this one session
+and for nothing else, so the program is not given the daemon's token.
+
+`workyd report` does the same from a command line, for the hooks that agents
+offer. The variable `WORKYD` holds the path of the daemon's executable:
+
+```sh
+"$WORKYD" report -state waiting
+"$WORKYD" report -state working -model @model
+```
+
+`@model` takes the value from the field `model` of the JSON object on standard
+input. Nothing is sent for a field that is not there. For Claude Code, this in
+`settings.json` reports what it does and the model. `PostToolUse` is there to
+go back to `working` once the user has allowed something. The test in front
+leaves sessions outside Worky alone:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "[ -z \"$WORKYD\" ] || \"$WORKYD\" report -model @model" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "[ -z \"$WORKYD\" ] || \"$WORKYD\" report -state working" }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "[ -z \"$WORKYD\" ] || \"$WORKYD\" report -state working" }] }],
+    "Notification": [{ "matcher": "permission_prompt|elicitation_dialog", "hooks": [{ "type": "command", "command": "[ -z \"$WORKYD\" ] || \"$WORKYD\" report -state waiting" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "[ -z \"$WORKYD\" ] || \"$WORKYD\" report -state done -model @model" }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "[ -z \"$WORKYD\" ] || \"$WORKYD\" report -state done" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "[ -z \"$WORKYD\" ] || \"$WORKYD\" report -state none" }] }]
+  }
+}
+```
 
 ## Terminal stream
 
 For each session the daemon keeps a log of the PTY's output bytes and of the
-points where the size changed. A position in the log is an **offset**: the
-number of output bytes before it, counted from the start of the session.
+points where the size changed. A position in the log is an **offset**. It
+starts at 0 for a new session and goes up by one for every byte of output. When
+a session is restarted it jumps ahead, so an offset from the run before is
+never taken for one in the new run.
 
 A client attaches to a session and receives a stream of binary frames on a
 channel. It feeds that stream to its own terminal emulator. Everything the
@@ -286,12 +354,12 @@ the stream continues from there with no reset. This is how a client resumes
 after a reconnect, or returns to a terminal it kept. If the daemon no longer
 has the log from that point, the stream starts with a reset instead.
 
-The daemon may send a reset in the middle of a stream, for example when a
-client reads so slowly that the output it has not received yet is no longer
-kept. The client handles it like any other reset. A client never has to detach
+The daemon may send a reset in the middle of a stream, for example when the
+session was restarted, or when a client reads so slowly that the output it has
+not received yet is no longer kept. The client handles it like any other reset. A client never has to detach
 and attach again to recover.
 
-When a reset does not start at the beginning of the session, the state frames
+When a reset does not start at the beginning of a run, the state frames
 after it restore what the skipped output had set: terminal modes, the keypad
 mode, keyboard protocol flags and the cursor style. They do not restore what
 was on the screen, the colours in effect or a scroll region.
@@ -310,7 +378,8 @@ these hold, and drops it otherwise:
 
 - It comes from the session's size owner.
 - It answers output the daemon sent live, not output it sent as backlog after
-  an attach or a reset.
+  an attach or a reset. For a client that was attached when the session was
+  restarted, all output of the new run is live.
 - It answers output from after the client became the size owner.
 
 The daemon ends an output frame at each of those boundaries, so a reply's
@@ -362,8 +431,8 @@ has to be installed on its machine.
   "name": "app",
   "path": "C:\\src\\app",
   "worktrees": [
-    { "path": "C:\\src\\app", "branch": "main", "main": true },
-    { "path": "C:\\src\\app.worktrees\\fix-login", "branch": "fix-login", "main": false }
+    { "path": "C:\\src\\app", "branch": "main", "main": true, "title": "" },
+    { "path": "C:\\src\\app.worktrees\\fix-login", "branch": "fix-login", "main": false, "title": "Fix the login redirect" }
   ]
 }
 ```
@@ -373,6 +442,13 @@ bare. `worktrees` lists the worktrees whose directory exists, the main one
 first. `branch` is `null` when no branch is checked out. `worktrees` is empty
 when the repository cannot be read, for example when its drive is not there.
 
+A worktree's `title` says what is being worked on there. It is the title set
+with `worktree.rename`. Without one it is what the program of a session there
+last put in its window title, less any symbols in front, and it stays when the
+session is closed. Sessions that run the default shell do not count, and
+neither does a title that only names the program. The title
+goes with the worktree when that is removed.
+
 | Method | Params | Result |
 |---|---|---|
 | `project.list` | none | `{ projects }` |
@@ -380,6 +456,7 @@ when the repository cannot be read, for example when its drive is not there.
 | `project.rename` | `{ projectId, name }` | `{}` |
 | `project.remove` | `{ projectId }` | `{}` |
 | `worktree.create` | `{ projectId, branch, base?, path? }` | `{ worktree }` |
+| `worktree.rename` | `{ projectId, path, title }` | `{}` |
 | `worktree.remove` | `{ projectId, path, force? }` | `{}` |
 
 - `project.add` takes any directory inside a repository. Adding a repository
@@ -393,6 +470,8 @@ when the repository cannot be read, for example when its drive is not there.
   one remote has it, and otherwise from the commit the main worktree is on.
   Without `path` the daemon picks a directory next to the project: its `path`
   with `.worktrees` added, then a directory named after the branch.
+- `worktree.rename` sets the worktree's title. Neither its directory nor its
+  branch changes. An empty `title` goes back to what the sessions say.
 - `worktree.remove` deletes the worktree's directory and git's record of it.
   The branch stays. It fails with `in_use` while a session's `worktree` is
   this one. Without `force` it fails when the worktree holds changes that are
@@ -406,8 +485,8 @@ Every connected client receives project events.
 | `project.updated` | `{ project }` |
 | `project.removed` | `{ projectId }` |
 
-`project.updated` carries the whole project and is sent when its name or its
-worktrees change. That includes changes made outside Worky, such as an agent
+`project.updated` carries the whole project and is sent when its name, its
+worktrees or their titles change. That includes changes made outside Worky, such as an agent
 that adds a worktree or switches branch in a terminal.
 
 ## Files
@@ -532,9 +611,9 @@ A search stops when the connection that asked for it closes.
 
 ## Git
 
-What git says about a worktree, and the few commands an app needs to turn an
-agent's work into a commit. `path` is any directory inside a worktree. It does
-not have to belong to a project.
+What git says about a worktree, and the few commands an app needs to look
+through an agent's work, turn it into a commit and send it on. `path` is any
+directory inside a worktree. It does not have to belong to a project.
 
 | Method | Params | Result |
 |---|---|---|
@@ -542,6 +621,14 @@ not have to belong to a project.
 | `git.stage` | `{ path, files }` | `{}` |
 | `git.unstage` | `{ path, files }` | `{}` |
 | `git.commit` | `{ path, message }` | `{ head }` |
+| `git.diff` | `{ path, file, origPath?, staged? }` | `{ patch, binary, truncated }` |
+| `git.discard` | `{ path, files }` | `{}` |
+| `git.branches` | `{ path }` | `{ branches, truncated }` |
+| `git.fetch` | `{ path }` | `{}` |
+| `git.pull` | `{ path }` | `{}` |
+| `git.push` | `{ path }` | `{}` |
+| `git.watch` | `{ path }` | `{ watch }` |
+| `git.unwatch` | `{ watch }` | `{}` |
 
 ```json
 {
@@ -566,14 +653,80 @@ not have to belong to a project.
   file git does not track. A renamed file also has `origPath`.
 - `added` and `removed` count lines against HEAD, staged and unstaged
   together. Both are 0 for a binary file.
-- `files` in `git.stage` and `git.unstage` are relative to the worktree's
-  root, as `git.status` gives them. They are names, not patterns.
+- `files` in `git.stage`, `git.unstage` and `git.discard`, and `file` and
+  `origPath` in `git.diff`, are relative to the worktree's root, as
+  `git.status` gives them. They are names, not patterns.
 - `git.commit` commits what is staged, with the identity and the hooks git is
   set up with on that machine. An empty message is an `invalid_request`.
 
-There is no event for a change of status. A client asks again when it has a
-reason to: a watched file changed, a session went idle, or it staged
-something itself.
+### Looking through changes
+
+`git.diff` gives the changes on one side of one file as a patch in git's own
+format: with `staged` those between HEAD and the index, and otherwise those
+between the index and the file. For a renamed file, `origPath` makes it a
+rename rather than a new file. A file git does not track comes as all new. A
+file with conflicts comes as git's combined diff.
+
+`patch` is base64, because the daemon does not look at the file's encoding. It
+is empty when that side has no change, and holds at most 512 KiB. `truncated`
+is true when there was more. `binary` is true when git takes the file for
+binary, and the patch then only says so.
+
+`git.discard` throws away what is not staged in `files`. A file git tracks
+goes back to what is in the index, and one it does not track is deleted. It
+cannot be undone, so a client asks its user first. A directory or an ignored
+file in `files` is an error, and then no file is deleted.
+
+### Branches and remotes
+
+`git.branches` lists the branches of the repository, the one committed to last
+first and at most 1000. `path` may also be a bare repository.
+
+```json
+{
+  "branches": [
+    { "name": "fix-login", "remote": false, "committedAt": "2026-11-26T10:00:00+09:00", "worktree": "C:\\src\\app.worktrees\\fix-login" },
+    { "name": "origin/main", "remote": true, "committedAt": "2026-11-25T18:30:00+09:00", "worktree": null }
+  ],
+  "truncated": false
+}
+```
+
+`remote` is true for git's copy of a branch on a remote. `worktree` is the one
+that has the branch checked out, and `null` when there is none or its
+directory is missing. `worktree.create` cannot check it out again,
+but it takes any `name` as its `base`.
+
+- `git.fetch` brings the copies of the remote's branches up to date, and with
+  them `behind` in `git.status`.
+- `git.pull` fetches and moves the branch forward. It fails with `git_failed`
+  when that would take a merge or a rebase, which is left to the user.
+- `git.push` sends the branch's commits to its upstream, never by force and
+  whatever `push.default` says. A branch without an upstream gets one of its
+  own name, on the remote in `remote.pushDefault`, the only remote, or
+  `origin`. A branch that follows one of another name, such as `origin/main`,
+  is not pushed: the error is `git_failed`.
+
+These three use the credentials git is set up with on the daemon's machine.
+Nothing is asked for: without a stored password, an unlocked key or a known
+host key they fail.
+
+### Following changes
+
+`git.watch` tells the client when `git.status` or the content of a changed file
+has something new to say. `watch` is unique within the connection, over
+`fs.watch` too, and ends with it.
+
+| Event | Data |
+|---|---|
+| `git.changed` | `{ watch }` |
+
+Only the connection that asked receives it. The client then asks for what it
+shows. The daemon looks every few seconds while a session in the worktree puts
+out something, after a client changed files or ran a git command, and every 15
+seconds otherwise. So a change made by another program can take that long to be
+reported. A client should watch only what it shows, and end the watch when its
+window is not in use.
 
 ## Open questions
 
@@ -587,18 +740,13 @@ something itself.
   is answered without a size owner. A program that asks for the cursor
   position then gets no answer.
 - **Retention.** The daemon keeps the last 8 MiB of output per session, in
-  memory. Whether to keep more on disk is not decided.
+  memory, and none of it when it goes down. Whether to keep output on disk is
+  not decided.
 - **Deleting.** `fs.remove` cannot be undone. Moving to the trash instead
   works differently on every system and has no meaning on a server without a
   desktop.
 - **Folders without git.** A project has to be a git repository. A plain
   folder can be browsed and can run sessions, but it cannot be a project.
-- **Naming a piece of work.** A worktree has no title of its own to show in
-  place of its branch. A client can show the `title` of a session in it, which
-  is only as good as what the agent puts there.
-- **Waiting or just quiet.** `activity` cannot tell an agent that waits for an
-  answer from one that thinks without printing. Whether agents should be able
-  to say so themselves is not decided.
 - **Generated types.** Only the binary frames are checked against shared test
   data. The JSON types are kept in step by hand. Generating one side from the
   other would remove the risk.

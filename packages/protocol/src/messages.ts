@@ -50,12 +50,16 @@ export type SessionStatus = "running" | "exited";
 /** Whether a session's process is producing output. */
 export type Activity = "busy" | "idle";
 
+/** What a session's program says about itself. */
+export type SessionState = "working" | "waiting" | "done";
+
 export interface Session {
   id: string;
   name: string;
   cwd: string;
   command: string[];
   status: SessionStatus;
+  /** Null while it runs, and when the daemon went down before it ended. */
   exitCode: number | null;
   cols: number;
   rows: number;
@@ -70,6 +74,19 @@ export interface Session {
   activity: Activity;
   /** When `activity` last changed. RFC 3339, UTC. */
   activityAt: string;
+  /** Null while the program has not reported one. */
+  state: SessionState | null;
+  /** When the program last reported a state. RFC 3339, UTC. */
+  stateAt: string | null;
+  /** The model the program says it uses, or "". */
+  model: string;
+}
+
+/** Body of `POST /v1/report/<key>`. What is left out stays as it was. */
+export interface Report {
+  /** "none" takes back the state and the model. */
+  state?: SessionState | "none";
+  model?: string;
 }
 
 /** A git repository the daemon has been told about. */
@@ -87,6 +104,8 @@ export interface Worktree {
   /** Null when no branch is checked out. */
   branch: string | null;
   main: boolean;
+  /** What is being worked on there, or "". */
+  title: string;
 }
 
 export interface WorktreeCreateParams {
@@ -224,6 +243,39 @@ export interface GitFilesParams {
   files: string[];
 }
 
+/** One side of one changed file, named as `git.status` names it. */
+export interface GitDiffParams {
+  path: string;
+  file: string;
+  origPath?: string;
+  /** What is staged, instead of what is not. */
+  staged?: boolean;
+}
+
+export interface GitDiffResult {
+  /** Base64 of the patch. Empty when this side has no change. */
+  patch: string;
+  binary: boolean;
+  /** True when the patch was cut short. */
+  truncated: boolean;
+}
+
+export interface GitBranch {
+  /** With the remote's name in front for a remote's branch. */
+  name: string;
+  remote: boolean;
+  /** Time of its last commit. RFC 3339. */
+  committedAt: string;
+  /** The worktree that has it checked out, or null. */
+  worktree: string | null;
+}
+
+export interface GitBranchesResult {
+  /** The one committed to last first. */
+  branches: GitBranch[];
+  truncated: boolean;
+}
+
 export interface FsChanged {
   watch: number;
   /** The entries that changed. Absent when too much happened to tell. */
@@ -257,6 +309,12 @@ export interface SessionCreateParams {
   name?: string;
 }
 
+export interface SessionRestartParams {
+  sessionId: string;
+  /** Runs this in place of the session's command. */
+  command?: string[];
+}
+
 export interface TerminalAttachParams {
   sessionId: string;
   /** Offset just past the last byte the client processed. Resumes there. */
@@ -285,6 +343,7 @@ export interface Methods {
   "session.list": { params: Empty; result: { sessions: Session[] } };
   "session.create": { params: SessionCreateParams; result: { session: Session } };
   "session.rename": { params: { sessionId: string; name: string }; result: Empty };
+  "session.restart": { params: SessionRestartParams; result: { session: Session } };
   "session.close": { params: { sessionId: string }; result: Empty };
   "terminal.attach": { params: TerminalAttachParams; result: TerminalAttachResult };
   "terminal.detach": { params: { channel: number }; result: Empty };
@@ -294,6 +353,7 @@ export interface Methods {
   "project.rename": { params: { projectId: string; name: string }; result: Empty };
   "project.remove": { params: { projectId: string }; result: Empty };
   "worktree.create": { params: WorktreeCreateParams; result: { worktree: Worktree } };
+  "worktree.rename": { params: { projectId: string; path: string; title: string }; result: Empty };
   "worktree.remove": { params: WorktreeRemoveParams; result: Empty };
   "fs.roots": { params: Empty; result: { roots: string[]; home: string } };
   "fs.list": { params: { path: string }; result: FsListResult };
@@ -310,6 +370,14 @@ export interface Methods {
   "git.stage": { params: GitFilesParams; result: Empty };
   "git.unstage": { params: GitFilesParams; result: Empty };
   "git.commit": { params: { path: string; message: string }; result: { head: string } };
+  "git.diff": { params: GitDiffParams; result: GitDiffResult };
+  "git.discard": { params: GitFilesParams; result: Empty };
+  "git.branches": { params: { path: string }; result: GitBranchesResult };
+  "git.fetch": { params: { path: string }; result: Empty };
+  "git.pull": { params: { path: string }; result: Empty };
+  "git.push": { params: { path: string }; result: Empty };
+  "git.watch": { params: { path: string }; result: { watch: number } };
+  "git.unwatch": { params: { watch: number }; result: Empty };
 }
 
 export type Method = keyof Methods;
@@ -323,6 +391,7 @@ export interface Events {
   "project.updated": { project: Project };
   "project.removed": { projectId: string };
   "fs.changed": FsChanged;
+  "git.changed": { watch: number };
 }
 
 export type EventName = keyof Events;
