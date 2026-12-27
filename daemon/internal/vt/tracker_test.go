@@ -125,3 +125,23 @@ func TestPrimaryDA(t *testing.T) {
 		})
 	}
 }
+
+func TestAltScreen(t *testing.T) {
+	var tr Tracker
+	for _, step := range []struct {
+		output string
+		want   bool
+	}{
+		{"hello", false},
+		{"\x1b[?1049h", true},
+		{"text\x1b[?25l", true},
+		{"\x1b[?1049l", false},
+		{"\x1b[?47h", true},
+		{"\x1bc", false},
+	} {
+		tr.Write([]byte(step.output))
+		if got := tr.AltScreen(); got != step.want {
+			t.Errorf("after %q: %v, want %v", step.output, got, step.want)
+		}
+	}
+}

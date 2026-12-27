@@ -222,6 +222,14 @@ func (l *Log) Resize(cols, rows uint16) {
 	l.notify()
 }
 
+// AltScreen reports whether the program is on the alternate screen at the
+// end of the log.
+func (l *Log) AltScreen() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.tracker.AltScreen()
+}
+
 // Head returns the end of the log.
 func (l *Log) Head() uint64 {
 	l.mu.Lock()

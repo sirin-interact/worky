@@ -28,6 +28,9 @@ type channel struct {
 	// and the daemon answered it. No output frame crosses it. What a new run
 	// of the session puts out is live for a client that was attached already.
 	replyFrom uint64
+	// partial is set when the stream began after the start of the run, so
+	// that the client does not know what was on the screen.
+	partial bool
 	// pending holds frames to send before reading the log again.
 	pending [][]byte
 }
@@ -50,6 +53,8 @@ func (ch *channel) open(from, backlog *uint64) uint64 {
 	ch.run = start.Run
 	ch.replyFrom = max(ch.replyFrom, live)
 	ch.pending = ch.pending[:0]
+	// Also when the client resumes: it may have missed the start before.
+	ch.partial = start.Cursor.Offset != start.Run
 	if !start.Reset {
 		return start.Head
 	}
@@ -115,7 +120,17 @@ func (ch *channel) next(scratch []byte) ([]byte, bool) {
 			// again.
 			backlog := uint64(catchUpBacklog)
 			ch.open(nil, &backlog)
+			ch.repaint()
 		}
+	}
+}
+
+// repaint has the program draw its screen again if the client missed what was
+// on it and is the one the program draws for. It does not wait for that.
+func (ch *channel) repaint() {
+	if ch.partial && ch.sess != nil && ch.sess.IsOwner(ch) {
+		ch.partial = false
+		go ch.sess.Repaint()
 	}
 }
 

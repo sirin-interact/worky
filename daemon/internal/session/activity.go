@@ -229,6 +229,9 @@ func (s *Session) stopTimers() {
 	if s.quiet != nil {
 		s.quiet.Stop()
 	}
+	if s.holdTimer != nil {
+		s.holdTimer.Stop()
+	}
 	if s.titleTimer != nil {
 		s.titleTimer.Stop()
 		s.titleTimer = nil

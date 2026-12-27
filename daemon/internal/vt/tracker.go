@@ -66,6 +66,12 @@ func (t *Tracker) Safe() bool {
 	return t.st == ground && t.utf8Left == 0
 }
 
+// AltScreen reports whether the program draws on the alternate screen, as
+// full-screen programs do.
+func (t *Tracker) AltScreen() bool {
+	return t.modes[1049] || t.modes[1047] || t.modes[47]
+}
+
 // TakePrimaryDA returns how many primary device attributes queries were seen
 // since the last call.
 func (t *Tracker) TakePrimaryDA() int {

@@ -300,3 +300,45 @@ func TestSlowClose(t *testing.T) {
 	}
 	other.mustCall(protocol.MethodWorktreeRemove, protocol.WorktreeRemoveParams{ProjectID: added.Project.ID, Path: made.Worktree.Path}, nil)
 }
+
+// A client that missed the start of a full-screen program gets its screen
+// drawn again once it takes the size.
+func TestRepaintAfterAPartialStream(t *testing.T) {
+	d := startDaemon(t)
+	first := connect(t, d)
+	sess := first.createEcho(d)
+	ch, _ := first.attach(sess.ID, nil, nil)
+	first.waitText(ch, "ready")
+	first.input(ch, ptytest.FloodLine+"\r")
+	first.waitText(ch, ptytest.FloodDone)
+	first.input(ch, ptytest.AltScreenLine+"\r")
+	first.waitText(ch, ptytest.AltScreen)
+	first.mustCall(protocol.MethodTerminalDetach, protocol.TerminalDetachParams{Channel: ch}, nil)
+
+	late := connect(t, d)
+	defer late.checkStreams()
+	none := uint64(0)
+	ch, _ = late.attach(sess.ID, nil, &none)
+	count := func() int {
+		kinds, _, _, _, _ := late.snapshot(ch)
+		n := 0
+		for _, kind := range kinds {
+			if kind == "resize" {
+				n++
+			}
+		}
+		return n
+	}
+	poll(t, "the stream to begin", func() (bool, string) {
+		kinds, _, _, _, _ := late.snapshot(ch)
+		return len(kinds) > 0, ""
+	})
+	if n := count(); n != 0 {
+		t.Fatalf("%d changes of size before the client took it", n)
+	}
+	late.mustCall(protocol.MethodTerminalResize, protocol.TerminalResizeParams{Channel: ch, Cols: 80, Rows: 24}, nil)
+	poll(t, "the size to change for a moment", func() (bool, string) {
+		_, _, _, cols, rows := late.snapshot(ch)
+		return count() > 0 && cols == 80 && rows == 24, ""
+	})
+}

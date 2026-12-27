@@ -378,6 +378,7 @@ func (c *conn) dispatch(req protocol.Request) (result any, then func(), perr *pr
 			return nil, nil, perr
 		}
 		ch.replyFrom = max(ch.replyFrom, since)
+		ch.repaint()
 		return empty{}, nil, nil
 
 	case protocol.MethodHello:

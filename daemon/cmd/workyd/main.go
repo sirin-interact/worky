@@ -42,6 +42,9 @@ const (
 	// The log file starts over when it reaches this size.
 	maxLog = 4 << 20
 
+	// How long a new session's output waits for a client to take the size.
+	outputHold = time.Second
+
 	// How long another daemon in the same directory may take to leave.
 	lockLimit = 15 * time.Second
 )
@@ -202,6 +205,7 @@ func run() error {
 	}
 	defer sessions.Shutdown()
 	sessions.SetEnvironment(environment)
+	sessions.SetHold(outputHold)
 	if executable, err := os.Executable(); err == nil {
 		sessions.SetReporting(reportURL(ln.Addr()), executable)
 	}

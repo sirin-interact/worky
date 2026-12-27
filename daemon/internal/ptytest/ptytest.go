@@ -28,6 +28,8 @@ const (
 	// PrintReport prints report:<URL>, with the URL it was given to report
 	// to, then behaves like Echo.
 	PrintReport = "print-report"
+	// AskCursor asks where the cursor is, then behaves like Echo.
+	AskCursor = "ask-cursor"
 	// Farewell prints "ready" and does nothing more. When its terminal is
 	// taken away it takes a moment, writes the file FarewellFile in its
 	// directory and exits.
@@ -58,6 +60,12 @@ const (
 // title to the rest of it.
 const TitlePrefix = "title "
 
+// The input line AltScreenLine makes the helper go to the alternate screen.
+const (
+	AltScreenLine = "alt"
+	AltScreen     = "\x1b[?1049h"
+)
+
 // RunHelper turns the process into the helper program when it was started
 // through Command. It does not return in that case.
 func RunHelper() {
@@ -67,6 +75,9 @@ func RunHelper() {
 	}
 	if mode == AskDeviceAttributes {
 		fmt.Print("\x1b[c")
+	}
+	if mode == AskCursor {
+		fmt.Print("\x1b[6n")
 	}
 	if mode == Farewell || mode == Stubborn {
 		// Windows ends a console with an event that Go turns into SIGTERM.
@@ -100,6 +111,8 @@ func RunHelper() {
 			os.Exit(3)
 		case FloodLine:
 			flood()
+		case AltScreenLine:
+			fmt.Print(AltScreen + "alt\n")
 		case LastWordsLine:
 			// Silence first, so the words are all the reader has left to
 			// collect when the program is gone.

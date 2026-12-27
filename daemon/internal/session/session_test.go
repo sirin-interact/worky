@@ -525,3 +525,71 @@ func TestCloseEndsWhatTheProgramLeaves(t *testing.T) {
 		t.Error("something still holds the terminal")
 	}
 }
+
+func TestOutputWaitsForAnOwner(t *testing.T) {
+	m, _ := newManager(t)
+	m.SetHold(time.Hour)
+
+	// Whoever takes the size answers what the program asked at its start.
+	s := startHelper(t, m, ptytest.AskCursor)
+	time.Sleep(300 * time.Millisecond)
+	if head := s.Log.Head(); head != 0 {
+		t.Fatalf("%d bytes were logged with nobody there", head)
+	}
+	since, perr := s.Resize("me", "c_1", 80, 24)
+	if perr != nil || since != 0 {
+		t.Errorf("the owner answers from %d on, %v", since, perr)
+	}
+	follow(t, s).waitFor("ready")
+
+	// A program that writes a lot is not waiting for an answer.
+	s = startHelper(t, m, ptytest.Echo)
+	s.Input([]byte(ptytest.FloodLine + "\r"))
+	follow(t, s).waitFor(ptytest.FloodDone)
+
+	// A program that is gone before anyone came has its output kept.
+	if runtime.GOOS != "windows" {
+		s, perr := m.Create(protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{"/bin/echo", "short"}})
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		follow(t, s).waitFor("short")
+	}
+
+	m.SetHold(100 * time.Millisecond)
+	follow(t, startHelper(t, m, ptytest.Echo)).waitFor("ready")
+}
+
+func TestRepaint(t *testing.T) {
+	m, _ := newManager(t)
+	s := startHelper(t, m, ptytest.Echo)
+	out := follow(t, s)
+	out.waitFor("ready")
+
+	sizes := func() (rows []uint16) {
+		cursor := s.Log.Open(nil, nil).Cursor
+		for {
+			item, ok := s.Log.Next(&cursor, nil, 1<<16)
+			if !ok {
+				return rows
+			}
+			if item.Kind == termlog.Resize {
+				rows = append(rows, item.Rows)
+			}
+		}
+	}
+	s.Repaint()
+	if got := sizes(); len(got) != 0 {
+		t.Errorf("a program that is not full-screen was resized to %v", got)
+	}
+	s.Input([]byte(ptytest.AltScreenLine + "\r"))
+	out.waitFor(ptytest.AltScreen)
+	s.Repaint()
+	// Without output in between, the two are one entry in the log.
+	if got := sizes(); len(got) == 0 || got[len(got)-1] != 24 {
+		t.Errorf("a full-screen program saw the sizes %v", got)
+	}
+	if info := s.Info(); info.Rows != 24 || info.Cols != 80 {
+		t.Errorf("the session is left at %dx%d", info.Cols, info.Rows)
+	}
+}

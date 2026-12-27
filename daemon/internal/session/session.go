@@ -51,6 +51,14 @@ const (
 	// How long closing a PTY waits for a write to it that is still going on.
 	writeLimit = time.Second
 
+	// How long a program gets to notice the first of the two changes of size
+	// that make it draw its screen again.
+	repaintLimit = 400 * time.Millisecond
+
+	// The most output that is held back. A program that writes this much does
+	// not wait for an answer.
+	maxHeld = 1 << 20
+
 	// The variables a session's program finds the daemon by. See Report.
 	envReport = "WORKY_REPORT"
 	envDaemon = "WORKYD"
@@ -85,6 +93,7 @@ type Manager struct {
 	reportURL  string
 	executable string
 	env        Environment
+	hold       time.Duration
 }
 
 // Environment sees to the environment that programs inherit from this
@@ -181,6 +190,16 @@ func (m *Manager) SetEnvironment(env Environment) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.env = env
+}
+
+// SetHold sets how long the output of a new session is held back while no
+// client has taken the size. A program that asks the terminal something at
+// its start, such as where the cursor is, is then answered by the client that
+// created the session. It would go unanswered if it was read before.
+func (m *Manager) SetHold(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hold = d
 }
 
 // place returns the worktree a directory is in. The caller holds placeMu.
@@ -406,7 +425,7 @@ func (m *Manager) launch(sp spec, cols, rows int) (run *process, argv []string, 
 		return nil, nil, protocolError(protocol.ErrInvalidRequest, "cwd %q is not a directory", sp.cwd)
 	}
 	m.mu.Lock()
-	env := m.env
+	env, hold := m.env, m.hold
 	m.mu.Unlock()
 	if env != nil {
 		env.Touch()
@@ -447,6 +466,7 @@ func (m *Manager) launch(sp spec, cols, rows int) (run *process, argv []string, 
 		pty:    pty,
 		cmd:    cmd,
 		input:  make(chan []byte, 256),
+		hold:   hold,
 		exited: make(chan struct{}),
 		done:   make(chan struct{}),
 	}
@@ -527,6 +547,7 @@ type process struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	input  chan []byte
+	hold   time.Duration // see SetHold
 	exited chan struct{} // closed when the process is gone
 	done   chan struct{} // closed when its output is logged as well
 
@@ -575,7 +596,13 @@ type Session struct {
 	scan       titleScanner
 	quiet      *time.Timer // fires when the output has stopped
 	titleTimer *time.Timer // set while a title change is waiting to be reported
-	task       string      // what the title last said the program works on
+
+	// Output that waits for a client to take the size. See SetHold.
+	holding   bool
+	held      []byte
+	holdTimer *time.Timer
+
+	task string // what the title last said the program works on
 
 	// reserved is an offset the log has not reached. See store.go.
 	reserved uint64
@@ -594,6 +621,17 @@ func (s *Session) begin(run *process, argv []string) {
 	run.lastRead.Store(now.UnixNano())
 	s.stopTimers()
 	s.quiet = time.AfterFunc(idleAfter, s.goIdle)
+	if s.holding = s.owner == nil && run.hold > 0; s.holding {
+		s.holdTimer = time.AfterFunc(run.hold, func() {
+			s.mu.Lock()
+			var e effects
+			if s.run == run {
+				e = s.unhold()
+			}
+			s.mu.Unlock()
+			s.apply(e)
+		})
+	}
 }
 
 // follow starts to carry a process's output and input.
@@ -623,31 +661,86 @@ func (s *Session) readLoop(run *process, done chan<- struct{}) {
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := run.pty.Read(buf)
+		var e effects
+		// Under the lock, so a client that takes the size meanwhile knows
+		// exactly which queries were left for it.
+		s.mu.Lock()
 		if n > 0 {
 			run.lastRead.Store(time.Now().UnixNano())
-			// Under the lock, so a client that takes the size meanwhile
-			// knows exactly which queries were left for it.
-			s.mu.Lock()
-			queries := s.Log.Write(buf[:n])
-			unowned := s.owner == nil
-			activityChanged := s.observe(buf[:n])
-			reserve := s.reserveOffsets()
-			s.mu.Unlock()
-			if reserve {
-				s.mgr.save()
-			}
-			if activityChanged {
-				s.mgr.emitUpdated(s)
-			}
-			// Some programs wait for this answer before they start, and
-			// without a size owner no client will send it.
-			if queries > 0 && unowned {
-				s.Input([]byte(strings.Repeat(primaryDAReply, queries)))
-			}
+			e = s.take(buf[:n])
 		}
+		if err != nil {
+			e.add(s.unhold())
+		}
+		s.mu.Unlock()
+		s.apply(e)
 		if err != nil {
 			return
 		}
+	}
+}
+
+// effects is what is left to do after output was taken, without the lock.
+type effects struct {
+	answers int  // queries for the daemon to answer
+	active  bool // the session's activity changed
+	reserve bool // the file has to be written before more output comes
+}
+
+func (e *effects) add(more effects) {
+	e.answers += more.answers
+	e.active = e.active || more.active
+	e.reserve = e.reserve || more.reserve
+}
+
+// take logs output, or keeps it while it is held back. It is read in any
+// case: macOS throws away what nobody read when a program ends. The caller
+// holds s.mu.
+func (s *Session) take(p []byte) (e effects) {
+	if s.holding && len(s.held)+len(p) <= maxHeld {
+		s.held = append(s.held, p...)
+		return e
+	}
+	e = s.unhold()
+	e.add(s.log(p))
+	return e
+}
+
+// unhold logs what was held back, and ends that. The caller holds s.mu.
+func (s *Session) unhold() (e effects) {
+	if !s.holding {
+		return e
+	}
+	s.holdTimer.Stop()
+	if held := s.held; len(held) > 0 {
+		e = s.log(held)
+	}
+	s.holding, s.held = false, nil
+	return e
+}
+
+// log adds output to the log. The caller holds s.mu.
+func (s *Session) log(p []byte) (e effects) {
+	queries := s.Log.Write(p)
+	if s.owner == nil {
+		e.answers = queries
+	}
+	e.active = s.observe(p)
+	e.reserve = s.reserveOffsets()
+	return e
+}
+
+func (s *Session) apply(e effects) {
+	if e.reserve {
+		s.mgr.save()
+	}
+	if e.active {
+		s.mgr.emitUpdated(s)
+	}
+	// Some programs wait for this answer before they start, and without a
+	// size owner no client will send it.
+	if e.answers > 0 {
+		s.Input([]byte(strings.Repeat(primaryDAReply, e.answers)))
 	}
 }
 
@@ -871,9 +964,11 @@ func (s *Session) Resize(key any, clientID string, cols, rows int) (since uint64
 	}
 	sizeChanged := s.info.Cols != cols || s.info.Rows != rows
 	ownerChanged := s.owner != key
+	var held effects
 	if ownerChanged {
 		s.owner = key
 		s.ownerSince = s.Log.Head()
+		held = s.unhold()
 	}
 	since = s.ownerSince
 	s.info.SizeOwner = &clientID
@@ -891,10 +986,45 @@ func (s *Session) Resize(key any, clientID string, cols, rows int) (since uint64
 	}
 	s.sizeMu.Unlock()
 
+	s.apply(held)
 	if sizeChanged || ownerChanged {
 		s.mgr.emitUpdated(s)
 	}
 	return since, nil
+}
+
+// Repaint makes a full-screen program draw its screen again. A client whose
+// stream began partway through knows the program's modes, and not what was on
+// the screen. Programs draw everything when their size changes, and only then,
+// so it changes for a moment.
+func (s *Session) Repaint() {
+	if !s.Log.AltScreen() || !s.shape(-1) {
+		return
+	}
+	// A program that is busy could take two changes at once for none. It has
+	// noticed the first one when it draws.
+	head := s.Log.Head()
+	for deadline := time.Now().Add(repaintLimit); s.Log.Head() == head && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.shape(0)
+}
+
+// shape sets the terminal to the session's size with some rows more. It
+// reports whether there is a program that sees that.
+func (s *Session) shape(more int) bool {
+	s.sizeMu.Lock()
+	defer s.sizeMu.Unlock()
+	s.mu.Lock()
+	live := !s.closed && s.info.Status == protocol.StatusRunning
+	id, run, cols, rows := s.info.ID, s.run, s.info.Cols, s.info.Rows+more
+	s.mu.Unlock()
+	if !live || rows < 1 {
+		return false
+	}
+	s.Log.Resize(uint16(cols), uint16(rows))
+	run.resize(id, cols, rows)
+	return true
 }
 
 // Release gives up size ownership if key holds it.

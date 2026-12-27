@@ -366,7 +366,10 @@ and attach again to recover.
 When a reset does not start at the beginning of a run, the state frames
 after it restore what the skipped output had set: terminal modes, the keypad
 mode, keyboard protocol flags and the cursor style. They do not restore what
-was on the screen, the colours in effect or a scroll region.
+was on the screen, the colours in effect or a scroll region. For a program on
+the alternate screen, the daemon therefore changes the session's size for a
+moment once such a client is the size owner, which makes the program draw its
+screen again. The clients see that as resize frames.
 
 ### Queries
 
@@ -388,6 +391,12 @@ these hold, and drops it otherwise:
 
 The daemon ends an output frame at each of those boundaries, so a reply's
 offset always falls clearly on one side.
+
+Some programs ask right when they start. When nobody owns the size at the start
+of a run, the daemon holds back its output until a client has taken the size,
+so the client that created the session can answer. That ends after a second,
+when the program ends, or when it has written 1 MiB. A client should attach and
+take the size right after `session.create`, and before `session.restart`.
 
 While a session has no size owner, the daemon answers one query itself: the
 primary device attributes query, because some programs wait for that answer
@@ -782,12 +791,11 @@ window is not in use.
 
 ## Open questions
 
-- **The screen after a reset.** A reset that starts partway through a session
-  restores modes but not what was on the screen, so a full-screen program can
-  look wrong until it repaints. The daemon may have to prompt a repaint, or
-  run a terminal emulator and send a full snapshot. The frames above carry
-  either. Changing the session's size made the programs tried so far repaint
-  in full. Setting the size it already has did not.
+- **The screen after a reset.** A client that does not own the size, or whose
+  program is not on the alternate screen, can still see a wrong screen for a
+  while after a reset that starts partway through a run. Running a terminal
+  emulator in the daemon and sending a full snapshot would solve that. The
+  frames above can carry one.
 - **Queries with nobody attached.** Only the primary device attributes query
   is answered without a size owner. A program that asks for the cursor
   position then gets no answer.
