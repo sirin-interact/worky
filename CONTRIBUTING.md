@@ -83,9 +83,10 @@ pnpm dev                                                    # in the repository 
 no flag.
 
 The daemon listens on `127.0.0.1:7433`. It keeps its files in `worky/` in
-your user config directory: the token it writes on first run, and the list of
-projects. `-config-dir` points it at another directory, which is handy for
-trying things without touching your own setup.
+your user config directory: the token it writes on first run, the lists of
+projects and sessions, and its log, `workyd.log`. `-config-dir` points it at
+another directory, which is handy for trying things without touching your own
+setup. Two daemons must not share one.
 
 Before you open a pull request, run the checks for the area you touched:
 
