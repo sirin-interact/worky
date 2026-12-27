@@ -151,7 +151,7 @@ func (s *Session) settle() (changed bool) {
 	if s.closed || s.info.Status != protocol.StatusRunning {
 		return false
 	}
-	wrote := time.Unix(0, s.run.lastRead.Load())
+	wrote := s.run.wroteAt()
 	if s.info.Activity == protocol.ActivityBusy {
 		// The timer may have fired just as more output arrived.
 		if left := idleAfter - time.Since(wrote); left > 0 {

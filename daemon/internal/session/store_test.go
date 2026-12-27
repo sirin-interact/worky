@@ -290,3 +290,49 @@ func TestTaskOf(t *testing.T) {
 		}
 	}
 }
+
+func TestNoSessionsWhileStopping(t *testing.T) {
+	m, _ := newManager(t)
+	s := startHelper(t, m, ptytest.Echo)
+	follow(t, s).waitFor("ready")
+	m.Shutdown()
+	argv, env := ptytest.Command(ptytest.Echo)
+	if _, perr := m.Create(protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: argv, Env: env}); perr == nil {
+		t.Error("a session was made after the last one was ended")
+	}
+	if _, perr := m.Restart(protocol.SessionRestartParams{SessionID: s.Info().ID}); perr == nil {
+		t.Error("a session was restarted after the last one was ended")
+	}
+	if n := len(m.List()); n != 1 {
+		t.Errorf("%d sessions are listed", n)
+	}
+}
+
+// One session in a directory that does not answer must not keep the others
+// from their worktrees, nor new ones from being made.
+func TestRelocateGoesOnWithoutTheSlow(t *testing.T) {
+	m, _ := newManager(t)
+	slow, quick := startHelper(t, m, ptytest.Echo), startHelper(t, m, ptytest.Echo)
+	slow.mu.Lock()
+	slow.info.Cwd = filepath.Join(workDir, "slow")
+	slow.mu.Unlock()
+	stuck := make(chan struct{})
+	defer close(stuck)
+	m.SetWorktreeOf(func(path string) string {
+		if filepath.Base(path) == "slow" {
+			<-stuck
+		}
+		return "/tree"
+	})
+	start := time.Now()
+	m.Relocate()
+	if took := time.Since(start); took > relocateWait+waitLimit/2 {
+		t.Errorf("it waited %v", took)
+	}
+	if got := quick.Info().Worktree; got == nil || *got != "/tree" {
+		t.Errorf("the other session is in %v", got)
+	}
+	if got := startHelper(t, m, ptytest.Echo).Info().Worktree; got == nil || *got != "/tree" {
+		t.Errorf("a new session is in %v", got)
+	}
+}

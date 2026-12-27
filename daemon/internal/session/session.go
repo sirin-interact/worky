@@ -51,6 +51,10 @@ const (
 	// How long closing a PTY waits for a write to it that is still going on.
 	writeLimit = time.Second
 
+	// How long a change of the worktrees waits for the sessions to be matched
+	// to them.
+	relocateWait = 2 * time.Second
+
 	// How long a program gets to notice the first of the two changes of size
 	// that make it draw its screen again.
 	repaintLimit = 400 * time.Millisecond
@@ -74,9 +78,10 @@ type Manager struct {
 	frozen    bool        // guarded by saveMu
 	saveTimer *time.Timer // guarded by mu, set while a save is waiting
 
-	// placeMu is held while sessions are matched to worktrees, so the last
-	// match made is the one that stands. It is taken before emitMu.
+	// placeMu is held while sessions are listed and given their worktrees, so
+	// the last match made is the one that stands. It is taken before emitMu.
 	placeMu sync.Mutex
+	placing uint64 // counts the calls of Relocate, guarded by placeMu
 
 	// emitMu is held while an event is sent, so subscribers get events in the
 	// order things happened.
@@ -86,6 +91,7 @@ type Manager struct {
 	sessions   map[string]*Session
 	order      []*Session
 	closing    map[*Session]struct{} // no longer listed, and not gone yet
+	stopping   bool                  // set by Shutdown
 	subs       map[uint64]func(event string, data any)
 	nextSub    uint64
 	worktreeOf func(path string) string
@@ -202,7 +208,8 @@ func (m *Manager) SetHold(d time.Duration) {
 	m.hold = d
 }
 
-// place returns the worktree a directory is in. The caller holds placeMu.
+// place returns the worktree a directory is in. That takes as long as the
+// drive the directory is on.
 func (m *Manager) place(cwd string) *string {
 	m.mu.Lock()
 	fn := m.worktreeOf
@@ -217,23 +224,49 @@ func (m *Manager) place(cwd string) *string {
 }
 
 // Relocate matches every session to its worktree again. It is called when
-// the set of worktrees has changed.
+// the set of worktrees has changed. A session in a directory that does not
+// answer is left for later.
 func (m *Manager) Relocate() {
 	m.placeMu.Lock()
-	defer m.placeMu.Unlock()
+	m.placing++
+	turn := m.placing
+	sessions := m.all()
+	m.placeMu.Unlock()
 
-	for _, s := range m.all() {
-		worktree := m.place(s.Info().Cwd)
-		s.mu.Lock()
-		old := s.info.Worktree
-		changed := (old == nil) != (worktree == nil) || (old != nil && *old != *worktree)
-		if changed {
-			s.info.Worktree = worktree
+	placed := make(chan struct{})
+	go func() {
+		defer close(placed)
+		var wg sync.WaitGroup
+		for _, s := range sessions {
+			wg.Go(func() { m.relocate(s, turn) })
 		}
-		s.mu.Unlock()
-		if changed {
-			m.emitUpdated(s)
-		}
+		wg.Wait()
+	}()
+	select {
+	case <-placed:
+	case <-time.After(relocateWait):
+		slog.Warn("the directories of some sessions do not answer")
+	}
+}
+
+// relocate matches one session to its worktree, unless the worktrees have
+// changed again since turn. The match made for that change is the right one.
+func (m *Manager) relocate(s *Session, turn uint64) {
+	worktree := m.place(s.Info().Cwd)
+	m.placeMu.Lock()
+	defer m.placeMu.Unlock()
+	if m.placing != turn {
+		return
+	}
+	s.mu.Lock()
+	old := s.info.Worktree
+	changed := (old == nil) != (worktree == nil) || (old != nil && *old != *worktree)
+	if changed {
+		s.info.Worktree = worktree
+	}
+	s.mu.Unlock()
+	if changed {
+		m.emitUpdated(s)
 	}
 }
 
@@ -260,7 +293,7 @@ func (m *Manager) WroteSince(t time.Time) []protocol.Session {
 	var out []protocol.Session
 	for _, s := range m.all() {
 		s.mu.Lock()
-		if s.run != nil && s.run.lastRead.Load() > t.UnixNano() {
+		if s.run != nil && s.run.wroteAt().After(t) {
 			out = append(out, s.info)
 		}
 		s.mu.Unlock()
@@ -362,6 +395,15 @@ func (m *Manager) Create(p protocol.SessionCreateParams) (*Session, *protocol.Er
 	defer m.emitMu.Unlock()
 
 	m.mu.Lock()
+	if m.stopping {
+		m.mu.Unlock()
+		s.mu.Lock()
+		s.closed = true
+		s.stopTimers()
+		s.mu.Unlock()
+		run.abandon()
+		return nil, protocolError(protocol.ErrInternal, "the daemon is about to end")
+	}
 	m.sessions[s.info.ID] = s
 	m.order = append(m.order, s)
 	m.mu.Unlock()
@@ -533,6 +575,10 @@ func (m *Manager) Close(id string) *protocol.Error {
 // Shutdown ends every session's process. The sessions stay in the file, for
 // the next Open.
 func (m *Manager) Shutdown() {
+	// First, so that every session there is gets into the file.
+	m.mu.Lock()
+	m.stopping = true
+	m.mu.Unlock()
 	m.freeze()
 	m.mu.Lock()
 	sessions := slices.AppendSeq(slices.Clone(m.order), maps.Keys(m.closing))
@@ -543,6 +589,16 @@ func (m *Manager) Shutdown() {
 	}
 	wg.Wait()
 }
+
+// begun is what times are counted from that must not jump when someone sets
+// the clock.
+var begun = time.Now()
+
+// wrote notes that the process put something out just now.
+func (r *process) wrote() { r.lastRead.Store(int64(time.Since(begun))) }
+
+// wroteAt returns when the process last put something out.
+func (r *process) wroteAt() time.Time { return begun.Add(time.Duration(r.lastRead.Load())) }
 
 // process is one run of a session's command, in a PTY of its own.
 type process struct {
@@ -555,7 +611,7 @@ type process struct {
 	exited chan struct{} // closed when the process is gone
 	done   chan struct{} // closed when its output is logged as well
 
-	lastRead atomic.Int64 // unix nanoseconds
+	lastRead atomic.Int64 // when it last put something out, as the time since begun
 
 	// ptyMu keeps the PTY from being closed while it is written to or
 	// resized, and from being used after it is closed.
@@ -614,7 +670,6 @@ type Session struct {
 
 // begin makes run the session's process. The caller holds s.mu.
 func (s *Session) begin(run *process, argv []string) {
-	now := time.Now()
 	s.run = run
 	s.info.Command = argv
 	s.info.Status, s.info.ExitCode = protocol.StatusRunning, nil
@@ -622,7 +677,7 @@ func (s *Session) begin(run *process, argv []string) {
 	s.info.Title = ""
 	s.scan, s.task = titleScanner{}, ""
 	s.setActivity(protocol.ActivityBusy)
-	run.lastRead.Store(now.UnixNano())
+	run.wrote()
 	s.stopTimers()
 	s.quiet = time.AfterFunc(idleAfter, s.goIdle)
 	if s.holding = s.owner == nil && run.hold > 0; s.holding {
@@ -670,7 +725,7 @@ func (s *Session) readLoop(run *process, done chan<- struct{}) {
 		// exactly which queries were left for it.
 		s.mu.Lock()
 		if n > 0 {
-			run.lastRead.Store(time.Now().UnixNano())
+			run.wrote()
 			e = s.take(buf[:n])
 		}
 		if err != nil {
@@ -856,7 +911,7 @@ func (s *Session) waitLoop(run *process, readDone <-chan struct{}) {
 	deadline := exited.Add(drainLimit)
 drain:
 	for time.Now().Before(deadline) {
-		last := time.Unix(0, run.lastRead.Load())
+		last := run.wroteAt()
 		if last.Before(exited) {
 			last = exited
 		}
