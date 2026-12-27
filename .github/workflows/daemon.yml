@@ -38,7 +38,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: daemon/go.mod
+          go-version: "1.26.x" # not go.mod, which names the oldest that will do
+          check-latest: true
           cache-dependency-path: daemon/go.mod
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }

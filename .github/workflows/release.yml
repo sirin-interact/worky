@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: daemon/go.mod
+          go-version: "1.26.x" # not go.mod, which names the oldest that will do
           check-latest: true
           cache: false
       - run: sh daemon/release.sh 0.0.1 site/download/v0.0.1
@@ -94,10 +94,13 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: daemon/go.mod
+          go-version: "1.26.x" # not go.mod, which names the oldest that will do
           check-latest: true
           cache: false
       - run: go test ./...
+        working-directory: daemon
+      # The last chance to notice, also for what was found since the last run.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
         working-directory: daemon
       - run: sh daemon/release.sh "${TAG#v}" dist
       - name: Create the draft release
