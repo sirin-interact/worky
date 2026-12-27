@@ -1,18 +1,88 @@
 name: release
 
-# Builds workyd for every system it runs on, for machines that only run the
-# daemon. The files go into a draft release, to be looked at and published by
-# hand.
+# Builds workyd for every system it runs on. For a tag, the files go into a
+# draft release, to be looked at and published by hand. For a pull request
+# that touches the release, they are only built and tried.
 
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - "daemon/release.sh"
+      - "daemon/install.sh"
+      - "daemon/cmd/workyd/service*.go"
+      - "daemon/go.mod"
+      - "daemon/go.sum"
+      - ".github/workflows/release.yml"
 
 permissions:
   contents: read
 
 jobs:
-  daemon:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: daemon/go.mod
+          check-latest: true
+          cache: false
+      - run: sh daemon/release.sh 0.0.1 site/download/v0.0.1
+      # Installs from the files just built, the way a user would.
+      - name: Try the installer
+        run: |
+          export WORKY_RELEASES="file://$PWD/site" WORKY_VERSION=0.0.1 WORKY_BIN="$RUNNER_TEMP/bin"
+          sh daemon/install.sh
+          test "$("$WORKY_BIN/workyd" version)" = 0.0.1
+          echo tampered >>site/download/v0.0.1/workyd_0.0.1_linux_amd64.tar.gz
+          echo tampered >>site/download/v0.0.1/workyd_0.0.1_darwin_arm64.tar.gz
+          if sh daemon/install.sh; then echo "::error::a changed file was installed"; exit 1; fi
+      # On a real systemd and a real launchd, which no test in the repository
+      # has.
+      - name: Try the service
+        run: |
+          workyd="$RUNNER_TEMP/bin/workyd"
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo loginctl enable-linger "$(id -un)"
+            export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+            for _ in $(seq 20); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 1; done
+          fi
+          "$workyd" service install -addr 127.0.0.1:17433
+          up() { for _ in $(seq 40); do "$workyd" status && return; sleep 1; done; return 1; }
+          up
+          test -n "$("$workyd" token)"
+          # Installing it again replaces it.
+          "$workyd" service install -addr 127.0.0.1:17434
+          up | grep 17434
+          # It comes back after a crash and stays away after a stop.
+          pkill -9 -x workyd
+          sleep 5
+          up
+          "$workyd" service restart
+          up
+          "$workyd" stop
+          sleep 20 # launchd waits 10 seconds before it starts something again
+          if "$workyd" status; then echo "::error::the service came back after a stop"; exit 1; fi
+          "$workyd" service uninstall
+      - name: Look into the files
+        run: |
+          cd site/download/v0.0.1
+          ls -l
+          test "$(ls workyd_*.tar.gz workyd_*.zip | wc -l | tr -d ' ')" = 6
+          unzip -l workyd_0.0.1_windows_amd64.zip | grep -q workyd.exe
+          unzip -p workyd_0.0.1_windows_amd64.zip '*/THIRD_PARTY_LICENSES' | grep -q coder/websocket
+
+  publish:
+    if: github.event_name == 'push'
+    needs: check
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -25,6 +95,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: daemon/go.mod
+          check-latest: true
           cache: false
       - run: go test ./...
         working-directory: daemon
@@ -32,4 +103,15 @@ jobs:
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" --generate-notes dist/*
+        run: |
+          export GH_REPO="$GITHUB_REPOSITORY"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::there is a release or a draft for $TAG already; delete it first"
+            exit 1
+          fi
+          case "$TAG" in *-*) early=--prerelease ;; *) early= ;; esac
+          # Half a draft must not be left for someone to publish.
+          if ! gh release create "$TAG" --draft $early --verify-tag --title "$TAG" --generate-notes dist/*; then
+            gh release delete "$TAG" --yes || true
+            exit 1
+          fi
