@@ -58,16 +58,16 @@ pnpm dev
 
 Worky has no relay server. Machines reach each other over a private network you
 already have, such as [Tailscale](https://tailscale.com). On the other machine,
-run the daemon with its network interface:
+in `daemon/`:
 
 ```sh
-workyd -share tailscale
+go run ./cmd/workyd -share tailscale -allow-origin http://localhost:1420
 ```
 
-Then add the machine in the app with its Tailscale address, port `7433` and the
-token. The token is in `worky/token` in that machine's user config directory. It
-gives full access to the machine, so keep it to yourself. For an app you run
-with `pnpm dev`, add `-allow-origin http://localhost:1420` there as well.
+`go run ./cmd/workyd status` and `token` print the address and the token to
+enter in the app. The token gives full access to the machine, so keep it to
+yourself. [The daemon's page](./daemon/README.md) says how to install it once
+there is a release.
 
 ## How it works
 

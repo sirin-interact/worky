@@ -182,5 +182,16 @@ what OS the daemon was running on.
 
 ## Security issues
 
-Do not open a public issue for a security problem. Use the repository's private
-vulnerability reporting, under **Security → Report a vulnerability**.
+Do not open a public issue for a security problem. See
+[SECURITY.md](SECURITY.md).
+
+## Releases
+
+A tag such as `v0.1.0` builds the daemon for every system and puts the files
+into a draft release. Look at them, then publish it by hand. A tag with a dash,
+such as `v0.1.0-rc.1`, becomes a pre-release. The address in the daemon's README
+leads to the latest full release, so a pre-release is installed from its own:
+
+```sh
+curl -fsSL https://github.com/sirin-interact/worky/releases/download/v0.1.0-rc.1/install.sh | WORKY_VERSION=0.1.0-rc.1 sh
+```
