@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sirin-interact/worky/daemon/internal/guard"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/statefile"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
@@ -517,7 +518,7 @@ func (m *Manager) refreshSoon(p *project) {
 				time.Sleep(wait)
 			}
 			p.queued.Store(false)
-			m.refresh(p)
+			guard.Do("reading worktrees", func() { m.refresh(p) })
 		}()
 	}
 }
@@ -552,7 +553,7 @@ func (m *Manager) checkLoop(every time.Duration) {
 				}
 			}
 			if stale {
-				m.refresh(p)
+				guard.Do("reading worktrees", func() { m.refresh(p) })
 			}
 		}
 	}

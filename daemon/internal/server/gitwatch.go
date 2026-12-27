@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sirin-interact/worky/daemon/internal/guard"
 	"github.com/sirin-interact/worky/daemon/internal/project"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
@@ -101,7 +102,8 @@ func (c *conn) followTree(tw *treeWatch) {
 
 		// A worktree git cannot read has a fingerprint too, so the client
 		// hears when it breaks and when it is back.
-		seen, _ := project.Fingerprint(tw.root)
+		var seen uint64
+		guard.Do("looking at a worktree", func() { seen, _ = project.Fingerprint(tw.root) })
 		if seen == tw.seen {
 			continue
 		}

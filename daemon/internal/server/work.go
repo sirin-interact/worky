@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/sirin-interact/worky/daemon/internal/files"
+	"github.com/sirin-interact/worky/daemon/internal/guard"
 	"github.com/sirin-interact/worky/daemon/internal/project"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/search"
@@ -18,7 +19,7 @@ type work func() (result any, then func(), perr *protocol.Error)
 
 // start runs a request beside the read loop. The read loop itself never
 // waits: it is also what takes keystrokes and the answers to pings.
-func (c *conn) start(id uint64, run work) {
+func (c *conn) start(id uint64, method string, run work) {
 	if c.waiting.Add(1) > maxWaiting {
 		c.waiting.Add(-1)
 		c.send(protocol.Response{ID: id, Error: protocol.Errorf(protocol.ErrBusy,
@@ -32,7 +33,7 @@ func (c *conn) start(id uint64, run work) {
 			c.waiting.Add(-1)
 			return
 		}
-		result, then, perr := run()
+		result, then, perr := guarded(method, run)
 		// The slot is kept until the response is on the wire, so a client
 		// that does not read cannot make responses pile up.
 		written := func() {
@@ -48,6 +49,15 @@ func (c *conn) start(id uint64, run work) {
 		}
 		c.sendThen(protocol.Response{ID: id, Result: mustMarshal(result)}, written)
 	}()
+}
+
+// guarded runs work, and answers with an error when it panics. A mistake in
+// one request must not take every session on the machine with it.
+func guarded(method string, run work) (result any, then func(), perr *protocol.Error) {
+	if !guard.Do(method, func() { result, then, perr = run() }) {
+		return nil, nil, protocol.Errorf(protocol.ErrInternal, "the daemon ran into a mistake of its own, and wrote it to its log")
+	}
+	return result, then, perr
 }
 
 // answer makes work of a function from params to a result.
@@ -76,6 +86,11 @@ func (c *conn) background(req protocol.Request) work {
 	projects, sessions := c.srv.Projects, c.srv.Sessions
 
 	switch req.Method {
+	case protocol.MethodSessionClose:
+		// The program gets a moment to finish. It counts as a change to the
+		// worktree, for what it did last.
+		return c.touches(do(req, func(p protocol.SessionIDParams) *protocol.Error { return sessions.Close(p.SessionID) }))
+
 	case protocol.MethodNetworkList:
 		return answer(req, func(empty) (protocol.NetworkResult, *protocol.Error) { return c.srv.Sharer.Status() })
 	case protocol.MethodNetworkShare:

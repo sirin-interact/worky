@@ -253,3 +253,50 @@ func TestTitleOutlivesTheSession(t *testing.T) {
 		t.Errorf("after renaming it the title is %q", got)
 	}
 }
+
+// A program that takes its time to leave must not hold up the client's other
+// sessions, nor lose its worktree under its feet.
+func TestSlowClose(t *testing.T) {
+	d := startDaemon(t)
+	c, other := connect(t, d), connect(t, d)
+	repo := newRepo(t, d, "app")
+	var added protocol.ProjectResult
+	c.mustCall(protocol.MethodProjectAdd, protocol.ProjectAddParams{Path: repo}, &added)
+	var made protocol.WorktreeResult
+	c.mustCall(protocol.MethodWorktreeCreate, protocol.WorktreeCreateParams{ProjectID: added.Project.ID, Branch: "fix"}, &made)
+
+	echo := c.createEcho(d)
+	ch, _ := c.attach(echo.ID, nil, nil)
+	c.waitText(ch, "ready")
+	argv, env := ptytest.Command(ptytest.Stubborn)
+	var slow protocol.SessionResult
+	c.mustCall(protocol.MethodSessionCreate, protocol.SessionCreateParams{
+		Cwd: made.Worktree.Path, Cols: 80, Rows: 24, Command: argv, Env: env,
+	}, &slow)
+	slowCh, _ := c.attach(slow.Session.ID, nil, nil)
+	c.waitText(slowCh, "ready")
+
+	closed := make(chan *protocol.Error, 1)
+	go func() {
+		closed <- c.call(protocol.MethodSessionClose, protocol.SessionIDParams{SessionID: slow.Session.ID}, nil)
+	}()
+	poll(t, "the session to be unlisted", func() (bool, string) {
+		var list protocol.SessionListResult
+		other.mustCall(protocol.MethodSessionList, nil, &list)
+		return len(list.Sessions) == 1, ""
+	})
+	c.input(ch, "typing\r")
+	c.waitText(ch, `got:"typing"`)
+	select {
+	case <-closed:
+		t.Skip("the program left sooner than this could look")
+	default:
+	}
+	wantError(t, "removing a worktree a program is still in", other.call(protocol.MethodWorktreeRemove,
+		protocol.WorktreeRemoveParams{ProjectID: added.Project.ID, Path: made.Worktree.Path}, nil), protocol.ErrInUse)
+
+	if perr := <-closed; perr != nil {
+		t.Fatal(perr)
+	}
+	other.mustCall(protocol.MethodWorktreeRemove, protocol.WorktreeRemoveParams{ProjectID: added.Project.ID, Path: made.Worktree.Path}, nil)
+}

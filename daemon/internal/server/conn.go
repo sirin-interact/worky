@@ -23,6 +23,8 @@ const (
 	writeTimeout   = 30 * time.Second
 	pingInterval   = 30 * time.Second
 	maxJSONMessage = 1 << 20
+	// The most a client may send before it has shown the token.
+	maxHello = 16 << 10
 	// A client that lets this many control messages pile up is dropped.
 	controlQueue = 1024
 	// How many requests of one client run beside its read loop at a time,
@@ -46,6 +48,7 @@ type conn struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	remote   string // where the client is, for the log
 	clientID string
 
 	control chan outgoing // JSON messages waiting to be sent
@@ -80,12 +83,13 @@ func (s *server) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	ws.SetReadLimit(maxJSONMessage)
+	ws.SetReadLimit(maxHello)
 
 	ctx, cancel := context.WithCancel(r.Context())
 	c := &conn{
 		srv:      s,
 		ws:       ws,
+		remote:   r.RemoteAddr,
 		ctx:      ctx,
 		cancel:   cancel,
 		control:  make(chan outgoing, controlQueue),
@@ -106,6 +110,7 @@ func (c *conn) serve() {
 	if !c.handshake() {
 		return
 	}
+	c.ws.SetReadLimit(maxJSONMessage)
 
 	forward := func(event string, data any) {
 		c.send(protocol.Event{Event: event, Data: mustMarshal(data)})
@@ -159,6 +164,7 @@ func (c *conn) handshake() bool {
 		})
 	}
 	if !auth.Equal(params.Token, c.srv.Token) {
+		slog.Warn("a client came with a wrong token", "remote", c.remote)
 		return reject(protocol.CloseUnauthorized, &protocol.Error{
 			Code: protocol.ErrUnauthorized, Message: "wrong token",
 		})
@@ -225,7 +231,7 @@ func (c *conn) readLoop() {
 			return
 		}
 		if work := c.background(req); work != nil {
-			c.start(req.ID, work)
+			c.start(req.ID, req.Method, work)
 			continue
 		}
 		result, then, perr := c.dispatch(req)
@@ -324,17 +330,6 @@ func (c *conn) dispatch(req protocol.Request) (result any, then func(), perr *pr
 			return nil, nil, perr
 		}
 		return protocol.SessionResult{Session: s.Info()}, nil, nil
-
-	case protocol.MethodSessionClose:
-		params, perr := decode[protocol.SessionIDParams](req)
-		if perr != nil {
-			return nil, nil, perr
-		}
-		if perr := sessions.Close(params.SessionID); perr != nil {
-			return nil, nil, perr
-		}
-		c.srv.touched.Add(1) // for what it did last
-		return empty{}, nil, nil
 
 	case protocol.MethodTerminalAttach:
 		params, perr := decode[protocol.TerminalAttachParams](req)

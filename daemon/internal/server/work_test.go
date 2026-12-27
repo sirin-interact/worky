@@ -421,6 +421,18 @@ func TestWatchLeavesDirectoriesFree(t *testing.T) {
 	})
 }
 
+// A mistake in one request must not end the daemon.
+func TestPanicInARequest(t *testing.T) {
+	result, then, perr := guarded("test", func() (any, func(), *protocol.Error) {
+		var nothing map[string]int
+		nothing["x"] = 1
+		return "done", nil, nil
+	})
+	if result != nil || then != nil || perr == nil || perr.Code != protocol.ErrInternal {
+		t.Errorf("got %v, %v", result, perr)
+	}
+}
+
 // More requests at once than run at once are all answered.
 func TestManyRequestsAtOnce(t *testing.T) {
 	d := startDaemon(t)
@@ -476,7 +488,7 @@ func TestSlowRequestsDoNotHoldUpReading(t *testing.T) {
 	go func() {
 		defer close(returned)
 		for id := range uint64(maxWaiting + 10) {
-			c.start(id+1, stuck)
+			c.start(id+1, "test", stuck)
 		}
 	}()
 	select {
