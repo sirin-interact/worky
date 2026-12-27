@@ -44,6 +44,11 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: go mod tidy
         run: go mod tidy && git diff --exit-code
+      # A change to the messages has to reach the file the TypeScript side is
+      # tested against.
+      - name: go generate
+        if: runner.os == 'Linux'
+        run: go generate ./... && git diff --exit-code
       - run: go vet ./...
       - run: go build ./...
       - run: go test -race ./...

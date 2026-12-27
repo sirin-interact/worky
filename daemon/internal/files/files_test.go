@@ -481,7 +481,7 @@ func TestRemove(t *testing.T) {
 	if perr := Remove(filepath.Join(dir, "empty"), false); perr != nil {
 		t.Fatal(perr)
 	}
-	if perr := Remove(filepath.Join(dir, "full"), false); perr == nil {
+	if perr := Remove(filepath.Join(dir, "full"), false); perr == nil || perr.Code != protocol.ErrNotEmpty {
 		t.Error("a full directory went without recursive")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "full", "deep", "g")); err != nil {

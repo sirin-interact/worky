@@ -1,0 +1,847 @@
+{
+  "comment": "Written by go generate in daemon/internal/protocol. Do not edit.",
+  "methods": {
+    "fs.list": {
+      "params": {
+        "path": "string"
+      },
+      "result": {
+        "entries": [
+          {
+            "link": "boolean",
+            "name": "string",
+            "type": {
+              "oneOf": [
+                "dir",
+                "file",
+                "other"
+              ]
+            }
+          }
+        ],
+        "path": "string",
+        "truncated": "boolean"
+      }
+    },
+    "fs.mkdir": {
+      "params": {
+        "path": "string"
+      },
+      "result": {}
+    },
+    "fs.read": {
+      "params": {
+        "length?": "number",
+        "offset?": "number",
+        "path": "string"
+      },
+      "result": {
+        "data": "string",
+        "size": "number",
+        "version": "string"
+      }
+    },
+    "fs.remove": {
+      "params": {
+        "path": "string",
+        "recursive?": "boolean"
+      },
+      "result": {}
+    },
+    "fs.rename": {
+      "params": {
+        "from": "string",
+        "to": "string"
+      },
+      "result": {}
+    },
+    "fs.roots": {
+      "params": {},
+      "result": {
+        "home": "string",
+        "roots": [
+          "string"
+        ]
+      }
+    },
+    "fs.search": {
+      "params": {
+        "caseSensitive?": "boolean",
+        "kind": {
+          "oneOf": [
+            "content",
+            "name"
+          ]
+        },
+        "limit?": "number",
+        "query": "string",
+        "root": "string"
+      },
+      "result": {
+        "files?": [
+          "string"
+        ],
+        "matches?": [
+          {
+            "end": "number",
+            "line": "number",
+            "path": "string",
+            "start": "number",
+            "text": "string"
+          }
+        ],
+        "truncated": "boolean"
+      }
+    },
+    "fs.stat": {
+      "params": {
+        "path": "string"
+      },
+      "result": {
+        "link": "boolean",
+        "mtime": "string",
+        "path": "string",
+        "size": "number",
+        "type": {
+          "oneOf": [
+            "dir",
+            "file",
+            "other"
+          ]
+        },
+        "version": "string"
+      }
+    },
+    "fs.unwatch": {
+      "params": {
+        "watch": "number"
+      },
+      "result": {}
+    },
+    "fs.watch": {
+      "params": {
+        "path": "string"
+      },
+      "result": {
+        "watch": "number"
+      }
+    },
+    "fs.write": {
+      "params": {
+        "append?": "boolean",
+        "data": "string",
+        "exclusive?": "boolean",
+        "expect?": "string",
+        "path": "string"
+      },
+      "result": {
+        "size": "number",
+        "version": "string"
+      }
+    },
+    "git.branches": {
+      "params": {
+        "path": "string"
+      },
+      "result": {
+        "branches": [
+          {
+            "committedAt": "string",
+            "name": "string",
+            "remote": "boolean",
+            "worktree": {
+              "nullable": "string"
+            }
+          }
+        ],
+        "truncated": "boolean"
+      }
+    },
+    "git.commit": {
+      "params": {
+        "message": "string",
+        "path": "string"
+      },
+      "result": {
+        "head": "string"
+      }
+    },
+    "git.diff": {
+      "params": {
+        "file": "string",
+        "origPath?": "string",
+        "path": "string",
+        "staged?": "boolean"
+      },
+      "result": {
+        "binary": "boolean",
+        "patch": "string",
+        "truncated": "boolean"
+      }
+    },
+    "git.discard": {
+      "params": {
+        "files": [
+          "string"
+        ],
+        "path": "string"
+      },
+      "result": {}
+    },
+    "git.fetch": {
+      "params": {
+        "path": "string"
+      },
+      "result": {}
+    },
+    "git.pull": {
+      "params": {
+        "path": "string"
+      },
+      "result": {}
+    },
+    "git.push": {
+      "params": {
+        "path": "string"
+      },
+      "result": {}
+    },
+    "git.stage": {
+      "params": {
+        "files": [
+          "string"
+        ],
+        "path": "string"
+      },
+      "result": {}
+    },
+    "git.status": {
+      "params": {
+        "path": "string"
+      },
+      "result": {
+        "ahead": "number",
+        "behind": "number",
+        "branch": {
+          "nullable": "string"
+        },
+        "files": [
+          {
+            "added": "number",
+            "index": "string",
+            "origPath?": "string",
+            "path": "string",
+            "removed": "number",
+            "worktree": "string"
+          }
+        ],
+        "head": "string",
+        "root": "string",
+        "truncated": "boolean",
+        "upstream": {
+          "nullable": "string"
+        }
+      }
+    },
+    "git.unstage": {
+      "params": {
+        "files": [
+          "string"
+        ],
+        "path": "string"
+      },
+      "result": {}
+    },
+    "git.unwatch": {
+      "params": {
+        "watch": "number"
+      },
+      "result": {}
+    },
+    "git.watch": {
+      "params": {
+        "path": "string"
+      },
+      "result": {
+        "watch": "number"
+      }
+    },
+    "hello": {
+      "params": {
+        "client": {
+          "name": "string",
+          "version": "string"
+        },
+        "protocol": {
+          "max": "number",
+          "min": "number"
+        },
+        "token": "string"
+      },
+      "result": {
+        "clientId": "string",
+        "daemon": {
+          "name": "string",
+          "version": "string"
+        },
+        "host": {
+          "hostname": "string",
+          "os": {
+            "oneOf": [
+              "darwin",
+              "linux",
+              "windows"
+            ]
+          }
+        },
+        "protocol": "number"
+      }
+    },
+    "network.list": {
+      "params": {},
+      "result": {
+        "interfaces": [
+          {
+            "addresses": [
+              "string"
+            ],
+            "error": "string",
+            "fixed": "boolean",
+            "id": "string",
+            "name": "string",
+            "shared": "boolean",
+            "tailscale": "boolean"
+          }
+        ],
+        "port": "number"
+      }
+    },
+    "network.share": {
+      "params": {
+        "interfaces": [
+          "string"
+        ]
+      },
+      "result": {
+        "interfaces": [
+          {
+            "addresses": [
+              "string"
+            ],
+            "error": "string",
+            "fixed": "boolean",
+            "id": "string",
+            "name": "string",
+            "shared": "boolean",
+            "tailscale": "boolean"
+          }
+        ],
+        "port": "number"
+      }
+    },
+    "project.add": {
+      "params": {
+        "path": "string"
+      },
+      "result": {
+        "project": {
+          "id": "string",
+          "name": "string",
+          "path": "string",
+          "worktrees": [
+            {
+              "branch": {
+                "nullable": "string"
+              },
+              "main": "boolean",
+              "path": "string",
+              "title": "string"
+            }
+          ]
+        }
+      }
+    },
+    "project.list": {
+      "params": {},
+      "result": {
+        "projects": [
+          {
+            "id": "string",
+            "name": "string",
+            "path": "string",
+            "worktrees": [
+              {
+                "branch": {
+                  "nullable": "string"
+                },
+                "main": "boolean",
+                "path": "string",
+                "title": "string"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "project.remove": {
+      "params": {
+        "projectId": "string"
+      },
+      "result": {}
+    },
+    "project.rename": {
+      "params": {
+        "name": "string",
+        "projectId": "string"
+      },
+      "result": {}
+    },
+    "session.close": {
+      "params": {
+        "sessionId": "string"
+      },
+      "result": {}
+    },
+    "session.create": {
+      "params": {
+        "cols": "number",
+        "command?": [
+          "string"
+        ],
+        "cwd": "string",
+        "env?": {
+          "map": "string"
+        },
+        "name?": "string",
+        "rows": "number"
+      },
+      "result": {
+        "session": {
+          "activity": {
+            "oneOf": [
+              "busy",
+              "idle"
+            ]
+          },
+          "activityAt": "string",
+          "cols": "number",
+          "command": [
+            "string"
+          ],
+          "createdAt": "string",
+          "cwd": "string",
+          "exitCode": {
+            "nullable": "number"
+          },
+          "id": "string",
+          "model": "string",
+          "name": "string",
+          "rows": "number",
+          "sizeOwner": {
+            "nullable": "string"
+          },
+          "state": {
+            "nullable": {
+              "oneOf": [
+                "done",
+                "waiting",
+                "working"
+              ]
+            }
+          },
+          "stateAt": {
+            "nullable": "string"
+          },
+          "status": {
+            "oneOf": [
+              "exited",
+              "running"
+            ]
+          },
+          "title": "string",
+          "worktree": {
+            "nullable": "string"
+          }
+        }
+      }
+    },
+    "session.list": {
+      "params": {},
+      "result": {
+        "sessions": [
+          {
+            "activity": {
+              "oneOf": [
+                "busy",
+                "idle"
+              ]
+            },
+            "activityAt": "string",
+            "cols": "number",
+            "command": [
+              "string"
+            ],
+            "createdAt": "string",
+            "cwd": "string",
+            "exitCode": {
+              "nullable": "number"
+            },
+            "id": "string",
+            "model": "string",
+            "name": "string",
+            "rows": "number",
+            "sizeOwner": {
+              "nullable": "string"
+            },
+            "state": {
+              "nullable": {
+                "oneOf": [
+                  "done",
+                  "waiting",
+                  "working"
+                ]
+              }
+            },
+            "stateAt": {
+              "nullable": "string"
+            },
+            "status": {
+              "oneOf": [
+                "exited",
+                "running"
+              ]
+            },
+            "title": "string",
+            "worktree": {
+              "nullable": "string"
+            }
+          }
+        ]
+      }
+    },
+    "session.rename": {
+      "params": {
+        "name": "string",
+        "sessionId": "string"
+      },
+      "result": {}
+    },
+    "session.restart": {
+      "params": {
+        "command?": [
+          "string"
+        ],
+        "sessionId": "string"
+      },
+      "result": {
+        "session": {
+          "activity": {
+            "oneOf": [
+              "busy",
+              "idle"
+            ]
+          },
+          "activityAt": "string",
+          "cols": "number",
+          "command": [
+            "string"
+          ],
+          "createdAt": "string",
+          "cwd": "string",
+          "exitCode": {
+            "nullable": "number"
+          },
+          "id": "string",
+          "model": "string",
+          "name": "string",
+          "rows": "number",
+          "sizeOwner": {
+            "nullable": "string"
+          },
+          "state": {
+            "nullable": {
+              "oneOf": [
+                "done",
+                "waiting",
+                "working"
+              ]
+            }
+          },
+          "stateAt": {
+            "nullable": "string"
+          },
+          "status": {
+            "oneOf": [
+              "exited",
+              "running"
+            ]
+          },
+          "title": "string",
+          "worktree": {
+            "nullable": "string"
+          }
+        }
+      }
+    },
+    "terminal.attach": {
+      "params": {
+        "backlog?": "number",
+        "fromOffset?": "number",
+        "sessionId": "string"
+      },
+      "result": {
+        "channel": "number",
+        "head": "number"
+      }
+    },
+    "terminal.detach": {
+      "params": {
+        "channel": "number"
+      },
+      "result": {}
+    },
+    "terminal.resize": {
+      "params": {
+        "channel": "number",
+        "cols": "number",
+        "rows": "number"
+      },
+      "result": {}
+    },
+    "worktree.create": {
+      "params": {
+        "base?": "string",
+        "branch": "string",
+        "path?": "string",
+        "projectId": "string"
+      },
+      "result": {
+        "worktree": {
+          "branch": {
+            "nullable": "string"
+          },
+          "main": "boolean",
+          "path": "string",
+          "title": "string"
+        }
+      }
+    },
+    "worktree.remove": {
+      "params": {
+        "force?": "boolean",
+        "path": "string",
+        "projectId": "string"
+      },
+      "result": {}
+    },
+    "worktree.rename": {
+      "params": {
+        "path": "string",
+        "projectId": "string",
+        "title": "string"
+      },
+      "result": {}
+    }
+  },
+  "events": {
+    "fs.changed": {
+      "ended?": "boolean",
+      "names?": [
+        "string"
+      ],
+      "watch": "number"
+    },
+    "git.changed": {
+      "watch": "number"
+    },
+    "project.added": {
+      "project": {
+        "id": "string",
+        "name": "string",
+        "path": "string",
+        "worktrees": [
+          {
+            "branch": {
+              "nullable": "string"
+            },
+            "main": "boolean",
+            "path": "string",
+            "title": "string"
+          }
+        ]
+      }
+    },
+    "project.removed": {
+      "projectId": "string"
+    },
+    "project.updated": {
+      "project": {
+        "id": "string",
+        "name": "string",
+        "path": "string",
+        "worktrees": [
+          {
+            "branch": {
+              "nullable": "string"
+            },
+            "main": "boolean",
+            "path": "string",
+            "title": "string"
+          }
+        ]
+      }
+    },
+    "session.closed": {
+      "sessionId": "string"
+    },
+    "session.created": {
+      "session": {
+        "activity": {
+          "oneOf": [
+            "busy",
+            "idle"
+          ]
+        },
+        "activityAt": "string",
+        "cols": "number",
+        "command": [
+          "string"
+        ],
+        "createdAt": "string",
+        "cwd": "string",
+        "exitCode": {
+          "nullable": "number"
+        },
+        "id": "string",
+        "model": "string",
+        "name": "string",
+        "rows": "number",
+        "sizeOwner": {
+          "nullable": "string"
+        },
+        "state": {
+          "nullable": {
+            "oneOf": [
+              "done",
+              "waiting",
+              "working"
+            ]
+          }
+        },
+        "stateAt": {
+          "nullable": "string"
+        },
+        "status": {
+          "oneOf": [
+            "exited",
+            "running"
+          ]
+        },
+        "title": "string",
+        "worktree": {
+          "nullable": "string"
+        }
+      }
+    },
+    "session.updated": {
+      "session": {
+        "activity": {
+          "oneOf": [
+            "busy",
+            "idle"
+          ]
+        },
+        "activityAt": "string",
+        "cols": "number",
+        "command": [
+          "string"
+        ],
+        "createdAt": "string",
+        "cwd": "string",
+        "exitCode": {
+          "nullable": "number"
+        },
+        "id": "string",
+        "model": "string",
+        "name": "string",
+        "rows": "number",
+        "sizeOwner": {
+          "nullable": "string"
+        },
+        "state": {
+          "nullable": {
+            "oneOf": [
+              "done",
+              "waiting",
+              "working"
+            ]
+          }
+        },
+        "stateAt": {
+          "nullable": "string"
+        },
+        "status": {
+          "oneOf": [
+            "exited",
+            "running"
+          ]
+        },
+        "title": "string",
+        "worktree": {
+          "nullable": "string"
+        }
+      }
+    }
+  },
+  "types": {
+    "Health": {
+      "name": "string",
+      "protocol": {
+        "max": "number",
+        "min": "number"
+      },
+      "version": "string"
+    },
+    "ProtocolError": {
+      "code": {
+        "oneOf": [
+          "already_exists",
+          "busy",
+          "conflict",
+          "git_failed",
+          "in_use",
+          "internal",
+          "invalid_request",
+          "io_error",
+          "not_a_repository",
+          "not_empty",
+          "not_found",
+          "permission_denied",
+          "spawn_failed",
+          "unauthorized",
+          "unknown_method",
+          "unsupported_protocol"
+        ]
+      },
+      "data?": "unknown",
+      "message": "string"
+    },
+    "Report": {
+      "model?": "string",
+      "state?": {
+        "oneOf": [
+          "done",
+          "none",
+          "waiting",
+          "working"
+        ]
+      }
+    }
+  },
+  "numbers": {
+    "MAX_FILE_CHUNK": 524288,
+    "MAX_FRAME_PAYLOAD": 65536,
+    "MIN_PROTOCOL_VERSION": 1,
+    "PROTOCOL_VERSION": 1
+  }
+}

@@ -1,10 +1,13 @@
 # Worky protocol
 
-Draft of protocol version 1. It covers the connection, sessions, the terminal
-stream, projects, worktrees, files, search and git status.
+Protocol version 1. It covers the connection, sessions, the terminal stream,
+projects, worktrees, files, search and git.
 
 The TypeScript types are in `src/`. The Go types are in
 `daemon/internal/protocol`. They are written by hand, so change both together.
+`testdata/` holds what both are tested against: `frames.json` for the binary
+frames, and `contract.json` for the JSON messages. `go generate` in
+`daemon/internal/protocol` writes the latter from the Go types.
 
 ## Transport
 
@@ -74,9 +77,10 @@ Error codes:
 | `unsupported_protocol` | The client and the daemon share no protocol version |
 | `invalid_request` | Malformed message or bad parameters |
 | `unknown_method` | The method does not exist |
-| `not_found` | The session, channel, project, worktree, watch, file or directory does not exist |
+| `not_found` | The session, channel, project, worktree, watch, network interface, file or directory does not exist |
 | `spawn_failed` | The session's command could not be started |
 | `already_exists` | Something is already at that path |
+| `not_empty` | The directory is not empty |
 | `permission_denied` | The daemon's user may not do that to the file |
 | `conflict` | The file is not at the version the client expected |
 | `io_error` | The operating system failed the file operation |
@@ -129,6 +133,22 @@ error where it can and closes the connection. Close code `4401` means
 unauthorized. `4400` means a protocol violation.
 
 The daemon sends no events before the handshake succeeds.
+
+### What can change within a version
+
+A daemon can be older or newer than its client and still speak the same
+version. So within a version:
+
+- Methods, events, binary frame types and fields in results and events may be
+  added. What exists keeps its meaning. A client ignores what it does not know,
+  and gets `unknown_method` from a daemon that is older than a method.
+- Error codes may be added. A client takes one it does not know for
+  `internal`. A session's `state` may get values too, to be taken for `null`.
+  Every other field keeps the values this document lists.
+- Optional params may be added only where it does no harm that an older daemon
+  ignores them. Anything a client has to rely on becomes a method of its own.
+
+Anything else takes a new version.
 
 ## Sessions
 
@@ -195,7 +215,8 @@ character as that worktree's entry in its project has it. It is `null` when
 | `session.close` | `{ sessionId }` | `{}` |
 
 - `session.create` without `command` runs the user's default shell. `cwd` is
-  an absolute path. `command` is an argument vector, not a shell string. `env`
+  the absolute path of a directory. When there is none the error is
+  `invalid_request`. `command` is an argument vector, not a shell string. `env`
   is added to the environment a terminal would have that the daemon's user
   opened at that moment. `cols` and `rows` are the starting size. A new session
   has no size owner.
@@ -206,7 +227,8 @@ character as that worktree's entry in its project has it. It is `null` when
 - `session.close` ends the process if it is still running, ends every channel
   attached to the session, and deletes the session and its output. The process
   loses its terminal, as when a terminal's window is closed, and is killed
-  when it is still there 2 seconds later. The answer comes when it is gone.
+  when it is still there 2 seconds later. The answer comes when it is gone, or
+  after 8 seconds if the system does not let go of it.
 
 Every connected client receives session events. There is nothing to subscribe
 to.
@@ -341,9 +363,6 @@ Any attached client may send input. Input for an exited session is dropped.
 Offsets fit in a JavaScript number. A client rejects an offset above
 2^53 - 1.
 
-`testdata/frames.json` holds frame encodings that both implementations are
-tested against.
-
 ### Where a stream starts
 
 Without `fromOffset`, the stream starts with a reset. `backlog` is the most
@@ -380,7 +399,7 @@ that would put duplicate or stale answers into the PTY.
 
 So a client never sends such an answer as input. It sends it in a reply frame,
 with the offset just past the output its terminal had processed when it
-produced the answer. The daemon writes a reply to the PTY only when both of
+produced the answer. The daemon writes a reply to the PTY only when all of
 these hold, and drops it otherwise:
 
 - It comes from the session's size owner.
@@ -455,7 +474,7 @@ way between the machines and encrypts what goes over it. There is no relay.
 ```
 
 - `network.list` gives the interfaces that are up and have an address to share.
-  Public addresses are left out and are not listened on. A private address can
+  Public addresses are left out and cannot be shared. A private address can
   still be reached from the internet when a router or a cloud provider forwards
   to it.
 - `network.share` takes the ids of all interfaces to share. An empty list ends
@@ -583,7 +602,7 @@ already lets it run any command, so limiting paths would protect nothing.
 - `fs.rename` moves a file or a directory. It fails with `already_exists`
   when something else is at `to`.
 - `fs.remove` deletes for good. A directory that is not empty needs
-  `recursive`. A link is deleted, not what it leads to.
+  `recursive`, and is `not_empty` without it. A link is deleted, not what it leads to.
 
 ### File contents
 
@@ -657,10 +676,13 @@ text `query`. It is not a pattern.
 - With `kind` `content` it returns the lines that contain it, in `matches`.
   Files over 1 MiB and binary files are skipped.
 - Inside a repository the files git ignores are left out. Elsewhere a few
-  directories that are always large, such as `node_modules`, are.
+  directories that are always large, such as `node_modules`, are, and only the
+  first 50,000 files are looked through.
+- `files` and `matches` are missing when nothing was found.
 - Case is ignored unless `caseSensitive` is set.
 - `truncated` is true when there was more than `limit`, which defaults to 200
-  names or 500 lines and is at most 2000.
+  names or 500 lines and is at most 2000, or when not every file was looked
+  through.
 
 A match is `{ path, line, text, start, end }`. Paths in a search result are
 relative to `root` and use forward slashes on every system. `line` counts from
@@ -701,7 +723,8 @@ directory inside a worktree. It does not have to belong to a project.
   "behind": 0,
   "files": [
     { "path": "src/login.ts", "index": ".", "worktree": "M", "added": 18, "removed": 4 }
-  ]
+  ],
+  "truncated": false
 }
 ```
 
@@ -710,10 +733,13 @@ directory inside a worktree. It does not have to belong to a project.
   is `null` when the branch follows none, and `ahead` and `behind` are then 0.
 - A file's `path` is relative to `root` and uses forward slashes. `index` and
   `worktree` are git's own status letters for the staged and the unstaged
-  side: `M`, `A`, `D`, `R`, `C`, `U`, `.` for unchanged, and `?` on both for a
-  file git does not track. A renamed file also has `origPath`.
+  side: `M`, `A`, `D`, `R`, `C`, `U`, `T` when a file became a link or the
+  other way round, `.` for unchanged, and `?` on both for a file git does not
+  track. A renamed file also has `origPath`.
 - `added` and `removed` count lines against HEAD, staged and unstaged
   together. Both are 0 for a binary file.
+- `truncated` is true when there were more files than fit in one message. The
+  ones git does not track are left out first.
 - `files` in `git.stage`, `git.unstage` and `git.discard`, and `file` and
   `origPath` in `git.diff`, are relative to the worktree's root, as
   `git.status` gives them. They are names, not patterns.
@@ -807,6 +833,3 @@ window is not in use.
   desktop.
 - **Folders without git.** A project has to be a git repository. A plain
   folder can be browsed and can run sessions, but it cannot be a project.
-- **Generated types.** Only the binary frames are checked against shared test
-  data. The JSON types are kept in step by hand. Generating one side from the
-  other would remove the risk.

@@ -184,7 +184,7 @@ func (c *conn) handshake() bool {
 		Protocol: version,
 		ClientID: c.clientID,
 		Daemon:   protocol.Program{Name: "workyd", Version: c.srv.Version},
-		Host:     protocol.Host{Hostname: hostname, OS: runtime.GOOS},
+		Host:     protocol.Host{Hostname: hostname, OS: protocol.HostOS(runtime.GOOS)},
 	}
 	err = c.ws.Write(ctx, websocket.MessageText, mustMarshal(protocol.Response{ID: req.ID, Result: mustMarshal(result)}))
 	return err == nil

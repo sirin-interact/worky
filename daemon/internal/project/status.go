@@ -2,6 +2,7 @@ package project
 
 import (
 	"bytes"
+	"encoding/json"
 	"iter"
 	"os"
 	"path/filepath"
@@ -60,7 +61,25 @@ func Status(path string) (protocol.GitStatusResult, *protocol.Error) {
 		}
 	}
 	countUntracked(res.Root, res.Files)
+	res.Files, res.Truncated = fitting(res.Files)
 	return res, nil
+}
+
+// How much of a status fits in one message. Tests lower it.
+var statusBudget = 900 << 10
+
+// fitting returns the first of files, as many as fit in one message. git
+// lists the ones it does not track last, and those are what there can be
+// too many of.
+func fitting(files []protocol.GitFile) (fit []protocol.GitFile, cut bool) {
+	size := 0
+	for i, file := range files {
+		data, err := json.Marshal(file)
+		if size += len(data) + 1; err != nil || size > statusBudget {
+			return files[:i], true
+		}
+	}
+	return files, false
 }
 
 // parseStatus reads the output of git status --porcelain=v2 --branch -z.
@@ -187,16 +206,12 @@ func countUntracked(root string, files []protocol.GitFile) {
 }
 
 // index runs a git command that takes a list of files, which are relative to
-// the worktree's root.
-func index(path string, files []string, args ...string) *protocol.Error {
-	path, perr := absolute(path)
-	if perr != nil {
-		return perr
-	}
+// root, the worktree's root.
+func index(root string, files []string, args ...string) *protocol.Error {
 	// The names are taken as they are, not as patterns.
 	args = append(append([]string{"--literal-pathspecs"}, args...), "--")
 	for batch := range batches(files) {
-		if _, err := git(queryLimit, path, slices.Concat(args, batch)...); err != nil {
+		if _, err := git(queryLimit, root, slices.Concat(args, batch)...); err != nil {
 			return protocolError(err)
 		}
 	}
@@ -226,12 +241,20 @@ func batches(files []string) iter.Seq[[]string] {
 
 // Stage adds files to the index, deletions included.
 func Stage(path string, files []string) *protocol.Error {
-	return index(path, files, "add", "-A")
+	root, perr := Root(path)
+	if perr != nil {
+		return perr
+	}
+	return index(root, files, "add", "-A")
 }
 
 // Unstage takes files out of the index again.
 func Unstage(path string, files []string) *protocol.Error {
-	return index(path, files, "reset", "-q")
+	root, perr := Root(path)
+	if perr != nil {
+		return perr
+	}
+	return index(root, files, "reset", "-q")
 }
 
 // Commit commits what is staged and returns the new HEAD.

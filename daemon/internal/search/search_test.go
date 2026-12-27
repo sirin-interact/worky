@@ -91,6 +91,14 @@ func TestSearchContent(t *testing.T) {
 		t.Errorf("by name: %v, %v", res.Files, perr)
 	}
 
+	old := maxWalked
+	maxWalked = 1
+	res, perr = Search(ctx, protocol.FsSearchParams{Root: root, Query: "no such name", Kind: protocol.SearchName})
+	maxWalked = old
+	if perr != nil || !res.Truncated {
+		t.Errorf("a search that did not look at every file: truncated=%v, %v", res.Truncated, perr)
+	}
+
 	if _, perr := Search(ctx, protocol.FsSearchParams{Root: root, Query: "x", Kind: "regex"}); perr == nil || perr.Code != protocol.ErrInvalidRequest {
 		t.Errorf("an unknown kind: %v", perr)
 	}

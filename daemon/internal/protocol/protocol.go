@@ -1,7 +1,10 @@
 // Package protocol defines the wire protocol shared by the daemon and the UI.
 // The specification is packages/protocol/README.md and the TypeScript side is
-// packages/protocol/src. Change them together.
+// packages/protocol/src. Change them together, and run go generate for the
+// test that compares the two sides.
 package protocol
+
+//go:generate go run ./contract
 
 import (
 	"encoding/json"
@@ -70,6 +73,7 @@ const (
 	ErrNotFound            ErrorCode = "not_found"
 	ErrSpawnFailed         ErrorCode = "spawn_failed"
 	ErrAlreadyExists       ErrorCode = "already_exists"
+	ErrNotEmpty            ErrorCode = "not_empty"
 	ErrPermissionDenied    ErrorCode = "permission_denied"
 	ErrConflict            ErrorCode = "conflict"
 	ErrIO                  ErrorCode = "io_error"
@@ -219,10 +223,19 @@ type Program struct {
 	Version string `json:"version"`
 }
 
-// Host describes the machine a daemon runs on. OS is a GOOS value.
+// HostOS is the system a daemon runs on, by its GOOS value.
+type HostOS string
+
+const (
+	Windows HostOS = "windows"
+	Linux   HostOS = "linux"
+	Darwin  HostOS = "darwin"
+)
+
+// Host describes the machine a daemon runs on.
 type Host struct {
 	Hostname string `json:"hostname"`
-	OS       string `json:"os"`
+	OS       HostOS `json:"os"`
 }
 
 type HelloParams struct {

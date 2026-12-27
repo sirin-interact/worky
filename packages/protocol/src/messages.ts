@@ -27,6 +27,7 @@ export type ErrorCode =
   | "not_found"
   | "spawn_failed"
   | "already_exists"
+  | "not_empty"
   | "permission_denied"
   | "conflict"
   | "io_error"
@@ -224,9 +225,9 @@ export interface SearchMatch {
 }
 
 export interface FsSearchResult {
-  /** Set for a name search. Relative to the root, with forward slashes. */
+  /** What a name search found, if anything. Relative to the root, with forward slashes. */
   files?: string[];
-  /** Set for a content search. */
+  /** What a content search found, if anything. */
   matches?: SearchMatch[];
   truncated: boolean;
 }
@@ -256,6 +257,8 @@ export interface GitStatus {
   ahead: number;
   behind: number;
   files: GitFile[];
+  /** True when there are more files than fit in one message. */
+  truncated: boolean;
 }
 
 export interface GitFilesParams {

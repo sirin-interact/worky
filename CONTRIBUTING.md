@@ -120,7 +120,7 @@ discussing it first.
 **Protocol**
 
 - The protocol is versioned. Do not change the meaning of an existing message;
-  add a new one.
+  add a new one. After changing a message, run `go generate ./...` in `daemon/`.
 - A daemon and an app from different releases must fail clearly, not silently
   misbehave.
 

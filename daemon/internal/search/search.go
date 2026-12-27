@@ -25,20 +25,22 @@ const (
 	maxSearchedSize = 1 << 20
 	// Without git to say which files are ignored, a walk stops after this
 	// many files.
-	maxWalked = 50000
+	walkLimit = 50000
 	// The longest piece of a line a match is shown in, in bytes.
 	maxMatchText = 400
 )
 
+// Tests lower it.
+var maxWalked = walkLimit
+
 // candidates returns the files under root worth searching: the ones git does
 // not ignore, or every file but a few well-known heavy directories when root
-// is not in a repository.
-func candidates(ctx context.Context, root string) ([]string, error) {
+// is not in a repository. cut is true when there are more.
+func candidates(ctx context.Context, root string) (list []string, cut bool, err error) {
 	if list, err := project.ListFiles(root); err == nil {
-		return list, nil
+		return list, false, nil
 	}
-	var list []string
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // unreadable, skip it
 		}
@@ -52,15 +54,16 @@ func candidates(ctx context.Context, root string) ([]string, error) {
 			}
 			return nil
 		}
+		if len(list) >= maxWalked {
+			cut = true
+			return filepath.SkipAll
+		}
 		if rel, err := filepath.Rel(root, path); err == nil {
 			list = append(list, filepath.ToSlash(rel))
 		}
-		if len(list) >= maxWalked {
-			return filepath.SkipAll
-		}
 		return nil
 	})
-	return list, err
+	return list, cut, err
 }
 
 // Search looks for files by name or for lines by content under a root. It
@@ -84,7 +87,7 @@ func Search(ctx context.Context, p protocol.FsSearchParams) (protocol.FsSearchRe
 	if p.Query == "" {
 		return res, nil
 	}
-	list, err := candidates(ctx, root)
+	list, cut, err := candidates(ctx, root)
 	if err != nil {
 		return res, protocol.Errorf(protocol.ErrInternal, "the search was cut short: %v", err)
 	}
@@ -95,6 +98,7 @@ func Search(ctx context.Context, p protocol.FsSearchParams) (protocol.FsSearchRe
 			limit = defaultNameLimit
 		}
 		res.Files, res.Truncated = searchNames(list, p.Query, p.CaseSensitive, min(limit, maxLimit))
+		res.Truncated = res.Truncated || cut
 		return res, nil
 	}
 	if limit <= 0 {
@@ -104,6 +108,7 @@ func Search(ctx context.Context, p protocol.FsSearchParams) (protocol.FsSearchRe
 	if err != nil {
 		return res, protocol.Errorf(protocol.ErrInternal, "the search was cut short: %v", err)
 	}
+	res.Truncated = res.Truncated || cut
 	return res, nil
 }
 

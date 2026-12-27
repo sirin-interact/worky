@@ -122,10 +122,11 @@ func TestStatusStageCommit(t *testing.T) {
 		t.Errorf("gone.txt: %+v", f)
 	}
 
-	if perr := Stage(repo, []string{"a.txt", "gone.txt", "docs/new file.md"}); perr != nil {
+	// The names are relative to the root here too.
+	if perr := Stage(filepath.Join(repo, "docs"), []string{"a.txt", "gone.txt", "docs/new file.md"}); perr != nil {
 		t.Fatal(perr)
 	}
-	if perr := Unstage(repo, []string{"docs/new file.md"}); perr != nil {
+	if perr := Unstage(filepath.Join(repo, "docs"), []string{"docs/new file.md"}); perr != nil {
 		t.Fatal(perr)
 	}
 	st, _ = Status(repo)
@@ -158,8 +159,29 @@ func TestStatusStageCommit(t *testing.T) {
 	if _, perr := Status(tempDir(t)); perr == nil || perr.Code != protocol.ErrNotARepository {
 		t.Errorf("outside a repository: %v", perr)
 	}
+	if _, perr := Status(filepath.Join(repo, "missing")); perr == nil || perr.Code != protocol.ErrNotFound {
+		t.Errorf("a missing directory: %v", perr)
+	}
 	if _, perr := Status("relative"); perr == nil || perr.Code != protocol.ErrInvalidRequest {
 		t.Errorf("a relative path: %v", perr)
+	}
+}
+
+func TestStatusFitsInAMessage(t *testing.T) {
+	old := statusBudget
+	statusBudget = 300
+	t.Cleanup(func() { statusBudget = old })
+	repo := newRepo(t, "app")
+	put(t, repo, "README.md", "changed")
+	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
+		put(t, repo, name+".txt", "x")
+	}
+	st, perr := Status(repo)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if !st.Truncated || len(st.Files) == 0 || len(st.Files) > 5 || st.Files[0].Path != "README.md" {
+		t.Errorf("truncated %v: %+v", st.Truncated, st.Files)
 	}
 }
 

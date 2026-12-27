@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
@@ -40,4 +42,26 @@ func TestHealthRequiresToken(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rec.Code)
 	}
+}
+
+// Every method the clients are told about has to lead somewhere.
+func TestEveryMethodIsHandled(t *testing.T) {
+	data, err := os.ReadFile(filepath.FromSlash("../../../packages/protocol/testdata/contract.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract struct {
+		Methods map[string]json.RawMessage `json:"methods"`
+	}
+	if err := json.Unmarshal(data, &contract); err != nil || len(contract.Methods) == 0 {
+		t.Fatalf("%d methods, %v", len(contract.Methods), err)
+	}
+	c := connect(t, startDaemon(t))
+	for method := range contract.Methods {
+		// Without params, none of them does anything.
+		if perr := c.call(method, nil, nil); perr != nil && perr.Code == protocol.ErrUnknownMethod {
+			t.Errorf("the daemon does not know %s", method)
+		}
+	}
+	wantError(t, "a method there is none of", c.call("session.dance", nil, nil), protocol.ErrUnknownMethod)
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,6 +49,8 @@ func protocolError(err error) *protocol.Error {
 	switch {
 	case errors.Is(err, exec.ErrNotFound):
 		return protocol.Errorf(protocol.ErrGitFailed, "git is not installed on this machine")
+	case errors.Is(err, fs.ErrNotExist): // the directory to run it in
+		return protocol.Errorf(protocol.ErrNotFound, "%v", err)
 	case errors.As(err, &ge) && strings.Contains(ge.stderr, "not a git repository"):
 		return protocol.Errorf(protocol.ErrNotARepository, "not in a git repository")
 	}
@@ -134,6 +137,8 @@ func (r gitRun) run(dir string, args ...string) (out string, cut bool, err error
 	if err != nil {
 		if ctx.Err() != nil {
 			err = ctx.Err()
+		} else if _, missing := os.Stat(dir); errors.Is(missing, fs.ErrNotExist) {
+			err = missing // each system words the failure differently
 		}
 		// Some commands print and then fail, a comparison that found a
 		// difference among them.

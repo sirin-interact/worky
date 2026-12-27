@@ -11,18 +11,20 @@ const (
 	ActivityIdle Activity = "idle"
 )
 
-// The kinds of fs.search.
+// SearchKind is what fs.search looks at.
+type SearchKind string
+
 const (
-	SearchName    = "name"
-	SearchContent = "content"
+	SearchName    SearchKind = "name"
+	SearchContent SearchKind = "content"
 )
 
 type FsSearchParams struct {
-	Root          string `json:"root"`
-	Query         string `json:"query"`
-	Kind          string `json:"kind"`
-	CaseSensitive bool   `json:"caseSensitive,omitempty"`
-	Limit         int    `json:"limit,omitempty"`
+	Root          string     `json:"root"`
+	Query         string     `json:"query"`
+	Kind          SearchKind `json:"kind"`
+	CaseSensitive bool       `json:"caseSensitive,omitempty"`
+	Limit         int        `json:"limit,omitempty"`
 }
 
 // SearchMatch is one line that matched a content search.
@@ -72,6 +74,8 @@ type GitStatusResult struct {
 	Ahead    int       `json:"ahead"`
 	Behind   int       `json:"behind"`
 	Files    []GitFile `json:"files"`
+	// Truncated is true when there are more files than fit in one message.
+	Truncated bool `json:"truncated"`
 }
 
 // GitFilesParams is the params of git.stage, git.unstage and git.discard.

@@ -67,7 +67,10 @@ func kind(path string, mode fs.FileMode) (typ protocol.FileType, link bool) {
 	case err == nil && target.Mode().IsRegular():
 		return protocol.TypeFile, true
 	}
-	return protocol.TypeOther, mode&fs.ModeSymlink != 0
+	// A junction whose target is gone cannot be told from other oddities by
+	// its mode.
+	broken := err != nil && mode&fs.ModeIrregular != 0
+	return protocol.TypeOther, mode&fs.ModeSymlink != 0 || broken
 }
 
 // version identifies a file's content as far as its size and time tell.
@@ -301,7 +304,10 @@ func Remove(path string, recursive bool) *protocol.Error {
 	if recursive {
 		remove = os.RemoveAll
 	}
-	if err := remove(path); err != nil {
+	if err := remove(path); errors.Is(err, fs.ErrExist) {
+		// What the systems say about a directory with something in it.
+		return protocol.Errorf(protocol.ErrNotEmpty, "%q is not empty", path)
+	} else if err != nil {
 		return Error(err)
 	}
 	return nil
