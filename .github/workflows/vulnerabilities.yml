@@ -1,0 +1,38 @@
+name: vulnerabilities
+
+# Looks for known vulnerabilities in what the daemon is made of, Go itself
+# included. They are found after the code was written, so it runs every week.
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  pull_request:
+    paths:
+      - "daemon/go.mod"
+      - "daemon/go.sum"
+      - ".github/workflows/vulnerabilities.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  daemon:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: daemon
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: daemon/go.mod
+          check-latest: true
+          cache-dependency-path: daemon/go.mod
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+      # It only reports what the daemon can reach, which differs by system.
+      - run: GOOS=linux govulncheck ./...
+      - run: GOOS=windows govulncheck ./...
+      - run: GOOS=darwin govulncheck ./...
