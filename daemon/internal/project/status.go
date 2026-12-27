@@ -2,6 +2,7 @@ package project
 
 import (
 	"bytes"
+	"iter"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,20 +16,31 @@ import (
 // How long a commit may take. Hooks run inside it.
 const commitLimit = 2 * time.Minute
 
-// Status says what has changed in the worktree that path is in.
-func Status(path string) (protocol.GitStatusResult, *protocol.Error) {
-	var res protocol.GitStatusResult
+var statusArgs = []string{"status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"}
+
+// Root returns the root of the worktree that path is in.
+func Root(path string) (string, *protocol.Error) {
 	path, perr := absolute(path)
 	if perr != nil {
-		return res, perr
+		return "", perr
 	}
 	root, err := git(queryLimit, path, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return res, protocolError(err)
+		return "", protocolError(err)
 	}
-	res.Root = filepath.Clean(filepath.FromSlash(strings.TrimSpace(root)))
+	return filepath.Clean(filepath.FromSlash(strings.TrimSpace(root))), nil
+}
 
-	out, err := git(queryLimit, res.Root, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all")
+// Status says what has changed in the worktree that path is in.
+func Status(path string) (protocol.GitStatusResult, *protocol.Error) {
+	var res protocol.GitStatusResult
+	root, perr := Root(path)
+	if perr != nil {
+		return res, perr
+	}
+	res.Root = root
+
+	out, err := git(queryLimit, res.Root, statusArgs...)
 	if err != nil {
 		return res, protocolError(err)
 	}
@@ -36,7 +48,10 @@ func Status(path string) (protocol.GitStatusResult, *protocol.Error) {
 
 	// The line counts are a nicety. A repository with no commit yet has no
 	// HEAD to compare against, and that is not an error.
-	if out, err := git(queryLimit, res.Root, "diff", "--numstat", "-z", "HEAD"); err == nil {
+	tracked := func(f protocol.GitFile) bool { return f.Index != "?" }
+	if !slices.ContainsFunc(res.Files, tracked) {
+		// Nothing for git to compare.
+	} else if out, err := git(queryLimit, res.Root, "diff", "--numstat", "-z", "HEAD"); err == nil {
 		counts := parseNumstat(out)
 		for i := range res.Files {
 			if n, ok := counts[res.Files[i].Path]; ok {
@@ -178,15 +193,35 @@ func index(path string, files []string, args ...string) *protocol.Error {
 	if perr != nil {
 		return perr
 	}
-	if len(files) == 0 {
-		return nil
-	}
 	// The names are taken as they are, not as patterns.
 	args = append(append([]string{"--literal-pathspecs"}, args...), "--")
-	if _, err := git(queryLimit, path, append(args, files...)...); err != nil {
-		return protocolError(err)
+	for batch := range batches(files) {
+		if _, err := git(queryLimit, path, slices.Concat(args, batch)...); err != nil {
+			return protocolError(err)
+		}
 	}
 	return nil
+}
+
+// batches splits a list of files so that each part fits on a command line.
+// Windows allows 32767 characters in all.
+func batches(files []string) iter.Seq[[]string] {
+	const room = 24 << 10
+	return func(yield func([]string) bool) {
+		from, size := 0, 0
+		for i, file := range files {
+			// Each name also takes a space, and quotes when it has spaces.
+			if size += len(file) + 3; size > room && i > from {
+				if !yield(files[from:i]) {
+					return
+				}
+				from, size = i, len(file)+3
+			}
+		}
+		if from < len(files) {
+			yield(files[from:])
+		}
+	}
 }
 
 // Stage adds files to the index, deletions included.

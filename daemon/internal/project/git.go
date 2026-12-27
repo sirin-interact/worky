@@ -20,6 +20,9 @@ const (
 	checkoutLimit = 15 * time.Minute
 )
 
+// How long to wait, after git is done, for what it started. Tests lower it.
+var waitDelay = 5 * time.Second
+
 // Variables that would point git at another repository than the one asked
 // about.
 var gitLocation = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX"}
@@ -68,28 +71,75 @@ func gitEnv() []string {
 	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
 }
 
+// capped keeps the first max bytes written to it, and calls full when there
+// are more.
+type capped struct {
+	// Not embedded: its ReadFrom would be used in place of Write.
+	buf  bytes.Buffer
+	max  int
+	over bool
+	full func()
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := c.max - c.buf.Len(); c.max > 0 && len(p) > room {
+		c.buf.Write(p[:room])
+		c.over = true
+		c.full()
+		return len(p), nil
+	}
+	return c.buf.Write(p)
+}
+
 // git runs git in dir and returns what it printed.
 func git(limit time.Duration, dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	out, _, err := gitRun{limit: limit}.run(dir, args...)
+	return out, err
+}
+
+// gitRun says how to run git.
+type gitRun struct {
+	limit time.Duration
+	// max is how much of the output is wanted, in bytes. 0 is all of it.
+	max int
+	// env is added to git's environment.
+	env []string
+}
+
+// run runs git in dir and returns what it printed. git is stopped when that
+// is more than r.max, and cut is then true.
+func (r gitRun) run(dir string, args ...string) (out string, cut bool, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), r.limit)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	cmd.Env = gitEnv()
+	cmd.Env = append(gitEnv(), r.env...)
 	cmd.SysProcAttr = sysProcAttr()
 	// Without this, the wait goes on for as long as anything git started
 	// keeps the output open: a hook's background process, or the real git
 	// behind a launcher that was killed in its place.
-	cmd.WaitDelay = 5 * time.Second
-	var stdout, stderr bytes.Buffer
+	cmd.WaitDelay = waitDelay
+	stdout := capped{max: r.max, full: cancel}
+	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	err = cmd.Run()
+	if stdout.over {
+		return stdout.buf.String(), true, nil
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// git itself succeeded, and only what it left running did not end.
+		err = nil
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
-		return "", &gitError{stderr: strings.TrimSpace(stderr.String()), err: err}
+		// Some commands print and then fail, a comparison that found a
+		// difference among them.
+		return stdout.buf.String(), false, &gitError{stderr: strings.TrimSpace(stderr.String()), err: err}
 	}
-	return stdout.String(), nil
+	return stdout.buf.String(), false, nil
 }
 
 // succeeds reports whether a git command exits with status 0.
@@ -103,6 +153,9 @@ type listing struct {
 	// main is the main worktree, or the repository itself when it is bare.
 	main      string
 	worktrees []protocol.Worktree
+	// known has the paths of all worktrees, also of those whose directory
+	// is missing.
+	known []string
 }
 
 // listWorktrees asks git for the worktrees of the repository dir is in.
@@ -145,6 +198,9 @@ func parseWorktrees(out string, exists func(path string) bool) listing {
 		if first {
 			l.main, wt.Main = wt.Path, !bare
 			first = false
+		}
+		if !bare {
+			l.known = append(l.known, wt.Path)
 		}
 		if !bare && exists(wt.Path) {
 			l.worktrees = append(l.worktrees, wt)
