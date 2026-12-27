@@ -1,0 +1,41 @@
+name: fuzz
+
+# Feeds the parsers of the daemon with random input: what programs print, what
+# git says, and what comes over the network. The tests in CI only run the
+# inputs that are written down.
+
+on:
+  schedule:
+    - cron: "43 4 * * 3"
+  pull_request:
+    paths:
+      - "daemon/**/fuzz_test.go"
+      - ".github/workflows/fuzz.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  daemon:
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [vt, protocol, session, termlog, project]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: daemon
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.mod
+      - run: go test -run '^$' -fuzz . -fuzztime 90s ./internal/${{ matrix.package }}
+      # Put it in testdata/fuzz with the fix, and it is tested from then on.
+      - name: The input that failed
+        if: failure()
+        run: find . -path '*testdata/fuzz*' -type f -exec tail -n +1 {} +
