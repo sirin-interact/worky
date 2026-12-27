@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -27,6 +28,7 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/project"
 	"github.com/sirin-interact/worky/daemon/internal/server"
 	"github.com/sirin-interact/worky/daemon/internal/session"
+	"github.com/sirin-interact/worky/daemon/internal/share"
 	"github.com/sirin-interact/worky/daemon/internal/termlog"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
 )
@@ -94,10 +96,22 @@ func reportURL(addr net.Addr) string {
 	return "http://" + net.JoinHostPort(host, port) + "/v1/report/"
 }
 
+// list splits a flag's comma-separated value.
+func list(value string) []string {
+	var out []string
+	for item := range strings.SplitSeq(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
 func run() error {
 	addr := flag.String("addr", "127.0.0.1:7433", "address to listen on")
 	configDir := flag.String("config-dir", "", "directory for the daemon's own files (default: <user config dir>/worky)")
 	tokenFile := flag.String("token-file", "", "path to the token file (default: <config dir>/token)")
+	shareOn := flag.String("share", "", "comma-separated network interfaces to listen on as well, such as tailscale; used in place of the choice made in the app")
 	allowOrigins := flag.String("allow-origin", "", "comma-separated web origins that may connect besides the app, such as a dev server")
 	flag.Parse()
 
@@ -151,12 +165,20 @@ func run() error {
 		sessions.SetReporting(reportURL(ln.Addr()), executable)
 	}
 
-	var origins []string
-	for origin := range strings.SplitSeq(*allowOrigins, ",") {
-		if origin = strings.TrimSpace(origin); origin != "" {
-			origins = append(origins, origin)
-		}
+	bound, err := netip.ParseAddrPort(ln.Addr().String())
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
 	}
+	sharing := share.Options{Pick: list(*shareOn), Addr: bound}
+	if len(sharing.Pick) == 0 {
+		sharing.File = filepath.Join(dir, "network.json")
+	}
+	sharer, err := share.New(sharing)
+	if err != nil {
+		return fmt.Errorf("load network settings: %w", err)
+	}
+	defer sharer.Close()
+
 	srv := &http.Server{
 		Handler: server.New(server.Options{
 			Token:          token,
@@ -164,7 +186,8 @@ func run() error {
 			Sessions:       sessions,
 			Projects:       projects,
 			Watcher:        watcher,
-			AllowedOrigins: origins,
+			Sharer:         sharer,
+			AllowedOrigins: list(*allowOrigins),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -172,6 +195,7 @@ func run() error {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	slog.Info("workyd listening", "addr", ln.Addr().String(), "version", version, "token_file", path, "log_file", logPath)
+	sharer.Start(srv.Serve)
 
 	select {
 	case err := <-errc:
@@ -179,6 +203,7 @@ func run() error {
 	case <-ctx.Done():
 	}
 
+	sharer.Close()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {

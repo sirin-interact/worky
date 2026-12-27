@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/ptytest"
 	"github.com/sirin-interact/worky/daemon/internal/session"
+	"github.com/sirin-interact/worky/daemon/internal/share"
 	"github.com/sirin-interact/worky/daemon/internal/termlog"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
 )
@@ -68,7 +70,11 @@ func testOptions(t *testing.T, logOptions termlog.Options) Options {
 	t.Cleanup(projects.Close)
 	sessions := session.NewManager(logOptions)
 	t.Cleanup(sessions.Shutdown)
-	return Options{Token: testToken, Version: "test", Sessions: sessions, Projects: projects, Watcher: watcher}
+	sharer, err := share.New(share.Options{Addr: netip.MustParseAddrPort("127.0.0.1:7433")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Options{Token: testToken, Version: "test", Sessions: sessions, Projects: projects, Watcher: watcher, Sharer: sharer}
 }
 
 func dial(t *testing.T, d *testDaemon, origin string) (*websocket.Conn, error) {
@@ -414,6 +420,22 @@ func (c *client) createEcho(d *testDaemon) protocol.Session {
 		Cwd: d.workDir, Cols: 80, Rows: 24, Command: argv, Env: env,
 	}, &res)
 	return res.Session
+}
+
+func TestNetwork(t *testing.T) {
+	c := connect(t, startDaemon(t))
+	var res protocol.NetworkResult
+	c.mustCall(protocol.MethodNetworkList, nil, &res)
+	if res.Port != 7433 || res.Interfaces == nil {
+		t.Errorf("the network: %+v", res)
+	}
+	for _, i := range res.Interfaces {
+		if i.Shared || len(i.Addresses) == 0 {
+			t.Errorf("an interface nobody picked: %+v", i)
+		}
+	}
+	wantError(t, "sharing on an unknown interface", c.call(protocol.MethodNetworkShare,
+		protocol.NetworkShareParams{Interfaces: []string{"no such interface"}}, nil), protocol.ErrNotFound)
 }
 
 // readRaw reads one message with a deadline, for tests that speak the

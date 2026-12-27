@@ -13,6 +13,7 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/project"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/session"
+	"github.com/sirin-interact/worky/daemon/internal/share"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
 )
 
@@ -38,6 +39,8 @@ type Options struct {
 	Projects *project.Manager
 	// Watcher watches directories for the clients.
 	Watcher *watch.Watcher
+	// Sharer makes the daemon reachable from other machines.
+	Sharer *share.Sharer
 	// AllowedOrigins lists web origins that may connect besides the app's
 	// own, for example a development server.
 	AllowedOrigins []string

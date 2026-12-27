@@ -76,6 +76,13 @@ func (c *conn) background(req protocol.Request) work {
 	projects, sessions := c.srv.Projects, c.srv.Sessions
 
 	switch req.Method {
+	case protocol.MethodNetworkList:
+		return answer(req, func(empty) (protocol.NetworkResult, *protocol.Error) { return c.srv.Sharer.Status() })
+	case protocol.MethodNetworkShare:
+		return answer(req, func(p protocol.NetworkShareParams) (protocol.NetworkResult, *protocol.Error) {
+			return c.srv.Sharer.Set(p.Interfaces)
+		})
+
 	case protocol.MethodProjectList:
 		return answer(req, func(empty) (protocol.ProjectListResult, *protocol.Error) {
 			return protocol.ProjectListResult{Projects: projects.List()}, nil
