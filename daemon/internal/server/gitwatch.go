@@ -75,6 +75,23 @@ func (s *server) wroteIn(root string, t time.Time) bool {
 	})
 }
 
+// How many times as long as a look took nobody looks again.
+const restAfter = 5
+
+// look returns the fingerprint of a worktree. One that is gone has one too,
+// so the client hears of that and of its return. When git only took too long
+// this time, nothing is known to have changed.
+func (s *server) look(tw *treeWatch) uint64 {
+	seen, perr := project.Fingerprint(tw.root)
+	switch {
+	case perr == nil:
+		return seen
+	case perr.Code == protocol.ErrNotFound || perr.Code == protocol.ErrNotARepository:
+		return 0
+	}
+	return tw.seen
+}
+
 // followTree tells the client when a worktree's status has changed, until the
 // watch or the connection ends.
 func (c *conn) followTree(tw *treeWatch) {
@@ -84,6 +101,7 @@ func (c *conn) followTree(tw *treeWatch) {
 	// The first tick looks in any case: something may have happened since
 	// the watch began.
 	last, touched := time.Time{}, c.srv.touched.Load()
+	var rest time.Duration // how long to leave a large repository alone
 	for {
 		select {
 		case <-tw.stop:
@@ -92,18 +110,26 @@ func (c *conn) followTree(tw *treeWatch) {
 			return
 		case <-ticker.C:
 		}
+		if time.Since(last) < rest {
+			continue
+		}
 		now := c.srv.touched.Load()
 		// What a session does can reach the disk after it wrote about it, so
 		// its output is good for two looks.
 		if now == touched && time.Since(last) < treeIdle && !c.srv.wroteIn(tw.root, last.Add(-treeTick)) {
 			continue
 		}
+		// A worktree that is being removed is left alone. On Windows a git
+		// that runs in it would keep its directory.
+		tree := c.srv.Projects.WorktreeOf(tw.root)
+		if !c.srv.trees.look(tree) {
+			continue
+		}
 		touched, last = now, time.Now()
-
-		// A worktree git cannot read has a fingerprint too, so the client
-		// hears when it breaks and when it is back.
-		var seen uint64
-		guard.Do("looking at a worktree", func() { seen, _ = project.Fingerprint(tw.root) })
+		seen := tw.seen
+		guard.Do("looking at a worktree", func() { seen = c.srv.look(tw) })
+		c.srv.trees.lookDone(tree)
+		rest = restAfter * time.Since(last)
 		if seen == tw.seen {
 			continue
 		}

@@ -57,6 +57,7 @@ type server struct {
 	// touched counts the requests that may have changed what git says about
 	// a worktree.
 	touched atomic.Uint64
+	trees   treeLocks
 }
 
 // New returns the daemon's handler.

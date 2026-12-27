@@ -4,7 +4,6 @@
 package share
 
 import (
-	"errors"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -151,11 +150,9 @@ func New(o Options) (*Sharer, error) {
 		stop:    make(chan struct{}),
 	}
 	if o.File != "" {
-		var saved stored
-		if err := statefile.Read(o.File, &saved); errors.Is(err, statefile.ErrBroken) {
-			// Sharing nothing is the safe way to go on.
-			slog.Error("the network settings cannot be read, so nothing is shared", "err", err)
-		} else if err != nil {
+		// Nothing is shared when the file is broken.
+		saved, err := statefile.Load[stored](o.File)
+		if err != nil {
 			return nil, err
 		}
 		s.ids = saved.Interfaces

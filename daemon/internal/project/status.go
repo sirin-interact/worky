@@ -9,13 +9,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
-
-// How long a commit may take. Hooks run inside it.
-const commitLimit = 2 * time.Minute
 
 var statusArgs = []string{"status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"}
 
@@ -211,7 +207,7 @@ func index(root string, files []string, args ...string) *protocol.Error {
 	// The names are taken as they are, not as patterns.
 	args = append(append([]string{"--literal-pathspecs"}, args...), "--")
 	for batch := range batches(files) {
-		if _, err := git(queryLimit, root, slices.Concat(args, batch)...); err != nil {
+		if _, err := git(changeLimit, root, slices.Concat(args, batch)...); err != nil {
 			return protocolError(err)
 		}
 	}
@@ -266,7 +262,7 @@ func Commit(path, message string) (string, *protocol.Error) {
 	if strings.TrimSpace(message) == "" {
 		return "", protocol.Errorf(protocol.ErrInvalidRequest, "the commit message is empty")
 	}
-	if _, err := git(commitLimit, path, "commit", "-m", message); err != nil {
+	if _, err := git(changeLimit, path, "commit", "-m", message); err != nil {
 		return "", protocolError(err)
 	}
 	head, err := git(queryLimit, path, "rev-parse", "HEAD")

@@ -238,15 +238,19 @@ func (m *Manager) Relocate() {
 }
 
 // InWorktree reports whether a session is in the worktree at path, spelled
-// as the worktree's entry has it. One that is being closed counts until its
-// program is gone.
-func (m *Manager) InWorktree(path string) bool {
+// as the worktree's entry has it. within is asked about the directory of a
+// session that is in no known worktree. One that is being closed counts until
+// its program is gone.
+func (m *Manager) InWorktree(path string, within func(cwd string) bool) bool {
 	m.mu.Lock()
 	sessions := slices.AppendSeq(slices.Clone(m.order), maps.Keys(m.closing))
 	m.mu.Unlock()
 	return slices.ContainsFunc(sessions, func(s *Session) bool {
-		worktree := s.Info().Worktree
-		return worktree != nil && *worktree == path
+		info := s.Info()
+		if info.Worktree == nil {
+			return within(info.Cwd)
+		}
+		return *info.Worktree == path
 	})
 }
 

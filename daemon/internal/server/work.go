@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/files"
 	"github.com/sirin-interact/worky/daemon/internal/guard"
@@ -12,6 +13,9 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/search"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
 )
+
+// How long removing a worktree waits for a look into it to end.
+const removeWait = 20 * time.Second
 
 // work is a request that runs beside the read loop, because git or a disk
 // can take its time. then, when set, runs in the writer after the response
@@ -138,7 +142,11 @@ func (c *conn) background(req protocol.Request) work {
 			if perr != nil {
 				return perr
 			}
-			if sessions.InWorktree(worktree.Path) {
+			c.srv.trees.remove(worktree.Path, removeWait)
+			defer c.srv.trees.removeDone(worktree.Path)
+			// After the wait, in which a session may have come. One that was
+			// not matched to its worktree yet is looked up.
+			if sessions.InWorktree(worktree.Path, func(cwd string) bool { return project.Within(worktree.Path, cwd) }) {
 				return protocol.Errorf(protocol.ErrInUse, "close the sessions in %q first", worktree.Path)
 			}
 			return projects.RemoveWorktree(p)

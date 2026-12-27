@@ -36,4 +36,13 @@ func TestWriteAndRead(t *testing.T) {
 	if err := Read(path, &got); !errors.Is(err, ErrBroken) {
 		t.Errorf("a broken file: %v", err)
 	}
+	if got, err := Load[state](path); err != nil || got != (state{}) {
+		t.Errorf("loading a broken file: %+v, %v", got, err)
+	}
+	if data, err := os.ReadFile(path + ".bad"); err != nil || string(data) != "{" {
+		t.Errorf("the broken file was not kept: %q, %v", data, err)
+	}
+	if got, err := Load[state](path); err != nil || got != (state{}) {
+		t.Errorf("loading a file that is not there: %+v, %v", got, err)
+	}
 }

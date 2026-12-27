@@ -1,9 +1,7 @@
 package session
 
 import (
-	"errors"
 	"log/slog"
-	"os"
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
@@ -53,17 +51,9 @@ func Open(file string, logOptions termlog.Options) (*Manager, error) {
 	m := NewManager(logOptions)
 	m.file = file
 
-	var saved storedFile
-	if err := statefile.Read(file, &saved); err != nil {
-		if !errors.Is(err, statefile.ErrBroken) {
-			return nil, err
-		}
-		// Losing the list is bad, and a daemon that does not start is worse.
-		slog.Error("the list of sessions cannot be read and is put aside", "err", err)
-		if err := os.Rename(file, file+".bad"); err != nil {
-			return nil, err
-		}
-		saved = storedFile{}
+	saved, err := statefile.Load[storedFile](file)
+	if err != nil {
+		return nil, err
 	}
 	for _, st := range saved.Sessions {
 		if st.ID == "" || !validSize(st.Cols, st.Rows) || len(st.Command) == 0 {

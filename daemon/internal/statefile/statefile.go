@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -30,6 +31,20 @@ func Read(path string, v any) error {
 		return fmt.Errorf("read %s: %w: %v", path, ErrBroken, err)
 	}
 	return nil
+}
+
+// Load returns what is in the file at path, or a zero T when there is nothing.
+// A broken file is put aside, with ".bad" added to its name: losing what was
+// in it is bad, and a daemon that does not start is worse.
+func Load[T any](path string) (T, error) {
+	var v T
+	err := Read(path, &v)
+	if !errors.Is(err, ErrBroken) {
+		return v, err
+	}
+	slog.Error("a file is broken and is put aside", "err", err)
+	var none T
+	return none, patiently(func() error { return os.Rename(path, path+".bad") })
 }
 
 // Write replaces the file at path with v. The caller makes sure that only one

@@ -40,6 +40,10 @@ const (
 	refreshGap = 500 * time.Millisecond
 )
 
+// begun is what times are counted from that must not jump when someone sets
+// the clock.
+var begun = time.Now()
+
 // Manager owns the daemon's projects.
 type Manager struct {
 	file    string
@@ -76,7 +80,8 @@ type project struct {
 	// refreshMu is held while the worktrees are read again.
 	refreshMu sync.Mutex
 	queued    atomic.Bool
-	refreshed atomic.Int64 // when the last reading began, in unix nanoseconds
+	refreshed atomic.Int64 // when the last reading began, as the time since begun
+	checking  atomic.Bool  // its directories are being looked at
 	// The rest is guarded by refreshMu.
 	readable bool
 	common   string // the repository's own directory, once known
@@ -117,6 +122,9 @@ type storedFile struct {
 	Projects []stored `json:"projects"`
 }
 
+// How long Open waits for the repositories to be read. Tests lower it.
+var openWait = 3 * time.Second
+
 // Open returns a Manager holding the projects saved in file. watcher lets it
 // notice what git commands run elsewhere change. It may be nil.
 func Open(file string, watcher *watch.Watcher) (*Manager, error) {
@@ -127,8 +135,8 @@ func Open(file string, watcher *watch.Watcher) (*Manager, error) {
 		stop:    make(chan struct{}),
 	}
 
-	var saved storedFile
-	if err := statefile.Read(file, &saved); err != nil {
+	saved, err := statefile.Load[storedFile](file)
+	if err != nil {
 		return nil, err
 	}
 
@@ -136,11 +144,22 @@ func Open(file string, watcher *watch.Watcher) (*Manager, error) {
 		m.projects = append(m.projects, &project{id: s.ID, name: s.Name, path: s.Path, titles: s.Titles})
 	}
 	// Only once all are listed, because a refresh can save the list.
-	var wg sync.WaitGroup
-	for _, p := range m.projects {
-		wg.Go(func() { m.refresh(p) })
+	projects, read := slices.Clone(m.projects), make(chan struct{})
+	go func() {
+		defer close(read)
+		var wg sync.WaitGroup
+		for _, p := range projects {
+			wg.Go(func() { guard.Do("reading worktrees", func() { m.refresh(p) }) })
+		}
+		wg.Wait()
+	}()
+	// A repository on a drive that does not answer must not keep the others
+	// waiting. Clients hear of its worktrees when they are read.
+	select {
+	case <-read:
+	case <-time.After(openWait):
+		slog.Warn("some repositories take long to read; going on without them")
 	}
-	wg.Wait()
 
 	go m.checkLoop(checkInterval)
 	return m, nil
@@ -152,11 +171,21 @@ func (m *Manager) Close() {
 	m.mu.Lock()
 	projects := slices.Clone(m.projects)
 	m.mu.Unlock()
-	for _, p := range projects {
-		p.refreshMu.Lock()
+	for deadline := time.Now().Add(2 * time.Second); len(projects) > 0; {
+		p := projects[0]
+		if !p.refreshMu.TryLock() {
+			// One that is being read from a drive that does not answer is
+			// left to end with the process.
+			if time.Now().After(deadline) {
+				projects = projects[1:]
+			}
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
 		p.removed = true
 		m.syncWatches(p, nil)
 		p.refreshMu.Unlock()
+		projects = projects[1:]
 	}
 }
 
@@ -265,6 +294,19 @@ func (m *Manager) saveLocked() {
 	}
 }
 
+// soon returns what fn does, or false when that takes longer than a drive
+// that answers would.
+func soon(fn func() bool) bool {
+	result := make(chan bool, 1)
+	go func() { result <- fn() }()
+	select {
+	case ok := <-result:
+		return ok
+	case <-time.After(2 * time.Second):
+		return false
+	}
+}
+
 func sameFile(a, b string) bool {
 	ai, err := os.Stat(a)
 	if err != nil {
@@ -306,7 +348,7 @@ func (m *Manager) Add(path string) (protocol.Project, *protocol.Error) {
 	m.mu.Unlock()
 	var known *project
 	for _, p := range projects {
-		if p.path == l.main || sameFile(p.path, l.main) {
+		if p.path == l.main || soon(func() bool { return sameFile(p.path, l.main) }) {
 			known = p
 		}
 	}
@@ -443,10 +485,21 @@ func (m *Manager) Remove(id string) *protocol.Error {
 		return protocol.Errorf(protocol.ErrNotFound, "no project %q", id)
 	}
 
-	p.refreshMu.Lock()
-	p.removed = true
-	m.syncWatches(p, nil)
-	p.refreshMu.Unlock()
+	forget := func() {
+		p.removed = true
+		m.syncWatches(p, nil)
+		p.refreshMu.Unlock()
+	}
+	if p.refreshMu.TryLock() {
+		forget()
+	} else {
+		// It is being read, perhaps from a drive that does not answer, which
+		// can be why it is removed.
+		go func() {
+			p.refreshMu.Lock()
+			forget()
+		}()
+	}
 
 	m.emitMu.Lock()
 	m.deliver(protocol.EventProjectRemoved, protocol.ProjectIDParams{ProjectID: id})
@@ -464,7 +517,7 @@ func (m *Manager) refresh(p *project) {
 		return
 	}
 
-	p.refreshed.Store(time.Now().UnixNano())
+	p.refreshed.Store(int64(time.Since(begun)))
 
 	var l listing
 	var err error
@@ -514,7 +567,7 @@ func (m *Manager) refresh(p *project) {
 func (m *Manager) refreshSoon(p *project) {
 	if p.queued.CompareAndSwap(false, true) {
 		go func() {
-			if wait := time.Until(time.Unix(0, p.refreshed.Load()).Add(refreshGap)); wait > 0 {
+			if wait := time.Duration(p.refreshed.Load()) + refreshGap - time.Since(begun); wait > 0 {
 				time.Sleep(wait)
 			}
 			p.queued.Store(false)
@@ -544,18 +597,31 @@ func (m *Manager) checkLoop(every time.Duration) {
 		m.mu.Unlock()
 
 		for i, p := range projects {
-			p.refreshMu.Lock()
-			stale := !p.readable && tick%retryEvery == 0
-			p.refreshMu.Unlock()
-			for _, r := range roots[i] {
-				if info, err := os.Stat(r.path); err != nil || !os.SameFile(info, r.info) {
-					stale = true
-				}
-			}
-			if stale {
-				guard.Do("reading worktrees", func() { m.refresh(p) })
+			// Each on its own, so that one on a drive that does not answer
+			// holds up no other.
+			if p.checking.CompareAndSwap(false, true) {
+				go func() {
+					defer p.checking.Store(false)
+					guard.Do("reading worktrees", func() { m.check(p, roots[i], tick%retryEvery == 0) })
+				}()
 			}
 		}
+	}
+}
+
+// check reads a repository again if one of roots, its worktrees, is gone, or
+// if it could not be read and retry is set.
+func (m *Manager) check(p *project, roots []root, retry bool) {
+	p.refreshMu.Lock()
+	stale := !p.readable && retry
+	p.refreshMu.Unlock()
+	for _, r := range roots {
+		if info, err := os.Stat(r.path); err != nil || !os.SameFile(info, r.info) {
+			stale = true
+		}
+	}
+	if stale {
+		m.refresh(p)
 	}
 }
 
@@ -748,7 +814,7 @@ func (m *Manager) CreateWorktree(params protocol.WorktreeCreateParams) (protocol
 			args = append(args, "-b", branch, target)
 		}
 	}
-	if _, err := git(checkoutLimit, p.path, args...); err != nil {
+	if _, err := git(changeLimit, p.path, args...); err != nil {
 		if params.Path == "" {
 			_ = os.Remove(filepath.Dir(target)) // only goes if it is empty
 		}
@@ -860,7 +926,7 @@ func (m *Manager) RemoveWorktree(params protocol.WorktreeRemoveParams) *protocol
 	if params.Force {
 		args = append(args, "--force")
 	}
-	_, err := git(checkoutLimit, p.path, append(args, wt.Path)...)
+	_, err := git(changeLimit, p.path, append(args, wt.Path)...)
 	m.refresh(p)
 	if err != nil {
 		return protocolError(err)

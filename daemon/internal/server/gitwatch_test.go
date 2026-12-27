@@ -342,3 +342,23 @@ func TestRepaintAfterAPartialStream(t *testing.T) {
 		return count() > 0 && cols == 80 && rows == 24, ""
 	})
 }
+
+func TestLook(t *testing.T) {
+	d := startDaemon(t)
+	s := &server{}
+	repo := newRepo(t, d, "app")
+	tw := &treeWatch{root: repo, seen: 7}
+	if got := s.look(tw); got == 0 || got == 7 {
+		t.Errorf("a worktree looks like %d", got)
+	}
+	tw.root = filepath.Join(repo, "missing")
+	if got := s.look(tw); got != 0 {
+		t.Errorf("a worktree that is gone looks like %d", got)
+	}
+	// Whatever else is wrong with git says nothing about the worktree.
+	t.Setenv("PATH", t.TempDir())
+	tw.root = repo
+	if got := s.look(tw); got != 7 {
+		t.Errorf("a worktree git could not look at looks like %d", got)
+	}
+}

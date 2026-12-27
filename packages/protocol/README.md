@@ -706,6 +706,10 @@ What git says about a worktree, and the few commands an app needs to look
 through an agent's work, turn it into a commit and send it on. `path` is any
 directory inside a worktree. It does not have to belong to a project.
 
+A git command that only looks is given up after 15 seconds, and one that
+changes something or talks to a remote after 10 to 15 minutes. The error is
+`git_failed`.
+
 | Method | Params | Result |
 |---|---|---|
 | `git.status` | `{ path }` | status |

@@ -749,6 +749,9 @@ func TestWorktreeTitles(t *testing.T) {
 // Reading the repositories at the start drops the titles of worktrees that
 // are gone, and saves the list. Every project has to be in it by then.
 func TestOpenKeepsEveryProject(t *testing.T) {
+	old := openWait
+	openWait = time.Minute
+	t.Cleanup(func() { openWait = old })
 	file := filepath.Join(t.TempDir(), "projects.json")
 	var saved storedFile
 	for i := range 8 {
@@ -772,5 +775,61 @@ func TestOpenKeepsEveryProject(t *testing.T) {
 		if len(p.Titles) != 0 {
 			t.Errorf("%s still has %v", p.ID, p.Titles)
 		}
+	}
+}
+
+func TestBrokenListIsPutAside(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "projects.json")
+	if err := os.WriteFile(file, []byte(`{"projects": 7}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := openFile(t, file, false)
+	if got := m.List(); len(got) != 0 {
+		t.Errorf("projects out of a broken file: %+v", got)
+	}
+	if _, err := os.Stat(file + ".bad"); err != nil {
+		t.Errorf("the broken file was not kept: %v", err)
+	}
+	if _, perr := m.Add(newRepo(t, "app")); perr != nil {
+		t.Errorf("adding a project afterwards: %v", perr)
+	}
+}
+
+// A repository on a drive that does not answer looks like one whose reading
+// never ends.
+func TestOpenDoesNotWaitForever(t *testing.T) {
+	old := openWait
+	openWait = 0
+	t.Cleanup(func() { openWait = old })
+	file := filepath.Join(t.TempDir(), "projects.json")
+	saved := storedFile{Projects: []stored{{ID: "p_1", Name: "app", Path: newRepo(t, "app")}}}
+	if err := statefile.Write(file, saved); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := openFile(t, file, false)
+	if got := m.List(); len(got) != 1 || got[0].ID != "p_1" {
+		t.Errorf("listed before it was read: %+v", got)
+	}
+	eventually(t, "the worktrees to be read after all", func() bool { return len(m.List()[0].Worktrees) == 1 })
+}
+
+// A project that cannot be read is one its user may want to be rid of.
+func TestRemoveWhileReading(t *testing.T) {
+	m, events := open(t, false)
+	p, perr := m.Add(newRepo(t, "app"))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	stuck := m.projects[0]
+	stuck.refreshMu.Lock()
+	defer stuck.refreshMu.Unlock()
+	if perr := m.Remove(p.ID); perr != nil {
+		t.Fatal(perr)
+	}
+	if len(m.List()) != 0 || events.count(protocol.EventProjectRemoved) != 1 {
+		t.Errorf("left are %+v, after %d events", m.List(), events.count(protocol.EventProjectRemoved))
+	}
+	if soon(func() bool { stuck.refreshMu.Lock(); stuck.refreshMu.Unlock(); return true }) {
+		t.Error("something that hangs was waited for")
 	}
 }

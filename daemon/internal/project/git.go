@@ -17,8 +17,10 @@ import (
 const (
 	// How long git may take to answer a question.
 	queryLimit = 15 * time.Second
-	// How long git may take to check out or delete a worktree.
-	checkoutLimit = 15 * time.Minute
+	// How long git may take to change something: the index, a branch or a
+	// worktree. Large files take their time, and so do hooks. Stopping git
+	// half way is a last resort.
+	changeLimit = 15 * time.Minute
 )
 
 // How long to wait, after git is done, for what it started. Tests lower it.
@@ -115,14 +117,17 @@ func (r gitRun) run(dir string, args ...string) (out string, cut bool, err error
 	ctx, cancel := context.WithTimeout(context.Background(), r.limit)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
+	// git goes to the directory itself. When the drive it is on does not
+	// answer, that is git's to wait for, and the limit ends it. With cmd.Dir
+	// it would be this process, and on Linux nothing else would run meanwhile.
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(gitEnv(), r.env...)
 	cmd.SysProcAttr = sysProcAttr()
 	// Without this, the wait goes on for as long as anything git started
 	// keeps the output open: a hook's background process, or the real git
 	// behind a launcher that was killed in its place.
 	cmd.WaitDelay = waitDelay
+	letFinish(cmd)
 	stdout := capped{max: r.max, full: cancel}
 	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
