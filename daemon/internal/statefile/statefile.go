@@ -58,7 +58,7 @@ func Write(path string, v any) error {
 		err = closeErr
 	}
 	if err == nil {
-		err = replace(tmp, path)
+		err = patiently(func() error { return os.Rename(tmp, path) })
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -66,11 +66,14 @@ func Write(path string, v any) error {
 	return err
 }
 
-// replace moves tmp over path. On Windows that fails while another program,
-// such as a virus scanner, has the file at path open, which does not last.
-func replace(tmp, path string) error {
+// Remove deletes the file at path.
+func Remove(path string) error { return patiently(func() error { return os.Remove(path) }) }
+
+// patiently changes a file. On Windows that fails while another program, such
+// as a virus scanner, has the file open, which does not last.
+func patiently(change func() error) error {
 	for attempt := 1; ; attempt++ {
-		err := os.Rename(tmp, path)
+		err := change()
 		if err == nil || runtime.GOOS != "windows" || attempt == 10 {
 			return err
 		}

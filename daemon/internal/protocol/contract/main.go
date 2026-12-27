@@ -27,6 +27,7 @@ type none struct{}
 // methods has the params and the result of every method.
 var methods = map[string][2]any{
 	p.MethodHello:          {p.HelloParams{}, p.HelloResult{}},
+	p.MethodDaemonStop:     {none{}, none{}},
 	p.MethodSessionList:    {none{}, p.SessionListResult{}},
 	p.MethodSessionCreate:  {p.SessionCreateParams{}, p.SessionResult{}},
 	p.MethodSessionRename:  {p.SessionRenameParams{}, none{}},

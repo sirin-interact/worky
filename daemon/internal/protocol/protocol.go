@@ -108,6 +108,7 @@ const (
 // Methods.
 const (
 	MethodHello          = "hello"
+	MethodDaemonStop     = "daemon.stop"
 	MethodSessionList    = "session.list"
 	MethodSessionCreate  = "session.create"
 	MethodSessionRename  = "session.rename"

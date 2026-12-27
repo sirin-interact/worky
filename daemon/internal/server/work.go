@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"log/slog"
 	"slices"
 
 	"github.com/sirin-interact/worky/daemon/internal/files"
@@ -86,6 +87,12 @@ func (c *conn) background(req protocol.Request) work {
 	projects, sessions := c.srv.Projects, c.srv.Sessions
 
 	switch req.Method {
+	case protocol.MethodDaemonStop:
+		return func() (any, func(), *protocol.Error) {
+			slog.Info("a client stops the daemon", "remote", c.remote)
+			return empty{}, c.srv.Stop, nil
+		}
+
 	case protocol.MethodSessionClose:
 		// The program gets a moment to finish. It counts as a change to the
 		// worktree, for what it did last.

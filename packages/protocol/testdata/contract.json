@@ -1,6 +1,10 @@
 {
   "comment": "Written by go generate in daemon/internal/protocol. Do not edit.",
   "methods": {
+    "daemon.stop": {
+      "params": {},
+      "result": {}
+    },
     "fs.list": {
       "params": {
         "path": "string"

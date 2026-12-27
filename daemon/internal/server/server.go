@@ -44,6 +44,8 @@ type Options struct {
 	// AllowedOrigins lists web origins that may connect besides the app's
 	// own, for example a development server.
 	AllowedOrigins []string
+	// Stop ends the daemon. It must not block.
+	Stop func()
 	// HelloTimeout is how long a new connection may take to send hello.
 	// Zero means 5 seconds.
 	HelloTimeout time.Duration

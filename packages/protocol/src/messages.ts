@@ -364,6 +364,7 @@ type Empty = Record<string, never>;
 /** Every method, with its params and result. */
 export interface Methods {
   hello: { params: HelloParams; result: HelloResult };
+  "daemon.stop": { params: Empty; result: Empty };
   "session.list": { params: Empty; result: { sessions: Session[] } };
   "session.create": { params: SessionCreateParams; result: { session: Session } };
   "session.rename": { params: { sessionId: string; name: string }; result: Empty };

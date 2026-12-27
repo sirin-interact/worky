@@ -5,25 +5,38 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
+	"github.com/sirin-interact/worky/daemon/internal/userenv"
 )
 
-func TestReportURL(t *testing.T) {
+func TestMain(m *testing.M) {
+	// The daemon under test has the user's shell run this program.
+	if len(os.Args) > 1 && os.Args[1] == userenv.PrintCommand {
+		if userenv.Print() != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func TestLocalAddr(t *testing.T) {
 	for addr, want := range map[string]string{
-		"127.0.0.1:7433":  "http://127.0.0.1:7433/v1/report/",
-		"0.0.0.0:7433":    "http://127.0.0.1:7433/v1/report/",
-		"[::]:7433":       "http://127.0.0.1:7433/v1/report/",
-		"[::1]:7433":      "http://[::1]:7433/v1/report/",
-		"100.64.0.2:7433": "http://100.64.0.2:7433/v1/report/",
+		"127.0.0.1:7433":  "127.0.0.1:7433",
+		"0.0.0.0:7433":    "127.0.0.1:7433",
+		"[::]:7433":       "127.0.0.1:7433",
+		"[::1]:7433":      "[::1]:7433",
+		"100.64.0.2:7433": "100.64.0.2:7433",
 	} {
 		tcp, err := net.ResolveTCPAddr("tcp", addr)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := reportURL(tcp); got != want {
+		if got := localAddr(tcp); got != want {
 			t.Errorf("%s: got %q, want %q", addr, got, want)
 		}
 	}

@@ -150,6 +150,14 @@ version. So within a version:
 
 Anything else takes a new version.
 
+### Stopping the daemon
+
+`daemon.stop` takes no params and answers `{}`. The daemon then ends the
+programs in its sessions, as `session.close` does, and exits. The sessions are
+listed again by the next one, as `exited`. An app that comes with a newer
+daemon uses this to replace the one that runs. Since every program is ended, it
+asks its user first.
+
 ## Sessions
 
 A session is one process running in a PTY on the daemon's machine. It outlives
