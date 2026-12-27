@@ -1,49 +1,78 @@
-# Worky
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./brand/logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./brand/logo.png">
+    <img alt="Worky" src="./brand/logo.png" width="294">
+  </picture>
+</p>
 
-A lightweight desktop app for running coding agents in git worktrees, on this
-machine or on other machines.
+<p align="center">
+  <strong>One Git worktree per coding agent. One desktop app to follow them all.</strong>
+</p>
 
-Pre-alpha. Not usable yet.
+<p align="center">
+  <a href="#run-locally">Run locally</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="./CONTRIBUTING.md">Contribute</a>
+</p>
 
-## Features
+> [!NOTE]
+> Worky is in pre-alpha. It's open for development and testing, but isn't ready for daily use.
 
-- One git worktree per agent session
-- Attach to sessions running on other machines
-- Terminals that survive resize, reconnect and CJK text
-- Session list sorted by what needs attention
-- File editor and Markdown viewer
+## Working in parallel
 
-Works with any agent CLI that runs in a terminal.
+Say one agent is fixing a failing test while another updates the same module.
+Worky gives each session its own Git worktree, so both agents can edit the same
+file without overwriting each other's changes.
+
+- **Use your usual CLI.** Run any coding agent that works in a terminal.
+- **See who needs input.** The session list puts work that needs your attention first, across local and remote machines.
+- **Pick up where you left off.** Reconnect to a running terminal and keep its output, including wide characters in Korean, Japanese and Chinese.
+- **Check the result.** Open files in the built-in editor or preview Markdown alongside the session.
+
+## Run locally
+
+You'll need Git, Go 1.26+, stable Rust, Node.js 22+, pnpm 9+ and the
+[Tauri prerequisites](https://tauri.app/start/prerequisites/) for your OS.
+
+Start both terminals in the repository root.
+
+**1. Install dependencies and start the daemon** in the first terminal.
+
+```sh
+pnpm install
+cd daemon
+go run ./cmd/workyd -allow-origin http://localhost:1420
+```
+
+The daemon listens on `127.0.0.1:7433` by default. The `-allow-origin` flag
+lets the development server connect. Leave the daemon running.
+
+**2. Launch the desktop app** in the second terminal.
+
+```sh
+pnpm dev
+```
 
 ## How it works
 
-A small Go daemon (`workyd`) runs on each machine and owns the sessions. The
-desktop app (Tauri) connects to one or more daemons over WebSocket. Local and
-remote sessions use the same protocol.
+Each machine runs a small Go daemon called `workyd`. It owns the worktrees
+and terminal sessions, so agents can keep running while the desktop app is
+disconnected. The app connects to one or more daemons over WebSocket and
+uses the same protocol for local and remote sessions.
 
-## Layout
-
-```
-daemon/             workyd (Go)
-apps/desktop/       desktop app (Tauri, TypeScript)
-packages/protocol/  wire protocol
-```
-
-## Development
-
-Needs Go, Rust, Node.js, pnpm and git. See [CONTRIBUTING.md](CONTRIBUTING.md)
-for versions.
-
-```
-pnpm install
-go run ./cmd/workyd -allow-origin http://localhost:1420     # in daemon/
-pnpm dev                                                    # desktop app
-```
+| Component | Responsibility |
+| --- | --- |
+| [Desktop app](./apps/desktop) | Tauri and TypeScript UI for sessions, terminals and files |
+| [Daemon](./daemon) | Git worktrees, process lifecycle and terminal output |
+| [Protocol](./packages/protocol) | Messages exchanged between the app and the daemon |
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+Design feedback, reproducible terminal bugs and testing on different shells
+are especially useful right now. See the [contributing guide](./CONTRIBUTING.md)
+for development checks and pull request guidelines.
 
 ## License
 
-[AGPL-3.0](LICENSE). Copyright (C) 2026 SiRin.
+[AGPL-3.0-only](./LICENSE) © 2026 SiRin
