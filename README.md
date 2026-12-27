@@ -54,6 +54,21 @@ lets the development server connect. Leave the daemon running.
 pnpm dev
 ```
 
+### Use another machine
+
+Worky has no relay server. Machines reach each other over a private network you
+already have, such as [Tailscale](https://tailscale.com). On the other machine,
+run the daemon with its network interface:
+
+```sh
+workyd -share tailscale
+```
+
+Then add the machine in the app with its Tailscale address, port `7433` and the
+token. The token is in `worky/token` in that machine's user config directory. It
+gives full access to the machine, so keep it to yourself. For an app you run
+with `pnpm dev`, add `-allow-origin http://localhost:1420` there as well.
+
 ## How it works
 
 Each machine runs a small Go daemon called `workyd`. It owns the worktrees
