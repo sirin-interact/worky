@@ -10,7 +10,7 @@ import type { Frame, Session } from "@worky/protocol";
 import { useEffect, useRef } from "preact/hooks";
 
 import { RequestError } from "../lib/daemon.ts";
-import { clientOf, markSeen, theme, type Host } from "../lib/store.ts";
+import { clientOf, markSeen, report, theme, type Host } from "../lib/store.ts";
 import { debounce } from "../lib/util.ts";
 
 const EMPTY = new Uint8Array(0);
@@ -60,7 +60,7 @@ export function TerminalView({ host, session }: Props) {
   // The newest props, for callbacks that outlive a render.
   const latest = useRef({ host, session });
   latest.current = { host, session };
-  const control = useRef<{ layout: () => void; attach: () => void } | null>(null);
+  const control = useRef<{ layout: () => void; attach: () => void; takeSize: (starting?: boolean) => void } | null>(null);
 
   useEffect(() => {
     const term = new Terminal({
@@ -169,9 +169,12 @@ export function TerminalView({ host, session }: Props) {
       );
     };
 
-    /** Makes the session the size of this view, on behalf of the user. */
-    const takeSize = () => {
-      if (channel < 0 || latest.current.session.status !== "running") return;
+    /**
+     * Makes the session the size of this view, on behalf of the user. An ended
+     * session has no use for that unless the user is starting it again.
+     */
+    const takeSize = (starting = false) => {
+      if (channel < 0 || (!starting && latest.current.session.status !== "running")) return;
       // What fits is measured without the scaling a borrowed size needs.
       mount.current!.style.transform = "";
       mount.current!.style.width = "";
@@ -257,7 +260,7 @@ export function TerminalView({ host, session }: Props) {
       });
     });
 
-    control.current = { layout, attach };
+    control.current = { layout, attach, takeSize };
     attach();
     term.focus();
     markSeen(session.id);
@@ -283,7 +286,14 @@ export function TerminalView({ host, session }: Props) {
   // The user is looking at this session, so what it does is seen at once.
   useEffect(() => {
     if (document.hasFocus()) markSeen(session.id);
-  }, [session.activityAt]);
+  }, [session.activityAt, session.stateAt]);
+
+  const restart = () => {
+    // Before the program runs, so that this terminal answers whatever the
+    // program asks first.
+    control.current?.takeSize(true);
+    clientOf(host.config.id).request("session.restart", { sessionId: session.id }).catch(report);
+  };
 
   const borrowed = session.sizeOwner !== null && session.sizeOwner !== host.clientId;
   return (
@@ -293,7 +303,10 @@ export function TerminalView({ host, session }: Props) {
       </div>
       {session.status === "exited" && (
         <div class="terminal-note">
-          프로세스가 끝났습니다{session.exitCode === null ? "" : ` · 종료 코드 ${session.exitCode}`}
+          프로세스가 끝났습니다{session.exitCode === null ? "" : ` · 종료 코드 ${session.exitCode}`}{" "}
+          <button class="text-button" onClick={restart}>
+            다시 실행
+          </button>
         </div>
       )}
       {session.status === "running" && borrowed && (

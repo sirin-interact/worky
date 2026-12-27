@@ -373,7 +373,8 @@ function describe(host: Host, project: Project, tree: Worktree, all: Session[], 
   // The daemon says which worktree a session is in, spelled as the worktree
   // itself is.
   const mine = all.filter((s) => s.worktree === tree.path);
-  const agents = mine.filter((s) => !isShell(s));
+  // An agent started by hand in a shell shows itself by what it reports.
+  const agents = mine.filter((s) => !isShell(s) || s.state);
   const states = agents.map((s) => statusOf(s, seenAt[s.id] ?? 0));
   const latest = [...agents].sort((a, b) => b.activityAt.localeCompare(a.activityAt))[0];
   const branch = tree.branch ?? "분리된 HEAD";

@@ -78,6 +78,7 @@ export function agentOf(session: Session): AgentKind {
 
 /** The model named on the command line, or "". */
 export function modelOf(session: Session): string {
+  if (session.model) return session.model;
   const args = session.command;
   for (let i = 1; i < args.length; i++) {
     const arg = args[i]!;
@@ -92,7 +93,7 @@ export function modelOf(session: Session): string {
  * title, often behind a symbol that animates while they work.
  */
 export function titleOf(session: Session): string {
-  if (!isShell(session)) {
+  if (!isShell(session) || session.state) {
     const title = session.title.replace(/^[^\p{L}\p{N}]+/u, "").trim();
     if (title) return title;
   }
@@ -101,13 +102,17 @@ export function titleOf(session: Session): string {
 
 /**
  * The state of one session. seenAt is when the user last looked at it: an
- * agent that went quiet after that is waiting to be answered.
+ * agent that went quiet after that is waiting to be answered, unless it says
+ * itself what it is doing.
  */
 export function statusOf(session: Session, seenAt: number): Status {
   const shell = isShell(session);
   if (session.status === "exited") {
     return !shell && Date.parse(session.activityAt) > seenAt ? "done" : "idle";
   }
+  if (session.state === "working") return "run";
+  if (session.state === "waiting") return "wait";
+  if (session.state === "done") return Date.parse(session.stateAt ?? "") > seenAt ? "done" : "idle";
   if (session.activity === "busy") return shell ? "idle" : "run";
   if (shell) return "idle";
   return Date.parse(session.activityAt) > seenAt ? "wait" : "idle";

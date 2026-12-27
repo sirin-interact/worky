@@ -21,6 +21,9 @@ function session(change: Partial<Session>): Session {
     title: "",
     activity: "idle",
     activityAt: "2026-11-26T10:05:00Z",
+    state: null,
+    stateAt: null,
+    model: "",
     ...change,
   };
 }
@@ -50,6 +53,10 @@ test("the model is read from the command line", () => {
   assert.equal(modelOf(session({ command: ["claude"] })), "");
 });
 
+test("the model an agent reports is newer than its command line", () => {
+  assert.equal(modelOf(session({ command: ["claude", "--model", "old"], model: "new" })), "new");
+});
+
 test("a title loses the symbol an agent animates in front of it", () => {
   assert.equal(titleOf(session({ title: "✳ 로그인 리다이렉트 수정" })), "로그인 리다이렉트 수정");
   assert.equal(titleOf(session({ title: "⠂ Fix the login redirect" })), "Fix the login redirect");
@@ -64,6 +71,18 @@ test("an agent that went quiet waits until it has been looked at", () => {
   assert.equal(statusOf(session({ activity: "idle" }), after), "idle");
   assert.equal(statusOf(session({ status: "exited" }), before), "done");
   assert.equal(statusOf(session({ status: "exited" }), after), "idle");
+});
+
+test("what an agent says about itself goes before what its output suggests", () => {
+  const stateAt = "2026-11-26T10:05:00Z";
+  assert.equal(statusOf(session({ state: "working", stateAt, activity: "idle" }), before), "run");
+  assert.equal(statusOf(session({ state: "waiting", stateAt, activity: "busy" }), after), "wait");
+  assert.equal(statusOf(session({ state: "done", stateAt, activity: "busy" }), before), "done");
+  assert.equal(statusOf(session({ state: "done", stateAt }), after), "idle");
+  // Also when the user started it by hand in a shell.
+  const byHand = session({ command: ["bash"], name: "bash", title: "✳ 로그인 고치기", state: "waiting", stateAt });
+  assert.equal(statusOf(byHand, after), "wait");
+  assert.equal(titleOf(byHand), "로그인 고치기");
 });
 
 test("a shell never asks for attention", () => {
