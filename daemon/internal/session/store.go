@@ -88,6 +88,7 @@ func (m *Manager) restore(st stored) *Session {
 		Log:      termlog.New(logOptions),
 		spec:     spec{cwd: st.Cwd, env: st.Env},
 		task:     taskOf(st.Title),
+		ended:    make(chan struct{}),
 		reserved: st.Offset + offsetReserve,
 		info: protocol.Session{
 			ID:         st.ID,

@@ -396,3 +396,78 @@ func TestBuildEnv(t *testing.T) {
 		t.Fatalf("TERM = %q", got["TERM"])
 	}
 }
+
+func TestCloseLetsTheProgramFinish(t *testing.T) {
+	m, _ := newManager(t)
+	s := startHelper(t, m, ptytest.Farewell)
+	follow(t, s).waitFor("ready")
+	if perr := m.Close(s.Info().ID); perr != nil {
+		t.Fatal(perr)
+	}
+	if data, err := os.ReadFile(filepath.Join(workDir, ptytest.FarewellFile)); err != nil || string(data) != "bye" {
+		t.Errorf("the program could not finish: %q, %v", data, err)
+	}
+}
+
+func TestCloseEndsAProgramThatStays(t *testing.T) {
+	m, _ := newManager(t)
+	s := startHelper(t, m, ptytest.Stubborn)
+	follow(t, s).waitFor("ready")
+	s.mu.Lock()
+	run := s.run
+	s.mu.Unlock()
+
+	start := time.Now()
+	if perr := m.Close(s.Info().ID); perr != nil {
+		t.Fatal(perr)
+	}
+	select {
+	case <-run.exited:
+	default:
+		t.Error("the program is still there after its session was closed")
+	}
+	if took := time.Since(start); took > hangupLimit+closeLimit {
+		t.Errorf("closing took %v", took)
+	}
+}
+
+func TestCloseAfterExit(t *testing.T) {
+	m, _ := newManager(t)
+	s := startHelper(t, m, ptytest.Echo)
+	follow(t, s).waitFor("ready")
+	s.Input([]byte("exit\r"))
+	waitStatus(t, s, protocol.StatusExited)
+	start := time.Now()
+	if perr := m.Close(s.Info().ID); perr != nil {
+		t.Fatal(perr)
+	}
+	if took := time.Since(start); took >= hangupLimit {
+		t.Errorf("closing a session that is over took %v", took)
+	}
+}
+
+// A program can leave at once while one it started stays.
+func TestCloseEndsWhatTheProgramLeaves(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a console takes everyone in it along")
+	}
+	m, _ := newManager(t)
+	s, perr := m.Create(protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{
+		"/bin/sh", "-c", `(trap "" HUP; echo ready; exec sleep 300) & wait`,
+	}})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	follow(t, s).waitFor("ready")
+	s.mu.Lock()
+	run := s.run
+	s.mu.Unlock()
+	if perr := m.Close(s.Info().ID); perr != nil {
+		t.Fatal(perr)
+	}
+	select {
+	case <-run.done:
+	default:
+		t.Error("something still holds the terminal")
+	}
+}

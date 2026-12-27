@@ -9,7 +9,9 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -26,7 +28,16 @@ const (
 	// PrintReport prints report:<URL>, with the URL it was given to report
 	// to, then behaves like Echo.
 	PrintReport = "print-report"
+	// Farewell prints "ready" and does nothing more. When its terminal is
+	// taken away it takes a moment, writes the file FarewellFile in its
+	// directory and exits.
+	Farewell = "farewell"
+	// Stubborn prints "ready" and stays, also when its terminal is taken away.
+	Stubborn = "stubborn"
 )
+
+// FarewellFile is what a helper in the mode Farewell leaves behind.
+const FarewellFile = "farewell.txt"
 
 // In every mode the input line FloodLine makes the helper print at least
 // FloodSize bytes and then a line holding FloodDone.
@@ -57,10 +68,26 @@ func RunHelper() {
 	if mode == AskDeviceAttributes {
 		fmt.Print("\x1b[c")
 	}
+	if mode == Farewell || mode == Stubborn {
+		// Windows ends a console with an event that Go turns into SIGTERM.
+		hangup := make(chan os.Signal, 1)
+		signal.Notify(hangup, syscall.SIGHUP, syscall.SIGTERM)
+		go func() {
+			<-hangup
+			if mode == Farewell {
+				time.Sleep(200 * time.Millisecond)
+				_ = os.WriteFile(FarewellFile, []byte("bye"), 0o600)
+				os.Exit(0)
+			}
+		}()
+	}
 	if mode == PrintReport {
 		fmt.Printf("report:<%s>\n", os.Getenv("WORKY_REPORT"))
 	}
 	fmt.Println("ready")
+	for mode == Farewell || mode == Stubborn {
+		time.Sleep(time.Hour)
+	}
 
 	lines := bufio.NewScanner(os.Stdin)
 	for lines.Scan() {

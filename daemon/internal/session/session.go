@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,8 +38,13 @@ const (
 	drainQuiet = 50 * time.Millisecond
 	drainLimit = 2 * time.Second
 
-	// How long closing a session waits for its process to be gone.
-	closeLimit = 3 * time.Second
+	// How long a process gets to end by itself when its session is closed.
+	// An agent may want to save something first.
+	hangupLimit = 2 * time.Second
+
+	// How long closing a session waits for its process to be gone after it
+	// was killed. Windows gives those it ran 5 seconds of their own.
+	closeLimit = 6 * time.Second
 
 	// How long closing a PTY waits for a write to it that is still going on.
 	writeLimit = time.Second
@@ -68,6 +75,7 @@ type Manager struct {
 	mu         sync.Mutex
 	sessions   map[string]*Session
 	order      []*Session
+	closing    map[*Session]struct{} // no longer listed, and not gone yet
 	subs       map[uint64]func(event string, data any)
 	nextSub    uint64
 	worktreeOf func(path string) string
@@ -82,6 +90,7 @@ func NewManager(logOptions termlog.Options) *Manager {
 	return &Manager{
 		logOptions: logOptions,
 		sessions:   make(map[string]*Session),
+		closing:    make(map[*Session]struct{}),
 		subs:       make(map[uint64]func(string, any)),
 	}
 }
@@ -190,14 +199,16 @@ func (m *Manager) Relocate() {
 }
 
 // InWorktree reports whether a session is in the worktree at path, spelled
-// as the worktree's entry has it.
+// as the worktree's entry has it. One that is being closed counts until its
+// program is gone.
 func (m *Manager) InWorktree(path string) bool {
-	for _, info := range m.List() {
-		if info.Worktree != nil && *info.Worktree == path {
-			return true
-		}
-	}
-	return false
+	m.mu.Lock()
+	sessions := slices.AppendSeq(slices.Clone(m.order), maps.Keys(m.closing))
+	m.mu.Unlock()
+	return slices.ContainsFunc(sessions, func(s *Session) bool {
+		worktree := s.Info().Worktree
+		return worktree != nil && *worktree == path
+	})
 }
 
 // WroteSince returns the sessions that were started or put out something
@@ -286,6 +297,7 @@ func (m *Manager) Create(p protocol.SessionCreateParams) (*Session, *protocol.Er
 		mgr:      m,
 		Log:      termlog.New(logOptions),
 		spec:     sp,
+		ended:    make(chan struct{}),
 		reserved: offsetReserve,
 		info: protocol.Session{
 			ID:        newID("s_"),
@@ -402,10 +414,11 @@ func (m *Manager) launch(sp spec, cols, rows int) (run *process, argv []string, 
 	}
 
 	run = &process{
-		pty:   pty,
-		cmd:   cmd,
-		input: make(chan []byte, 256),
-		done:  make(chan struct{}),
+		pty:    pty,
+		cmd:    cmd,
+		input:  make(chan []byte, 256),
+		exited: make(chan struct{}),
+		done:   make(chan struct{}),
 	}
 	run.ctx, run.cancel = context.WithCancel(context.Background())
 	return run, argv, nil
@@ -432,7 +445,8 @@ func commandPath(name, cwd string) string {
 	return filepath.Join(cwd, name)
 }
 
-// Close ends a session and forgets it.
+// Close ends a session and forgets it. It returns once the program is gone,
+// which can take a few seconds.
 func (m *Manager) Close(id string) *protocol.Error {
 	m.mu.Lock()
 	s, ok := m.sessions[id]
@@ -444,6 +458,7 @@ func (m *Manager) Close(id string) *protocol.Error {
 				break
 			}
 		}
+		m.closing[s] = struct{}{}
 	}
 	m.mu.Unlock()
 	if !ok {
@@ -451,6 +466,9 @@ func (m *Manager) Close(id string) *protocol.Error {
 	}
 
 	s.close()
+	m.mu.Lock()
+	delete(m.closing, s)
+	m.mu.Unlock()
 	m.emitMu.Lock()
 	m.deliver(protocol.EventSessionClosed, protocol.SessionIDParams{SessionID: id})
 	m.emitMu.Unlock()
@@ -462,8 +480,11 @@ func (m *Manager) Close(id string) *protocol.Error {
 // the next Open.
 func (m *Manager) Shutdown() {
 	m.freeze()
+	m.mu.Lock()
+	sessions := slices.AppendSeq(slices.Clone(m.order), maps.Keys(m.closing))
+	m.mu.Unlock()
 	var wg sync.WaitGroup
-	for _, s := range m.all() {
+	for _, s := range sessions {
 		wg.Go(s.close)
 	}
 	wg.Wait()
@@ -476,7 +497,8 @@ type process struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	input  chan []byte
-	done   chan struct{} // closed when the process is gone and its output is logged
+	exited chan struct{} // closed when the process is gone
+	done   chan struct{} // closed when its output is logged as well
 
 	lastRead atomic.Int64 // unix nanoseconds
 
@@ -515,6 +537,7 @@ type Session struct {
 	// answered the queries before it itself.
 	ownerSince uint64
 	closed     bool
+	ended      chan struct{} // closed when close is through
 
 	reported time.Time // when the program last reported a state
 
@@ -635,6 +658,31 @@ func (r *process) resize(session string, cols, rows int) {
 	}
 }
 
+// end takes the terminal away from the process, as closing a terminal's
+// window does, and kills it when it does not leave. The same goes for those
+// it runs in its group, which can be what holds on to the terminal.
+func (r *process) end() {
+	over := false
+	select {
+	case <-r.exited:
+		// Its id may be another process's by now.
+		over = true
+	default:
+		hangup(r.cmd.Process)
+	}
+	// Beside the wait, because on Windows this can last until the process is
+	// gone.
+	go r.closePty()
+	select {
+	case <-r.done:
+	case <-time.After(hangupLimit):
+		if !over {
+			kill(r.cmd.Process)
+		}
+	}
+	r.cancel()
+}
+
 // abandon ends a process that nothing follows yet.
 func (r *process) abandon() {
 	r.cancel()
@@ -672,6 +720,7 @@ func (r *process) closePty() {
 
 func (s *Session) waitLoop(run *process, readDone <-chan struct{}) {
 	_ = xpty.WaitProcess(run.ctx, run.cmd)
+	close(run.exited)
 
 	// Let the last output arrive before closing the PTY under the reader.
 	// Quiet counts from the exit: a program that was silent before its last
@@ -720,23 +769,23 @@ drain:
 	s.mgr.saveSoon()
 }
 
+// close ends the session's process and returns when it is gone. Another call
+// waits for the first.
 func (s *Session) close() {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		<-s.ended
 		return
 	}
+	defer close(s.ended)
 	s.closed = true
 	s.stopTimers()
 	id, run := s.info.ID, s.run
 	s.mu.Unlock()
 
 	if run != nil {
-		run.cancel()
-		if run.cmd.Process != nil {
-			_ = run.cmd.Process.Kill()
-		}
-		run.closePty()
+		run.end()
 		// Callers go on to delete the directory the process ran in, which
 		// fails on Windows while the process still exists.
 		select {

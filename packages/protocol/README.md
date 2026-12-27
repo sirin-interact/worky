@@ -53,11 +53,12 @@ Response, from the daemon. Exactly one of `result` and `error` is present:
 An error can carry a `data` field with details. Only `unsupported_protocol`
 defines one.
 
-The daemon answers `session.*` and `terminal.*` requests in the order they
-were sent. It can answer any other request late, after requests sent later. A
-client that needs one of those to take effect before the next waits for its
-response. The daemon works on 16 of them at a time for one client and keeps
-up to 240 more waiting. Past that it answers `busy`.
+The daemon answers `terminal.*` requests and `session.*` requests other than
+`session.close` in the order they were sent. It can answer any other request
+late, after requests sent later. A client that needs one of those to take
+effect before the next waits for its response. The daemon works on 16 of them
+at a time for one client and keeps up to 240 more waiting. Past that it answers
+`busy`.
 
 Event, from the daemon:
 
@@ -201,8 +202,10 @@ character as that worktree's entry in its project has it. It is `null` when
   directory and environment, or runs `command` in its place from then on. It
   is an `invalid_request` while the process is running. Clients stay attached:
   their streams go on with a reset and then the new output.
-- `session.close` kills the process if it is still running, ends every channel
-  attached to the session, and deletes the session and its output.
+- `session.close` ends the process if it is still running, ends every channel
+  attached to the session, and deletes the session and its output. The process
+  loses its terminal, as when a terminal's window is closed, and is killed
+  when it is still there 2 seconds later. The answer comes when it is gone.
 
 Every connected client receives session events. There is nothing to subscribe
 to.
