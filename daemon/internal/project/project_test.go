@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
+	"github.com/sirin-interact/worky/daemon/internal/statefile"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
 )
 
@@ -654,4 +655,122 @@ func TestRepositoryRenamed(t *testing.T) {
 	eventually(t, "the project to have its worktrees again", func() bool {
 		return describe(events.project(p.ID).Worktrees) == "app=main fix=fix"
 	})
+}
+
+func TestWorktreeTitles(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "projects.json")
+	m, events := openFile(t, file, false)
+	p, perr := m.Add(newRepo(t, "app"))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	wt, perr := m.CreateWorktree(protocol.WorktreeCreateParams{ProjectID: p.ID, Branch: "fix"})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	title := func() string {
+		t.Helper()
+		for _, tree := range m.List()[0].Worktrees {
+			if tree.Path == wt.Path {
+				return tree.Title
+			}
+		}
+		t.Fatal("the worktree is not listed")
+		return ""
+	}
+	expect := func(what, want string) {
+		t.Helper()
+		if got := title(); got != want {
+			t.Errorf("%s: the title is %q, want %q", what, got, want)
+		}
+	}
+
+	expect("a new worktree", "")
+	before := events.count(protocol.EventProjectUpdated)
+	m.NoteTitle(wt.Path, "로그인 고치기")
+	expect("a program said so", "로그인 고치기")
+	m.NoteTitle(wt.Path, "로그인 고치기")
+	if n := events.count(protocol.EventProjectUpdated) - before; n != 1 {
+		t.Errorf("%d updates for one change", n)
+	}
+	if perr := m.RenameWorktree(p.ID, wt.Path, " Login "); perr != nil {
+		t.Fatal(perr)
+	}
+	m.NoteTitle(wt.Path, "테스트 실행")
+	expect("a user's name for it stands", "Login")
+	m.NoteTitle(filepath.Join(wt.Path, "nowhere"), "lost")
+
+	m.Close()
+	m, _ = openFile(t, file, false)
+	expect("after a restart", "Login")
+	if perr := m.RenameWorktree(p.ID, wt.Path, ""); perr != nil {
+		t.Fatal(perr)
+	}
+	expect("the user's name taken back", "테스트 실행")
+
+	// A directory that is missing may come back, with the drive it is on.
+	away := wt.Path + "-away"
+	if err := os.Rename(wt.Path, away); err != nil {
+		t.Fatal(err)
+	}
+	m.Add(p.Path) // reads the worktrees again
+	if n := len(m.List()[0].Worktrees); n != 1 {
+		t.Errorf("%d worktrees are listed while one is missing", n)
+	}
+	if err := os.Rename(away, wt.Path); err != nil {
+		t.Fatal(err)
+	}
+	m.Add(p.Path)
+	expect("back again", "테스트 실행")
+
+	// One made anew in its place, after it was deleted by hand, is another.
+	if err := os.RemoveAll(wt.Path); err != nil {
+		t.Fatal(err)
+	}
+	if wt, perr = m.CreateWorktree(protocol.WorktreeCreateParams{ProjectID: p.ID, Branch: "fix"}); perr != nil {
+		t.Fatal(perr)
+	}
+	expect("made again after it was deleted by hand", "")
+	m.NoteTitle(wt.Path, "테스트 실행")
+
+	// Another worktree at the same place is about something else.
+	if perr := m.RemoveWorktree(protocol.WorktreeRemoveParams{ProjectID: p.ID, Path: wt.Path}); perr != nil {
+		t.Fatal(perr)
+	}
+	if wt, perr = m.CreateWorktree(protocol.WorktreeCreateParams{ProjectID: p.ID, Branch: "fix"}); perr != nil {
+		t.Fatal(perr)
+	}
+	expect("made again", "")
+	if perr := m.RenameWorktree(p.ID, filepath.Join(wt.Path, "nowhere"), "x"); perr == nil || perr.Code != protocol.ErrNotFound {
+		t.Errorf("renaming nothing: %v", perr)
+	}
+}
+
+// Reading the repositories at the start drops the titles of worktrees that
+// are gone, and saves the list. Every project has to be in it by then.
+func TestOpenKeepsEveryProject(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "projects.json")
+	var saved storedFile
+	for i := range 8 {
+		saved.Projects = append(saved.Projects, stored{
+			ID: "p_" + string(rune('a'+i)), Name: "app", Path: newRepo(t, "app"),
+			Titles: map[string]title{"/gone": {Noted: "x"}},
+		})
+	}
+	if err := statefile.Write(file, saved); err != nil {
+		t.Fatal(err)
+	}
+	openFile(t, file, false)
+	var got storedFile
+	if err := statefile.Read(file, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Projects) != len(saved.Projects) {
+		t.Errorf("%d projects are left of %d", len(got.Projects), len(saved.Projects))
+	}
+	for _, p := range got.Projects {
+		if len(p.Titles) != 0 {
+			t.Errorf("%s still has %v", p.ID, p.Titles)
+		}
+	}
 }

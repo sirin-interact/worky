@@ -1,0 +1,79 @@
+// Package statefile keeps small pieces of the daemon's state on disk, as
+// JSON.
+package statefile
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+)
+
+// ErrBroken is returned for a file that can be read but makes no sense.
+var ErrBroken = errors.New("the file is broken")
+
+// Read fills v from the file at path. A file that does not exist, or is
+// empty, leaves v as it is.
+func Read(path string, v any) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil || len(data) == 0 {
+		return err
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		return fmt.Errorf("read %s: %w: %v", path, ErrBroken, err)
+	}
+	return nil
+}
+
+// Write replaces the file at path with v. The caller makes sure that only one
+// Write to a path runs at a time.
+func Write(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	// Written beside the file and moved over it, so a crash leaves the old
+	// contents rather than half of the new ones.
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		// Without this, losing power can leave the new name on an empty file.
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = replace(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
+}
+
+// replace moves tmp over path. On Windows that fails while another program,
+// such as a virus scanner, has the file at path open, which does not last.
+func replace(tmp, path string) error {
+	for attempt := 1; ; attempt++ {
+		err := os.Rename(tmp, path)
+		if err == nil || runtime.GOOS != "windows" || attempt == 10 {
+			return err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
