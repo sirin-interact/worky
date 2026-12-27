@@ -57,7 +57,8 @@ type conn struct {
 	turn        int
 	nextChannel uint32
 	watching    map[*session.Session]int
-	watches     map[uint32]*dirWatch // nil once the connection is over
+	watches     map[uint32]*dirWatch  // nil once the connection is over
+	trees       map[uint32]*treeWatch // nil once the connection is over
 	nextWatch   uint32
 
 	// slots holds one entry for each request running beside the read loop,
@@ -92,6 +93,7 @@ func (s *server) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 		channels: make(map[uint32]*channel),
 		watching: make(map[*session.Session]int),
 		watches:  make(map[uint32]*dirWatch),
+		trees:    make(map[uint32]*treeWatch),
 		slots:    make(chan struct{}, maxBackground),
 	}
 	c.serve()
@@ -312,6 +314,17 @@ func (c *conn) dispatch(req protocol.Request) (result any, then func(), perr *pr
 		s.Rename(params.Name)
 		return empty{}, nil, nil
 
+	case protocol.MethodSessionRestart:
+		params, perr := decode[protocol.SessionRestartParams](req)
+		if perr != nil {
+			return nil, nil, perr
+		}
+		s, perr := sessions.Restart(params)
+		if perr != nil {
+			return nil, nil, perr
+		}
+		return protocol.SessionResult{Session: s.Info()}, nil, nil
+
 	case protocol.MethodSessionClose:
 		params, perr := decode[protocol.SessionIDParams](req)
 		if perr != nil {
@@ -320,6 +333,7 @@ func (c *conn) dispatch(req protocol.Request) (result any, then func(), perr *pr
 		if perr := sessions.Close(params.SessionID); perr != nil {
 			return nil, nil, perr
 		}
+		c.srv.touched.Add(1) // for what it did last
 		return empty{}, nil, nil
 
 	case protocol.MethodTerminalAttach:

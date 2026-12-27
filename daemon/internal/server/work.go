@@ -99,6 +99,10 @@ func (c *conn) background(req protocol.Request) work {
 			worktree, perr := projects.CreateWorktree(p)
 			return protocol.WorktreeResult{Worktree: worktree}, perr
 		})
+	case protocol.MethodWorktreeRename:
+		return do(req, func(p protocol.WorktreeRenameParams) *protocol.Error {
+			return projects.RenameWorktree(p.ProjectID, p.Path, p.Title)
+		})
 	case protocol.MethodWorktreeRemove:
 		return do(req, func(p protocol.WorktreeRemoveParams) *protocol.Error {
 			worktree, perr := projects.FindWorktree(p.ProjectID, p.Path)
@@ -126,13 +130,13 @@ func (c *conn) background(req protocol.Request) work {
 	case protocol.MethodFsRead:
 		return answer(req, files.Read)
 	case protocol.MethodFsWrite:
-		return answer(req, files.Write)
+		return c.touches(answer(req, files.Write))
 	case protocol.MethodFsMkdir:
 		return do(req, func(p protocol.FsPathParams) *protocol.Error { return files.Mkdir(p.Path) })
 	case protocol.MethodFsRename:
-		return do(req, func(p protocol.FsRenameParams) *protocol.Error { return files.Rename(p.From, p.To) })
+		return c.touches(do(req, func(p protocol.FsRenameParams) *protocol.Error { return files.Rename(p.From, p.To) }))
 	case protocol.MethodFsRemove:
-		return do(req, func(p protocol.FsRemoveParams) *protocol.Error { return files.Remove(p.Path, p.Recursive) })
+		return c.touches(do(req, func(p protocol.FsRemoveParams) *protocol.Error { return files.Remove(p.Path, p.Recursive) }))
 
 	case protocol.MethodFsSearch:
 		// A search ends with the connection that asked for it.
@@ -145,13 +149,54 @@ func (c *conn) background(req protocol.Request) work {
 			return project.Status(p.Path)
 		})
 	case protocol.MethodGitStage:
-		return do(req, func(p protocol.GitFilesParams) *protocol.Error { return project.Stage(p.Path, p.Files) })
+		return c.touches(do(req, func(p protocol.GitFilesParams) *protocol.Error { return project.Stage(p.Path, p.Files) }))
 	case protocol.MethodGitUnstage:
-		return do(req, func(p protocol.GitFilesParams) *protocol.Error { return project.Unstage(p.Path, p.Files) })
+		return c.touches(do(req, func(p protocol.GitFilesParams) *protocol.Error { return project.Unstage(p.Path, p.Files) }))
+	case protocol.MethodGitDiscard:
+		return c.touches(do(req, func(p protocol.GitFilesParams) *protocol.Error { return project.Discard(p.Path, p.Files) }))
 	case protocol.MethodGitCommit:
-		return answer(req, func(p protocol.GitCommitParams) (protocol.GitCommitResult, *protocol.Error) {
+		return c.touches(answer(req, func(p protocol.GitCommitParams) (protocol.GitCommitResult, *protocol.Error) {
 			head, perr := project.Commit(p.Path, p.Message)
 			return protocol.GitCommitResult{Head: head}, perr
+		}))
+	case protocol.MethodGitDiff:
+		return answer(req, project.Diff)
+	case protocol.MethodGitBranches:
+		return answer(req, func(p protocol.GitPathParams) (protocol.GitBranchesResult, *protocol.Error) {
+			return project.Branches(p.Path)
+		})
+	case protocol.MethodGitFetch:
+		return c.touches(do(req, func(p protocol.GitPathParams) *protocol.Error { return project.Fetch(p.Path) }))
+	case protocol.MethodGitPull:
+		return c.touches(do(req, func(p protocol.GitPathParams) *protocol.Error { return project.Pull(p.Path) }))
+	case protocol.MethodGitPush:
+		return c.touches(do(req, func(p protocol.GitPathParams) *protocol.Error { return project.Push(p.Path) }))
+
+	case protocol.MethodGitWatch:
+		return func() (any, func(), *protocol.Error) {
+			params, perr := decode[protocol.GitPathParams](req)
+			if perr != nil {
+				return nil, nil, perr
+			}
+			tw, perr := c.watchTree(params.Path)
+			if perr != nil {
+				return nil, nil, perr
+			}
+			// Followed only from here on, so no event for the watch comes
+			// before the response that names it.
+			return protocol.GitWatchParams{Watch: tw.id}, func() { go c.followTree(tw) }, nil
+		}
+	case protocol.MethodGitUnwatch:
+		return do(req, func(p protocol.GitWatchParams) *protocol.Error {
+			c.mu.Lock()
+			tw := c.trees[p.Watch]
+			delete(c.trees, p.Watch)
+			c.mu.Unlock()
+			if tw == nil {
+				return protocol.Errorf(protocol.ErrNotFound, "no such watch")
+			}
+			close(tw.stop)
+			return nil
 		})
 
 	case protocol.MethodFsWatch:
@@ -279,7 +324,8 @@ func merge(held *watch.Change, change watch.Change) *watch.Change {
 func (c *conn) unwatchAll() {
 	c.mu.Lock()
 	watches := c.watches
-	c.watches = nil
+	// What follows a tree ends with c.ctx.
+	c.watches, c.trees = nil, nil
 	c.mu.Unlock()
 	for _, dw := range watches {
 		dw.watch.Stop()

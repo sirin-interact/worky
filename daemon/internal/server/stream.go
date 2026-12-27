@@ -21,9 +21,12 @@ type channel struct {
 	active bool
 
 	cursor termlog.Cursor
+	// run is where the output of the run the client is attached to begins.
+	run uint64
 	// replyFrom is where the output this client may answer begins. Output
 	// before it was sent as backlog, or came before the client took the size
-	// and the daemon answered it. No output frame crosses it.
+	// and the daemon answered it. No output frame crosses it. What a new run
+	// of the session puts out is live for a client that was attached already.
 	replyFrom uint64
 	// pending holds frames to send before reading the log again.
 	pending [][]byte
@@ -40,7 +43,12 @@ func newChannel(id uint32, sess *session.Session, log *termlog.Log, from, backlo
 func (ch *channel) open(from, backlog *uint64) uint64 {
 	start := ch.log.Open(from, backlog)
 	ch.cursor = start.Cursor
-	ch.replyFrom = max(ch.replyFrom, start.Head)
+	live := start.Head
+	if ch.active && start.Run != ch.run && start.Cursor.Offset == start.Run {
+		live = start.Run
+	}
+	ch.run = start.Run
+	ch.replyFrom = max(ch.replyFrom, live)
 	ch.pending = ch.pending[:0]
 	if !start.Reset {
 		return start.Head
@@ -102,8 +110,9 @@ func (ch *channel) next(scratch []byte) ([]byte, bool) {
 				Rows:    item.Rows,
 			}), true
 		case termlog.Truncated:
-			// The client read too slowly. Restart its stream near the end
-			// rather than making it attach again.
+			// The client read too slowly, or the session was restarted. Its
+			// stream starts over near the end, rather than making it attach
+			// again.
 			backlog := uint64(catchUpBacklog)
 			ch.open(nil, &backlog)
 		}
