@@ -1,4 +1,4 @@
-// Command workyctl submits and inspects runs on an existing daemon.
+// Command workyctl starts a direct task or manages runs on an existing daemon.
 package main
 
 import (
@@ -38,6 +38,7 @@ func run() error {
 	storeID := flag.String("store-id", "", "only send to this run store")
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), `Usage: workyctl [flags] method [arguments]
+  task agent "request" (one interactive session in the current directory)
   project.list | run.list [projectId|-] [before] | run.get runId
   run.create plan.json | run.start runId seq | run.cancel runId seq | run.release runId seq
   run.events runId [afterSeq] | attempt.get runId attemptId | command.get commandId
@@ -89,7 +90,13 @@ func run() error {
 	if err := json.Unmarshal(raw, &hello); err != nil {
 		return err
 	}
-	if !slices.Contains(hello.Capabilities, protocol.OrchestrationV1) || hello.StoreID == "" {
+	if method == "task" {
+		// Older daemons ignore the task field and would open an empty session.
+		if !slices.Contains(hello.TaskAgents, flag.Arg(1)) {
+			return fmt.Errorf("daemon does not offer %q for direct tasks", flag.Arg(1))
+		}
+		method = protocol.MethodSessionCreate
+	} else if !slices.Contains(hello.Capabilities, protocol.OrchestrationV1) || hello.StoreID == "" {
 		return errors.New("daemon does not support orchestration.v1")
 	}
 	if *storeID != "" && hello.StoreID != *storeID {
@@ -148,6 +155,14 @@ func arguments(method string, args []string) (any, bool, error) {
 		q.RunID = args[0]
 	}
 	switch method {
+	case "task":
+		if len(args) == 2 && strings.TrimSpace(args[1]) != "" {
+			cwd, err := os.Getwd()
+			if err != nil {
+				return nil, false, err
+			}
+			return protocol.SessionCreateParams{Cwd: cwd, Command: []string{args[0]}, Task: &args[1], Cols: 100, Rows: 30}, false, nil
+		}
 	case protocol.MethodProjectList:
 		if len(args) == 0 {
 			return struct{}{}, false, nil

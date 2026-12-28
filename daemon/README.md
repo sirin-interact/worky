@@ -40,9 +40,11 @@ an ordinary network with `-share` unless you trust everyone on it.
 
 ## Run tasks
 
-For a short request, a client can send `session.create` with a `task` and
-a single agent name from `hello.taskAgents`. This starts one interactive
-session in the chosen directory. It does not need a Git repository.
+For a short request, run `workyctl task codex "Check the failing test"`
+in the working directory on the daemon machine. This opens a single
+interactive session you can follow in Worky. It needs no Git repository
+or run plan. Clients use `session.create` with a `task` and a single
+agent name from `hello.taskAgents`.
 
 For work with dependencies, use `workyctl` with a trusted project. Plans
 can run arbitrary commands with the daemon user's permissions. A Git

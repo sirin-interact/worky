@@ -523,12 +523,9 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 	if len(argv) == 0 {
 		argv = defaultShell()
 	}
-	launch := argv
-	if task != nil {
-		launch, perr = taskCommand(argv, *task)
-		if perr != nil {
-			return nil, nil, perr
-		}
+	launch, perr := agentCommand(argv, task)
+	if perr != nil {
+		return nil, nil, perr
 	}
 	path, err := exec.LookPath(commandPath(launch[0], sp.cwd))
 	if errors.Is(err, exec.ErrNotFound) && env != nil {

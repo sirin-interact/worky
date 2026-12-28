@@ -8,6 +8,23 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
+func TestDirectTask(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	const prompt = "check this & keep it literal"
+	params, runCommand, err := arguments("task", []string{"codex", prompt})
+	if err != nil || runCommand {
+		t.Fatalf("unexpected run command or error: %v, %v", runCommand, err)
+	}
+	p := params.(protocol.SessionCreateParams)
+	if p.Cwd != dir || len(p.Command) != 1 || p.Command[0] != "codex" || p.Task == nil || *p.Task != prompt {
+		t.Fatalf("unexpected launch params: %+v", p)
+	}
+	if _, _, err := arguments("task", []string{"codex", " "}); err == nil {
+		t.Fatal("accepted empty request")
+	}
+}
+
 func TestArguments(t *testing.T) {
 	query, mutate, err := arguments("run.list", []string{"-", "29"})
 	if err != nil || mutate || query != (protocol.RunQuery{Before: 29}) {
