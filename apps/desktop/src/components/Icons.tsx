@@ -77,7 +77,7 @@ export function FileMark({ path, size = 15 }: { path: string; size?: number }) {
 
 const EYES: Partial<Record<Status, string>> = { run: "M40 26l10 9-10 9M66 44h16", done: "M35 38q8-15 16 0M69 38q8-15 16 0", idle: "M36 35h14M70 35h14" };
 
-/** Worky's face. It has its place on the home screen, and only there. */
+/** Worky's face. In the app it has its place on the home screen, and only there. */
 export function Face({ status, width }: { status: Status; width: number }) {
   const color = { wait: "#ffbd7d", run: "#93c7ff", done: "#d3fa79", idle: "var(--edge)" }[status];
   return (
