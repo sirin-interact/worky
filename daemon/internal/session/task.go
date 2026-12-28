@@ -12,22 +12,57 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
-// Check the daemon's PATH once. Discovery never starts an agent.
-var TaskAgents = sync.OnceValue(func() []string {
-	var names []string
-	for _, name := range []string{"codex", "claude", "gemini"} {
-		if taskProgram(name) != nil {
-			names = append(names, name)
+// TaskAgents checks the daemon's PATH once, without launching any agent.
+var TaskAgents = sync.OnceValue(discoverTaskAgents)
+
+func discoverTaskAgents() []string {
+	// Resolve the three names concurrently and preserve their display order.
+	agents := [...]string{"codex", "claude", "gemini"}
+	var wg sync.WaitGroup
+	for i, name := range agents {
+		wg.Go(func() {
+			if taskProgram(name) == nil {
+				agents[i] = ""
+			}
+		})
+	}
+	wg.Wait()
+	return slices.DeleteFunc(agents[:], func(name string) bool { return name == "" })
+}
+
+// On Windows, LookPath tries every PATHEXT suffix in every directory,
+// including script types we cannot safely launch. Only a native executable
+// or a known npm shim is usable. Keep PATH order and skip relative paths.
+func agentPath(name string) string {
+	if runtime.GOOS != "windows" {
+		if path, err := exec.LookPath(name); err == nil && filepath.IsAbs(path) {
+			return path
+		}
+		return ""
+	}
+	extensions := []string{".exe", ".cmd"}
+	if name == "node" {
+		extensions = extensions[:1]
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		for _, ext := range extensions {
+			path := filepath.Join(dir, name+ext)
+			if file, err := os.Stat(path); err == nil && file.Mode().IsRegular() {
+				return path
+			}
 		}
 	}
-	return names
-})
+	return ""
+}
 
 // Never pass free text through cmd.exe. Some Windows npm installs expose
 // only a .cmd shim, so launch the known entry point next to it directly.
 func taskProgram(name string) []string {
-	path, err := exec.LookPath(name)
-	if err != nil || !filepath.IsAbs(path) {
+	path := agentPath(name)
+	if path == "" {
 		return nil
 	}
 	if runtime.GOOS != "windows" || strings.EqualFold(filepath.Ext(path), ".exe") {
@@ -46,14 +81,13 @@ func taskProgram(name string) []string {
 		"gemini": "@google/gemini-cli/dist/index.js",
 	}
 	js := filepath.Join(root, entry[name])
-	node, err := exec.LookPath("node.exe")
-	if err != nil || !filepath.IsAbs(node) {
-		return nil
-	}
 	if file, err := os.Stat(js); err != nil || !file.Mode().IsRegular() {
 		return nil
 	}
-	return []string{node, js}
+	if node := agentPath("node"); node != "" {
+		return []string{node, js}
+	}
+	return nil
 }
 
 const taskGuide = "요청 범위만 직접 처리하세요. 기존 변경을 보존하고, 요청이 없으면 위임·계획서·무관한 리팩터링·커밋·푸시는 생략하세요. 사용자 결정이 꼭 필요하면 그 부분만 보류하고 답을 추측하지 마세요. 질문을 남기고 답변 없이 안전하게 할 수 있는 나머지 작업과 검사를 계속하세요. 변경에 가장 가까운 검사부터 하고, 실패하거나 영향이 넓을 때만 검증을 확대하세요. 결과와 확인하지 못한 점을 짧게 알려 주세요.\n\n요청\n"

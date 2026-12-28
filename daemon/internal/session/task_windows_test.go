@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -14,17 +15,26 @@ func TestAgentRestartUsesNpmEntryWithoutPrompt(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(entry), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	node := filepath.Join(dir, "node.exe")
-	for _, name := range []string{filepath.Join(dir, "codex.cmd"), node, entry} {
+	// Prefer the first supported installation on PATH, skip scripts that
+	// cannot be launched directly and never use a node.cmd wrapper.
+	later := t.TempDir()
+	node := filepath.Join(later, "node.exe")
+	for _, name := range []string{
+		filepath.Join(dir, "codex.cmd"), entry, filepath.Join(later, "codex.exe"),
+		filepath.Join(dir, "node.cmd"), node, filepath.Join(dir, "gemini.ps1"),
+	} {
 		if err := os.WriteFile(name, nil, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("PATH", dir)
-	t.Setenv("PATHEXT", ".EXE;.CMD")
+	t.Setenv("PATH", dir+";"+later)
+	t.Setenv("PATHEXT", ".PS1;.EXE;.CMD")
 	old := TaskAgents
 	t.Cleanup(func() { TaskAgents = old })
-	TaskAgents = func() []string { return []string{"codex"} }
+	TaskAgents = sync.OnceValue(discoverTaskAgents)
+	if got := TaskAgents(); !slices.Equal(got, []string{"codex"}) {
+		t.Fatalf("available agents: %q", got)
+	}
 
 	command := []string{"codex"}
 	task := "Check & keep %PATH% literal"
