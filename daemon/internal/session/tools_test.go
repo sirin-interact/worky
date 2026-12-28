@@ -3,7 +3,9 @@ package session
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -19,12 +21,13 @@ func TestClaudeSessionSettings(t *testing.T) {
 	t.Setenv("TMP", dir)
 	t.Setenv("TEMP", dir)
 	t.Setenv("TMPDIR", dir)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(dir, "config"))
 	own, _ := os.Executable()
 	command := claudeStatusLine(filepath.Join(dir, "Worky files", "$env", "workyd"))
 	if !strings.HasPrefix(command, "\"") || !strings.Contains(command, "\\$env") || !strings.HasSuffix(command, "\" usage claude") || claudeStatusLine("workyd") != "" {
 		t.Fatal(command)
 	}
-	args, remove, err := claudeArguments("claude", []string{"--model", "default"}, true)
+	args, remove, err := claudeArguments("claude", []string{"--model", "default"}, dir, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +40,7 @@ func TestClaudeSessionSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	var settings map[string]map[string]string
-	if json.Unmarshal(data, &settings) != nil || len(settings) != 1 || settings["statusLine"]["command"] != claudeStatusLine(own) || settings["statusLine"]["type"] != "command" {
+	if json.Unmarshal(data, &settings) != nil || len(settings) != 1 || settings["statusLine"]["command"] != claudeStatusLine(own)+" >/dev/null" || settings["statusLine"]["type"] != "command" {
 		t.Fatalf("unexpected Claude session settings")
 	}
 	remove()
@@ -45,10 +48,65 @@ func TestClaudeSessionSettings(t *testing.T) {
 		t.Fatal("temporary settings retained")
 	}
 	for _, argv := range [][]string{{"claude", "--settings=x"}, {"claude.exe", "--settings", "custom"}, {"custom"}} {
-		if _, remove, err := claudeArguments(argv[0], argv[1:], true); err == nil {
+		if _, remove, err := claudeArguments(argv[0], argv[1:], dir, true); err == nil {
 			remove()
 			t.Fatal("overwrote custom settings")
 		}
+	}
+}
+
+// A status line of the user's own shows what it did before. Worky only gets a
+// copy of what Claude tells it.
+func TestClaudeKeepsItsStatusLine(t *testing.T) {
+	config, project := t.TempDir(), t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	put := func(path, command string) {
+		t.Helper()
+		data, _ := json.Marshal(map[string]any{"statusLine": map[string]any{"type": "command", "command": command, "padding": 2}})
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, data, 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := func() map[string]any {
+		t.Helper()
+		args, remove, err := claudeArguments("claude", nil, project, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer remove()
+		data, _ := os.ReadFile(args[1])
+		var settings struct {
+			StatusLine map[string]any `json:"statusLine"`
+		}
+		if err := json.Unmarshal(data, &settings); err != nil {
+			t.Fatal(err)
+		}
+		return settings.StatusLine
+	}
+	put(filepath.Join(config, "settings.json"), "cat; echo ' mine' # and a remark")
+	got := line()
+	command, _ := got["command"].(string)
+	if got["padding"] != 2.0 || !strings.Contains(command, "usage claude") {
+		t.Fatalf("status line: %v", got)
+	}
+	// The command of a project is not run on its behalf. Claude does that when
+	// the user trusts the project.
+	put(filepath.Join(project, ".claude", "settings.json"), "echo project")
+	if args, _, err := claudeArguments("claude", []string{"--model", "x"}, project, true); err != nil || len(args) != 2 {
+		t.Fatalf("in a project with a status line: %q, %v", args, err)
+	}
+
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no shell to run it in")
+	}
+	copied := filepath.Join(config, "copy")
+	command = addUsage(map[string]any{"command": "cat; echo ' mine' # and a remark"}, "cat > '"+filepath.ToSlash(copied)+"'; echo noise")["command"].(string)
+	run := exec.Command(sh, "-c", command)
+	run.Stdin = strings.NewReader(`{"path":"C:\\new %s"}`)
+	out, err := run.Output()
+	if err != nil || string(out) != "{\"path\":\"C:\\\\new %s\"} mine\n" {
+		t.Fatalf("it shows %q, %v", out, err)
 	}
 }
 
@@ -73,7 +131,7 @@ func TestClaudeInlineSettings(t *testing.T) {
 		return settings
 	}
 	for _, args := range [][]string{{"--model", "opus", "--settings", `{"fastMode":true}`, "-c"}, {"--model", "opus", `--settings={"fastMode":true}`, "-c"}} {
-		out, remove, err := claudeArguments("claude", args, true)
+		out, remove, err := claudeArguments("claude", args, t.TempDir(), true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -85,7 +143,7 @@ func TestClaudeInlineSettings(t *testing.T) {
 		}
 		remove()
 	}
-	out, remove, err := claudeArguments("claude.exe", []string{"--settings", `{"fastMode":true}`}, false)
+	out, remove, err := claudeArguments("claude.exe", []string{"--settings", `{"fastMode":true}`}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +153,7 @@ func TestClaudeInlineSettings(t *testing.T) {
 	remove()
 	// What is no concern of Worky's is passed on as it is.
 	for _, argv := range [][]string{{"claude", "--settings", "my.json"}, {"claude", "--settings"}, {"claude", "--settings", "{broken"}, {"codex", "--settings", "{}"}, {"claude", "-c"}} {
-		out, _, err := claudeArguments(argv[0], argv[1:], false)
+		out, _, err := claudeArguments(argv[0], argv[1:], "", false)
 		if err != nil || strings.Join(out, " ") != strings.Join(argv[1:], " ") {
 			t.Fatalf("%q became %q, %v", argv, out, err)
 		}

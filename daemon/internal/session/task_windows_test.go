@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -30,9 +29,6 @@ func TestAgentRestartUsesNpmEntryWithoutPrompt(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+";"+later)
 	t.Setenv("PATHEXT", ".PS1;.EXE;.CMD")
-	old := TaskAgents
-	t.Cleanup(func() { TaskAgents = old })
-	TaskAgents = sync.OnceValue(discoverTaskAgents)
 	if got := TaskAgents(); !slices.Equal(got, []string{"codex"}) {
 		t.Fatalf("available agents: %q", got)
 	}

@@ -103,6 +103,33 @@ func TestKeeper(t *testing.T) {
 	expect("after an update", "two")
 }
 
+func TestKeeperAddsDirectories(t *testing.T) {
+	t.Setenv("PATH", list("/mine", "/bin"))
+	fresh := []string{"PATH=" + list("/bin", "/user")}
+	k := &Keeper{
+		read: func() (vars, error) {
+			if fresh == nil {
+				return nil, nil // it has the right environment
+			}
+			return parse(fresh), nil
+		},
+		stale: func() bool { return true },
+		extra: []string{"/agents", "/bin"},
+	}
+	for _, want := range []string{list("/mine", "/bin", "/user", "/agents"), list("/mine", "/bin", "/user", "/agents")} {
+		k.Touch()
+		if got := os.Getenv("PATH"); got != want {
+			t.Errorf("PATH is %q, want %q", got, want)
+		}
+	}
+	t.Setenv("PATH", "/bin")
+	fresh, k.seen = nil, nil
+	k.Update()
+	if got, want := os.Getenv("PATH"), list("/bin", "/agents"); got != want {
+		t.Errorf("from a terminal, PATH is %q, want %q", got, want)
+	}
+}
+
 // New has to work where the tests run, whatever that gives.
 func TestNew(t *testing.T) {
 	path := os.Getenv("PATH")

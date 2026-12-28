@@ -27,6 +27,8 @@ type Keeper struct {
 	// whole is set when what is read replaces what the process was started
 	// with, rather than adding to it.
 	whole bool
+	// extra are directories the search path always has, at its end.
+	extra []string
 
 	mu   sync.Mutex
 	seen vars // what was read last
@@ -62,10 +64,22 @@ func (k *Keeper) update() {
 		slog.Warn("reading the user's environment", "err", err)
 		return
 	}
+	current := parse(os.Environ())
 	if fresh == nil {
-		return
+		fresh = make(vars)
+		if path, ok := current[pathName]; ok {
+			fresh[pathName] = path
+		}
 	}
-	set, unset := changes(parse(os.Environ()), k.seen, fresh, k.whole)
+	if len(k.extra) > 0 {
+		path, ok := fresh[pathName]
+		if !ok {
+			path.name = pathName
+		}
+		path.value = addPaths(path.value, strings.Join(k.extra, string(filepath.ListSeparator)))
+		fresh[pathName] = path
+	}
+	set, unset := changes(current, k.seen, fresh, k.whole)
 	for _, v := range set {
 		_ = os.Setenv(v.name, v.value)
 	}
@@ -73,6 +87,16 @@ func (k *Keeper) update() {
 		_ = os.Unsetenv(name)
 	}
 	k.seen = fresh
+}
+
+// agentDirs returns where agents get installed that is not always in the search
+// path: the installer of Claude Code only tells its user to add it.
+func agentDirs() []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	return []string{filepath.Join(home, ".local", "bin")}
 }
 
 // changes returns the variables to set and the names of those to unset.

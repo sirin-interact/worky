@@ -122,7 +122,7 @@ func (c *conn) background(req protocol.Request) work {
 		})
 
 	case protocol.MethodHostInfo:
-		return answer(req, func(empty) (protocol.HostInfo, *protocol.Error) { return session.HostInfo(), nil })
+		return answer(req, func(empty) (protocol.HostInfo, *protocol.Error) { return sessions.HostInfo(), nil })
 	case protocol.MethodUsageCodex:
 		return answer(req, func(empty) (protocol.RateLimits, *protocol.Error) { return session.ReadCodex(c.ctx) })
 	case protocol.MethodGitRemote:

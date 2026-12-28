@@ -33,4 +33,21 @@ func TestClaudeBridge(t *testing.T) {
 	if save(`{"model":{}}`) != nil || strings.Contains(read(), "five_hour") {
 		t.Fatal("kept stale usage")
 	}
+	// A session that has had no answer yet takes nothing away, and one that
+	// had its last answer earlier does not turn the number back.
+	if !strings.Contains(read(), `"used_percentage":33`) {
+		t.Fatal("a new session erased what another one knows")
+	}
+	week := func(used, reset string) string {
+		if err := save(`{"rate_limits":{"seven_day":{"used_percentage":` + used + `,"resets_at":` + reset + `}}}`); err != nil {
+			t.Fatal(err)
+		}
+		return read()
+	}
+	if !strings.Contains(week("12", "2100000000"), `"used_percentage":33`) || !strings.Contains(week("40", "2100000000"), `"used_percentage":40`) {
+		t.Fatal("the higher number for a window is the later one")
+	}
+	if !strings.Contains(week("2", "2100600000"), `"used_percentage":2,`) {
+		t.Fatal("a new window did not start again")
+	}
 }

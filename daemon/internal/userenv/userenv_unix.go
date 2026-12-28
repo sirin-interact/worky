@@ -55,14 +55,13 @@ var (
 )
 
 // New returns a Keeper that asks the user's shell for the variables it sets
-// up. When this process was started from a terminal it has them already, and
-// the Keeper does nothing.
+// up. When this process was started from a terminal it has them already.
 func New() *Keeper {
 	if term := os.Getenv("TERM"); term != "" && term != "dumb" {
-		return &Keeper{read: func() (vars, error) { return nil, nil }, stale: func() bool { return false }}
+		return &Keeper{read: func() (vars, error) { return nil, nil }, stale: func() bool { return false }, extra: agentDirs()}
 	}
 	a := &asker{started: os.Environ(), limit: firstLimit, services: make(vars)}
-	return &Keeper{read: a.read, stale: func() bool { return a.changed != lastChange() }, whole: true}
+	return &Keeper{read: a.read, stale: func() bool { return a.changed != lastChange() }, whole: true, extra: agentDirs()}
 }
 
 // asker asks the user's shell for its environment.

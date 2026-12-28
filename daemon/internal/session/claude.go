@@ -3,6 +3,7 @@ package session
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,52 @@ func claudeStatusLine(exe string) string {
 	}
 	escaped := strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "$", "\\$", "\x60", "\\\x60").Replace(filepath.ToSlash(exe))
 	return "\"" + escaped + "\" usage claude"
+}
+
+// readStatusLine returns the status line set in one of Claude's settings files,
+// if any. The files are only read, never changed.
+func readStatusLine(path ...string) map[string]any {
+	var settings struct {
+		StatusLine map[string]any `json:"statusLine"`
+	}
+	if data, err := os.ReadFile(filepath.Join(path...)); err == nil {
+		_ = json.Unmarshal(data, &settings)
+	}
+	return settings.StatusLine
+}
+
+// userStatusLine returns the status line the user has set up for all projects.
+func userStatusLine() map[string]any {
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil
+		}
+		dir = filepath.Join(home, ".claude")
+	}
+	return readStatusLine(dir, "settings.json")
+}
+
+// projectStatusLine reports whether the project in cwd brings a status line. Its
+// command can be anybody's. It is for Claude to run once the user trusts the
+// project, so Worky neither replaces nor repeats it.
+func projectStatusLine(cwd string) bool {
+	return readStatusLine(cwd, ".claude", "settings.local.json") != nil || readStatusLine(cwd, ".claude", "settings.json") != nil
+}
+
+// addUsage has a status line keep the usage limits on the side. It shows what
+// it showed before, or nothing. Claude gives a status line its data once, so a
+// command that is there already gets a copy.
+func addUsage(line map[string]any, usage string) map[string]any {
+	out := map[string]any{"type": "command"}
+	maps.Copy(out, line)
+	command, _ := out["command"].(string)
+	if out["type"] != "command" || strings.TrimSpace(command) == "" {
+		return map[string]any{"type": "command", "command": usage + " >/dev/null"}
+	}
+	out["command"] = "input=$(cat)\nprintf %s \"$input\" | " + usage + " >/dev/null 2>&1\nprintf %s \"$input\" | {\n" + command + "\n}"
+	return out
 }
 
 // isClaude tells Claude Code by the name of its program.
@@ -50,10 +97,10 @@ func inlineSettings(args []string) (settings map[string]any, rest []string, give
 
 // claudeArguments puts the settings meant for one session into a file of its
 // own: the ones the command line carries as JSON, which npm's .cmd launcher
-// would garble, and Worky's status line when that is wanted. It never reads or
-// modifies the user's Claude configuration. The session keeps the command as it
-// was given, so a restart gets a fresh file.
-func claudeArguments(program string, args []string, statusLine bool) ([]string, func(), error) {
+// would garble, and Worky's status line when that is wanted. It never modifies
+// the user's Claude configuration. The session keeps the command as it was
+// given, so a restart gets a fresh file.
+func claudeArguments(program string, args []string, cwd string, statusLine bool) ([]string, func(), error) {
 	keep := func() {}
 	if !isClaude(program) {
 		if statusLine {
@@ -68,6 +115,11 @@ func claudeArguments(program string, args []string, statusLine bool) ([]string, 
 		}
 		return args, keep, nil
 	}
+	line, own := settings["statusLine"].(map[string]any)
+	if !own {
+		line = userStatusLine()
+		statusLine = statusLine && !projectStatusLine(cwd)
+	}
 	if settings == nil && !statusLine {
 		return args, keep, nil
 	}
@@ -75,11 +127,11 @@ func claudeArguments(program string, args []string, statusLine bool) ([]string, 
 		settings = map[string]any{}
 	}
 	if statusLine {
-		own, err := os.Executable()
-		if err != nil || claudeStatusLine(own) == "" {
+		self, err := os.Executable()
+		if err != nil || claudeStatusLine(self) == "" {
 			return nil, nil, errors.New("cannot locate Worky usage command")
 		}
-		settings["statusLine"] = map[string]string{"type": "command", "command": claudeStatusLine(own)}
+		settings["statusLine"] = addUsage(line, claudeStatusLine(self))
 	}
 	f, err := os.CreateTemp("", "worky-claude-*.json")
 	if err != nil {

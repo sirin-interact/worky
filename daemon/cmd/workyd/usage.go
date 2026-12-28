@@ -25,6 +25,23 @@ type snapshot struct {
 	Updated int64 `json:"updatedAt"`
 }
 
+// newer returns what is known of a window when a session says now and another
+// one said before. A session only knows what it was told with its last answer,
+// so the higher number for the same window is the later one.
+func newer(before, now *limit) *limit {
+	switch {
+	case before == nil || before.Used == nil:
+		return now
+	case now == nil:
+		if before.Reset > time.Now().Unix() {
+			return before
+		}
+	case before.Reset == now.Reset && *before.Used > *now.Used:
+		return before
+	}
+	return now
+}
+
 func importUsage(args []string, home string, in io.Reader, out io.Writer) error {
 	if len(args) != 1 || args[0] != "claude" {
 		return errors.New("use workyd usage claude with status-line JSON on stdin")
@@ -47,6 +64,21 @@ func importUsage(args []string, home string, in io.Reader, out io.Writer) error 
 		labels = append(labels, fmt.Sprintf("%s %.0f%%", []string{"5h", "7d"}[i], *item.Used))
 	}
 	dir := filepath.Join(home, ".worky", "usage")
+	var before snapshot
+	data, err = os.ReadFile(filepath.Join(dir, "claude.json"))
+	known := err == nil && json.Unmarshal(data, &before) == nil
+	if known {
+		input.Limits.Five = newer(before.Limits.Five, input.Limits.Five)
+		input.Limits.Week = newer(before.Limits.Week, input.Limits.Week)
+	}
+	if len(labels) == 0 {
+		// Before its first answer a session knows nothing.
+		if !known {
+			_, err = fmt.Fprintln(out, "—")
+			return err
+		}
+		labels, input.Updated = []string{"—"}, before.Updated
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -64,9 +96,6 @@ func importUsage(args []string, home string, in io.Reader, out io.Writer) error 
 	}
 	if err := os.Rename(file.Name(), filepath.Join(dir, "claude.json")); err != nil {
 		return err
-	}
-	if len(labels) == 0 {
-		labels = append(labels, "—")
 	}
 	_, err = fmt.Fprintln(out, strings.Join(labels, " · "))
 	return err

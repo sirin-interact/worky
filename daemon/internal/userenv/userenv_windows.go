@@ -32,6 +32,7 @@ func New() *Keeper {
 			return parse(entries), nil
 		},
 		stale: func() bool { return time.Since(last) >= readEvery },
+		extra: agentDirs(),
 	}
 }
 

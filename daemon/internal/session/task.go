@@ -13,10 +13,9 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
-// TaskAgents checks the daemon's PATH once, without launching any agent.
-var TaskAgents = sync.OnceValue(discoverTaskAgents)
-
-func discoverTaskAgents() []string {
+// TaskAgents checks the daemon's PATH, without launching any agent. That takes
+// a few milliseconds, so an agent installed meanwhile is found.
+func TaskAgents() []string {
 	// Resolve the three names concurrently and preserve their display order.
 	agents := [...]string{"codex", "claude", "gemini"}
 	var wg sync.WaitGroup

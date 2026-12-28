@@ -197,6 +197,17 @@ func (m *Manager) SetEnvironment(env Environment) {
 	m.env = env
 }
 
+// HostInfo tells about this machine, with what its user installed a moment ago.
+func (m *Manager) HostInfo() protocol.HostInfo {
+	m.mu.Lock()
+	env := m.env
+	m.mu.Unlock()
+	if env != nil {
+		env.Touch()
+	}
+	return HostInfo()
+}
+
 // SetHold sets how long the output of a new session is held back while no
 // client has taken the size. A program that asks the terminal something at
 // its start, such as where the cursor is, is then answered by the client that
@@ -543,7 +554,7 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 	if len(program) > 1 {
 		name = argv[0]
 	}
-	args, cleanup, err := claudeArguments(name, args, sp.statusLine)
+	args, cleanup, err := claudeArguments(name, args, sp.cwd, sp.statusLine)
 	if err != nil {
 		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
 	}
