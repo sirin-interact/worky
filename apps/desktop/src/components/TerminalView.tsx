@@ -10,7 +10,13 @@ import type { Frame, Session } from "@worky/protocol";
 import { useEffect, useRef } from "preact/hooks";
 
 import { RequestError } from "../lib/daemon.ts";
-import { clientOf, markSeen, report, theme, type Host } from "../lib/store.ts";
+import { agentOf, isShell } from "../lib/agents.ts";
+import { terminals } from "../lib/docViews.ts";
+import { t } from "../lib/i18n.ts";
+import { overrides, prefs } from "../lib/preferences.ts";
+import { geminiQuota } from "../lib/usage.ts";
+import { recordGemini } from "../lib/usageFeed.ts";
+import { clientOf, markSeen, theme, type Host } from "../lib/store.ts";
 import { debounce } from "../lib/util.ts";
 
 const EMPTY = new Uint8Array(0);
@@ -24,12 +30,11 @@ function css(name: string): string {
 }
 
 function palette(): ITheme {
-  const light = theme.value === "light";
-  const ansi = light
-    ? ["#1b1b1f", "#c4314b", "#1a7f4b", "#9a5200", "#1a66dd", "#7b3fd1", "#0b7285", "#55555e",
-       "#62626b", "#d23a55", "#1f9358", "#b06000", "#2f7bf0", "#8f52e6", "#0e8ba0", "#0e0e11"]
-    : ["#3a3d43", "#ff7a7f", "#3dd68c", "#ffb340", "#6fb2ff", "#b8a1ff", "#5fd4e0", "#d5d8dd",
-       "#878d99", "#ff9a9e", "#6ee6a8", "#ffc870", "#93c5ff", "#cdbcff", "#8be3ec", "#ffffff"];
+  const ansi = theme.value === "paper"
+    ? ["#1b1a1e", "#b8372e", "#23794a", "#a8650a", "#2b6cc4", "#7552cf", "#1d7480", "#625f69",
+       "#6e6b75", "#c9473d", "#2c8a56", "#b46d0d", "#3a7cd6", "#8664dc", "#27858f", "#1b1a1e"]
+    : ["#45424e", "#f08a83", "#8ed3a0", "#f0bd7c", "#8fbdf5", "#bcaaf2", "#86d0d6", "#d2d0d9",
+       "#8a8795", "#f6a9a3", "#abe0b8", "#f6d09f", "#b0d1f9", "#d0c3f8", "#a8e0e4", "#f7f6f9"];
   const names = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"] as const;
   const colors: Record<string, string> = {};
   names.forEach((name, i) => {
@@ -38,16 +43,19 @@ function palette(): ITheme {
   });
   return {
     ...colors,
-    background: css("--term"),
-    foreground: css("--text"),
+    background: css("--main"),
+    foreground: css("--soft"),
     cursor: css("--text"),
-    cursorAccent: css("--term"),
-    selectionBackground: css("--accent") + "59",
-    scrollbarSliderBackground: css("--chip"),
-    scrollbarSliderHoverBackground: css("--chip"),
-    scrollbarSliderActiveBackground: css("--chip"),
+    cursorAccent: css("--main"),
+    selectionBackground: css("--sky") + "4d",
+    scrollbarSliderBackground: css("--text") + "24",
+    scrollbarSliderHoverBackground: css("--text") + "3d",
+    scrollbarSliderActiveBackground: css("--text") + "3d",
   };
 }
+
+/** On paper, a program's pale grey would be hard to read. */
+const contrast = () => (theme.value === "paper" ? 4.5 : 1);
 
 interface Props {
   host: Host;
@@ -60,19 +68,22 @@ export function TerminalView({ host, session }: Props) {
   // The newest props, for callbacks that outlive a render.
   const latest = useRef({ host, session });
   latest.current = { host, session };
-  const control = useRef<{ layout: () => void; attach: () => void; takeSize: (starting?: boolean) => void } | null>(null);
+  const control = useRef<{ attach: () => void } | null>(null);
 
   useEffect(() => {
     const term = new Terminal({
       allowProposedApi: true,
       cols: session.cols,
       rows: session.rows,
-      fontFamily: "'Geist Mono Variable', 'Geist Mono', ui-monospace, Menlo, Consolas, 'IBM Plex Sans KR', monospace",
-      fontSize: 12.5,
-      lineHeight: 1.25,
-      scrollback: 10000,
-      cursorBlink: true,
+      fontFamily: "'Worky Mono', ui-monospace, Menlo, Consolas, monospace",
+      fontWeightBold: 500,
+      fontSize: prefs.peek().terminalSize,
+      lineHeight: 1.3,
+      scrollback: prefs.peek().scrollback,
+      cursorBlink: prefs.peek().cursorBlink,
+      cursorStyle: prefs.peek().cursorStyle as "bar" | "underline" | "block",
       theme: palette(),
+      minimumContrastRatio: contrast(),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -97,13 +108,30 @@ export function TerminalView({ host, session }: Props) {
 
     const isOwner = () => latest.current.session.sizeOwner === latest.current.host.clientId;
 
+    // What an agent has said so far sits next to where the user types, at the
+    // bottom, until it fills the screen. A shell starts at the top, as ever,
+    // and so does a program that has the whole screen for itself.
+    const pinned = !isShell(session);
+    let lift = 0;
+    const emptyBelow = (): number => {
+      const buffer = term.buffer.active;
+      if (!pinned || buffer.type !== "normal" || buffer.baseY > 0) return 0;
+      let last = term.rows - 1;
+      while (last > buffer.cursorY && !buffer.getLine(last)?.translateToString(true)) last--;
+      // Nothing written yet: there is nothing to move.
+      if (last === 0 && !buffer.getLine(0)?.translateToString(true)) return 0;
+      return term.rows - 1 - last;
+    };
+
     /** Shrinks the terminal to fit when its size is somebody else's. */
     const layout = () => {
       const box = frame.current;
       const screen = mount.current?.querySelector<HTMLElement>(".xterm-screen");
       if (!box || !screen || !mount.current) return;
       const scale = Math.min(1, box.clientWidth / screen.offsetWidth, box.clientHeight / screen.offsetHeight);
-      mount.current.style.transform = scale < 1 ? `scale(${scale})` : "";
+      lift = emptyBelow();
+      const down = Math.round((lift / term.rows) * screen.offsetHeight * scale);
+      mount.current.style.transform = [down && `translateY(${down}px)`, scale < 1 && `scale(${scale})`].filter(Boolean).join(" ");
       mount.current.style.width = scale < 1 ? `${screen.offsetWidth}px` : "";
     };
 
@@ -111,6 +139,26 @@ export function TerminalView({ host, session }: Props) {
       if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
       layout();
     };
+
+    term.onRender(() => { if (emptyBelow() !== lift) layout(); });
+
+    const gemini = agentOf(session).id === "gemini";
+    let replayEnd = Infinity;
+    let previousQuota = "";
+    const inspectQuota = (live: boolean) => {
+      if (disposed || document.hidden || overrides(host.config.id).geminiLive !== "on") return;
+      const buffer = term.buffer.active;
+      if (buffer.viewportY !== buffer.baseY) return;
+      const visible: string[] = [];
+      for (let i = 0; i < term.rows; i++) {
+        visible.push(buffer.getLine(buffer.viewportY + i)?.translateToString(true) ?? "");
+      }
+      const value = geminiQuota(visible.join("\n"));
+      const key = value ? value.percent + "/" + value.minutes : "";
+      if (live && value && key !== previousQuota) recordGemini(latest.current.host, value.percent, value.minutes);
+      previousQuota = key;
+    };
+    const readQuota = debounce(() => inspectQuota(true), 250);
 
     const onFrame = (f: Frame) => {
       if (disposed) return;
@@ -132,7 +180,12 @@ export function TerminalView({ host, session }: Props) {
           inflight.push(f.offset + f.payload.length);
           term.write(f.payload, () => {
             const end = inflight.shift();
-            if (end !== undefined) processed = end;
+            if (end === undefined) return;
+            processed = end;
+            if (gemini) {
+              if (end === replayEnd) inspectQuota(false);
+              if (end > replayEnd) readQuota();
+            }
           });
           break;
         case "resize":
@@ -151,12 +204,15 @@ export function TerminalView({ host, session }: Props) {
       // After a lost connection the stream goes on from where it stopped.
       const params = processed >= 0 ? { sessionId, fromOffset: processed } : { sessionId, backlog: BACKLOG };
       inflight.length = 0;
+      readQuota.cancel();
+      replayEnd = Infinity;
       client.attach(params, onFrame).then(
         (result) => {
           if (disposed) {
             client.detach(result.channel);
             return;
           }
+          replayEnd = result.head;
           channel = result.channel;
           // Nobody is using the terminal at another size, so it may as
           // well fit this window.
@@ -240,6 +296,8 @@ export function TerminalView({ host, session }: Props) {
       }
       // Leave paste to the browser, which hands the text to the terminal.
       if (mod && key === "v") return false;
+      // The app's own key, which a program cannot tell from Ctrl+J.
+      if (mod && event.shiftKey && key === "j") return false;
       return true;
     });
 
@@ -256,11 +314,27 @@ export function TerminalView({ host, session }: Props) {
     const stopTheme = theme.subscribe(() => {
       // The colours come from the style sheet, which follows the theme.
       requestAnimationFrame(() => {
-        if (!disposed) term.options.theme = palette();
+        if (disposed) return;
+        term.options.theme = palette();
+        term.options.minimumContrastRatio = contrast();
       });
     });
 
-    control.current = { layout, attach, takeSize };
+    // Changed in the settings, or by another window, while this is on screen.
+    const stopPrefs = prefs.subscribe((p) => {
+      const size = term.options.fontSize !== p.terminalSize;
+      Object.assign(term.options, { fontSize: p.terminalSize, scrollback: p.scrollback, cursorBlink: p.cursorBlink, cursorStyle: p.cursorStyle });
+      if (size) onResize();
+    });
+
+    control.current = { attach };
+    const view = {
+      // Before a program runs, so that this terminal answers whatever the
+      // program asks first.
+      prepare: () => takeSize(true),
+      focus: () => term.focus(),
+    };
+    terminals.set(session.id, view);
     attach();
     term.focus();
     markSeen(session.id);
@@ -268,7 +342,10 @@ export function TerminalView({ host, session }: Props) {
     return () => {
       disposed = true;
       control.current = null;
+      if (terminals.get(session.id) === view) terminals.delete(session.id);
+      stopPrefs();
       onResize.cancel();
+      readQuota.cancel();
       observer.disconnect();
       window.removeEventListener("focus", onFocus);
       stopTheme();
@@ -288,30 +365,11 @@ export function TerminalView({ host, session }: Props) {
     if (document.hasFocus()) markSeen(session.id);
   }, [session.activityAt, session.stateAt]);
 
-  const restart = () => {
-    // Before the program runs, so that this terminal answers whatever the
-    // program asks first.
-    control.current?.takeSize(true);
-    clientOf(host.config.id).request("session.restart", { sessionId: session.id }).catch(report);
-  };
-
-  const borrowed = session.sizeOwner !== null && session.sizeOwner !== host.clientId;
   return (
-    <div class="terminal">
+    <div class="term" aria-label={t("Terminal", "터미널")} onMouseDown={(e) => { if (e.target === e.currentTarget || e.target === frame.current) { e.preventDefault(); terminals.get(session.id)?.focus(); } }}>
       <div class="terminal-frame" ref={frame}>
         <div class="terminal-mount" ref={mount} />
       </div>
-      {session.status === "exited" && (
-        <div class="terminal-note">
-          프로세스가 끝났습니다{session.exitCode === null ? "" : ` · 종료 코드 ${session.exitCode}`}{" "}
-          <button class="text-button" onClick={restart}>
-            다시 실행
-          </button>
-        </div>
-      )}
-      {session.status === "running" && borrowed && (
-        <div class="terminal-note">다른 창의 크기에 맞춰 표시 중 · 입력하면 이 창 크기로 바뀝니다</div>
-      )}
     </div>
   );
 }

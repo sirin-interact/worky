@@ -1,393 +1,346 @@
-// The middle of the window: a workspace's tabs and whatever the front tab
-// shows. Agents and terminals share one row of tabs with files.
+// The middle of the window: tabs, and under them a sheet with what the front
+// one shows. A second group can stand beside the first, and a terminal below.
 
 import { signal } from "@preact/signals";
-import type { GitFile } from "@worky/protocol";
-import { useEffect } from "preact/hooks";
+import type { Session } from "@worky/protocol";
+import { lazy, Suspense } from "preact/compat";
+import { useEffect, useRef, useState } from "preact/hooks";
 
-import { LAUNCHERS, STATUS_LABEL, statusOf } from "../lib/agents.ts";
-import { checkDoc, closeDoc, currentText, docKey, docs, openDoc, reloadDoc, saveDoc } from "../lib/docs.ts";
-import { baseName, parent, relative, tilde } from "../lib/paths.ts";
+import { isShell, labelOf, LAUNCHERS, STATUS_LABEL, statusOf, type Status } from "../lib/agents.ts";
+import { totals, sides } from "../lib/changes.ts";
+import { docKey, docs, saveAll, saveDoc, unsavedKeys } from "../lib/docs.ts";
+import { terminals } from "../lib/docViews.ts";
+import { josa, many, t } from "../lib/i18n.ts";
+import { installed, startsWith } from "../lib/launch.ts";
+import type { Pane } from "../lib/layout.ts";
+import { baseName, tilde } from "../lib/paths.ts";
+import { openSettings } from "../lib/preferences.ts";
 import {
-  agentOf,
-  allWorkspaces,
-  ask,
-  closeFile,
-  closeSession,
-  counts,
-  current,
-  dialog,
-  frontTab,
-  gitStatus,
-  modelOf,
-  OS_LABEL,
-  rightOpen,
-  seen,
-  select,
-  showTab,
-  startSession,
-  tabs,
-  theme,
-  THEMES,
-  titleOf,
-  watch,
-  type Tab,
-  type Workspace,
+  agentOf, allWorkspaces, ask, closeReview, closeSession, current, dialog, frontTab, gitStatus, hideDock, mergePanes, moveTab, now, panes,
+  reconnectHost, report, restartSession, reviewFile, reviews, seen, select, showDock, showTab, startLauncher, startSession, tabs, titleOf,
+  type Tab, type Workspace,
 } from "../lib/store.ts";
-import { classes } from "../lib/util.ts";
-import { CodeEditor, cursorInfo } from "./CodeEditor.tsx";
-import {
-  AgentMark,
-  BranchIcon,
-  CloseIcon,
-  FileIcon,
-  LaptopIcon,
-  PanelIcon,
-  PlusIcon,
-  ServerIcon,
-  StatusGlyph,
-  ThemeIcon,
-} from "./Icons.tsx";
-import { MarkdownView, outline, outlineOpen, stats } from "./MarkdownView.tsx";
-import { openMenu } from "./Menu.tsx";
-import { TerminalView } from "./TerminalView.tsx";
+import { nativeWindow, panels, splitRatio, terminalHeight, toggleLeft, toggleRight } from "../lib/ui.ts";
+import { classes, lasting } from "../lib/util.ts";
+import { ResizeHandle } from "./Chrome.tsx";
+import { closeFileTab, FileView } from "./FileView.tsx";
+import { hostName } from "./Form.tsx";
+import { Home, TaskStart } from "./Home.tsx";
+import { AgentMark, FileMark, Icon, StateMark, type IconName } from "./Icons.tsx";
+import { openMenu, type MenuItem } from "./Menu.tsx";
+import { taskMenu } from "./Sidebar.tsx";
 
-type MdMode = "preview" | "source";
-/** How each Markdown file is shown, by document key. Preview unless chosen. */
-const mdModes = signal<Record<string, MdMode>>({});
+const TerminalView = lazy(async () => ({ default: (await import("./TerminalView.tsx")).TerminalView }));
+const Review = lazy(async () => ({ default: (await import("./Review.tsx")).Review }));
 
-/** Shows a Markdown file as text, for when a line in it is about to be shown. */
-export function showSource(key: string): void {
-  if (mdModes.value[key] !== "source") mdModes.value = { ...mdModes.value, [key]: "source" };
+const small = (name: IconName) => <Icon name={name} size={15} />;
+
+// Docking a shell moves it out of the tab strip. The PTY stays in workyd.
+const creatingTerminal = signal(false);
+export async function toggleTerminal(ws: Workspace, create = false) {
+  if (creatingTerminal.peek()) return;
+  if (!create && panes.value.dock) {
+    hideDock(ws);
+    return;
+  }
+  if (!create && showDock(ws)) return;
+  const shell = !create && ws.sessions.find((s) => isShell(s) && s.status === "running");
+  if (shell) {
+    moveTab(ws, "s:" + shell.id, "dock");
+    return;
+  }
+  creatingTerminal.value = true;
+  try {
+    await startSession(ws, undefined, "dock");
+  } finally {
+    creatingTerminal.value = false;
+  }
 }
 
-function isMarkdown(path: string): boolean {
-  return /\.(md|markdown|mdx)$/i.test(path);
+function runAgain(ws: Workspace, session: Session): void {
+  terminals.get(session.id)?.prepare();
+  restartSession(ws.hostId, session.id);
+  terminals.get(session.id)?.focus();
 }
 
-/** The letter shown for a changed file, the way the mockup shows it. */
-export function gitLetter(file: GitFile | undefined): { letter: string; tip: string; cls: string } | null {
-  if (!file) return null;
-  if (file.index === "?") return { letter: "U", tip: "새 파일", cls: "new" };
-  const code = file.worktree !== "." ? file.worktree : file.index;
-  if (code === "D") return { letter: "D", tip: "삭제됨", cls: "del" };
-  if (code === "A") return { letter: "A", tip: "추가됨", cls: "new" };
-  if (code === "R") return { letter: "R", tip: "이름 바뀜", cls: "mod" };
-  if (code === "U") return { letter: "!", tip: "충돌", cls: "del" };
-  return { letter: "M", tip: "수정됨", cls: "mod" };
+function launchItems(ws: Workspace, target: Pane): (MenuItem | null)[] {
+  return [
+    ...LAUNCHERS.map((launcher) => {
+      const ready = installed(ws.host, launcher.id);
+      return {
+        label: launcher.label, icon: <AgentMark kind={launcher.kind} size={15} />,
+        disabled: !ws.host.ready,
+        hint: ready ? startsWith(ws.host, launcher.id) : t("Not installed", "설치되지 않음"),
+        onPick: () => ready ? void startLauncher(ws, launcher.id, target) : openSettings("agents", { hostId: ws.hostId, provider: launcher.id }),
+      };
+    }),
+    null,
+    { label: t("Open with options…", "옵션 바꿔서 열기…"), icon: small("sliders-horizontal"), disabled: !ws.host.ready, onPick: () => (dialog.value = { kind: "launch", workspace: ws }) },
+    { label: panes.value.dock ? t("New terminal below", "아래에 새 터미널") : t("Terminal below", "아래에 터미널 열기"), icon: small("panel-bottom"), hint: "Ctrl `",
+      disabled: !ws.host.ready, onPick: () => void toggleTerminal(ws, !!panes.value.dock) },
+  ];
 }
 
-async function closeFileTab(ws: Workspace, path: string): Promise<void> {
-  const key = docKey(ws.hostId, path);
-  if (docs.value[key]?.dirty && !(await ask(`${baseName(path)}의 변경을 버릴까요?`, "버리기", "저장하지 않은 변경이 사라집니다."))) return;
-  closeFile(ws, path);
-  closeDoc(key);
+export async function closeTab(ws: Workspace, tab: Tab) {
+  if (tab.kind === "review") return closeReview(ws);
+  if (tab.path) return closeFileTab(ws, tab.path);
+  const session = tab.session!;
+  if (session.status === "running" && !(await ask(t(`End ${labelOf(session)}?`, `${labelOf(session)} 세션을 종료할까요?`), t("End session", "세션 종료"),
+    t("The program in it stops.", "실행 중인 프로그램도 함께 종료됩니다.")))) return;
+  await closeSession(ws.hostId, session.id);
 }
 
-function TabButton({ ws, tab, front }: { ws: Workspace; tab: Tab; front: boolean }) {
-  const pick = () => showTab(ws, tab.id);
-  const middle = (event: MouseEvent, close: () => unknown) => {
-    if (event.button === 1) {
-      event.preventDefault();
-      close();
-    }
+function tabActions(ws: Workspace, tab: Tab, pane: Pane): (MenuItem | null)[] {
+  const actions: (MenuItem | null)[] = [];
+  if (tab.path) {
+    const path = tab.path;
+    const key = docKey(ws.hostId, path);
+    actions.push(
+      { label: t("Save", "저장"), hint: "Ctrl S", disabled: !docs.value[key]?.dirty, onPick: () => void saveDoc(key) },
+      { label: t("Save all", "모두 저장"), hint: "Ctrl Shift S", disabled: !unsavedKeys().length, onPick: () => void saveAll() },
+      { label: t("Copy path", "경로 복사"), icon: small("copy"), onPick: () => void navigator.clipboard.writeText(path).catch(report) },
+    );
+  }
+  if (tab.session) {
+    const session = tab.session;
+    actions.push({ label: t("Rename", "이름 바꾸기"), icon: small("pencil"), onPick: () => (dialog.value = {
+      kind: "rename", hostId: ws.hostId, sessionId: session.id, name: labelOf(session),
+    }) });
+    if (session.status === "exited" && !session.managed) actions.push({ label: t("Run again", "다시 실행"), icon: small("rotate-cw"), onPick: () => { showTab(ws, tab.id); runAgain(ws, session); } });
+    if (isShell(session)) actions.push({ label: t("Move below", "아래로 옮기기"), icon: small("panel-bottom"), onPick: () => moveTab(ws, tab.id, "dock") });
+  }
+  if (pane === "side" || panes.value.main.length > 1) actions.push({
+    label: pane === "side" ? t("Move to the left", "왼쪽으로 옮기기") : t("Split to the right", "오른쪽으로 분할"), icon: small("columns-2"),
+    onPick: () => moveTab(ws, tab.id, pane === "side" ? "main" : "side"),
+  });
+  actions.push(null, { label: tab.session ? t("End session", "세션 종료") : t("Close tab", "탭 닫기"), hint: "Ctrl W", icon: small("x"), onPick: () => void closeTab(ws, tab) });
+  return actions;
+}
+
+const dragType = "application/x-worky-tab";
+
+function dropTab(e: DragEvent, ws: Workspace, target: Pane, before?: string) {
+  const id = e.dataTransfer?.getData(dragType);
+  if (!id || id === before || !tabs.value.some((tab) => tab.id === id)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  moveTab(ws, id, target, before);
+}
+
+function acceptTab(event: DragEvent) {
+  if (event.dataTransfer?.types.includes(dragType)) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  }
+}
+
+function TabButton({ ws, tab, pane, front }: { ws: Workspace; tab: Tab; pane: Pane; front: boolean }) {
+  const session = tab.session;
+  const state = session ? statusOf(session, seen.value[session.id] ?? 0) : "idle";
+  const label = session ? labelOf(session) : tab.path ? baseName(tab.path) : t("Review", "변경 검토");
+  const tip = session ? [titleOf(session), agentOf(session).name, STATUS_LABEL[state]()].join("\n") : tab.path ?? label;
+  const dirty = tab.path && docs.value[docKey(ws.hostId, tab.path)]?.dirty;
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (front) ref.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [front, pane]);
+  const close = () => void closeTab(ws, tab);
+  return (
+    <div ref={ref} class={classes("tab", front && "front")} draggable
+      onDragStart={(e) => {
+        e.dataTransfer!.effectAllowed = "move";
+        e.dataTransfer!.setData(dragType, tab.id);
+      }}
+      onDrop={(e) => dropTab(e, ws, pane, tab.id)}
+      onContextMenu={(e) => openMenu(e, tabActions(ws, tab, pane))}
+      onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); close(); } }}>
+      <button type="button" class="tab-main" aria-pressed={front} title={tip} onClick={() => showTab(ws, tab.id)}>
+        {session ? <AgentMark kind={agentOf(session)} size={15} /> : tab.path ? <FileMark path={tab.path} /> : <Icon name="file-diff" size={15} color="var(--mint)" />}
+        <span class="cut">{label}</span>
+        {!front && session && !isShell(session) && <StateMark status={state} size={12} />}
+      </button>
+      {(front || dirty) && <button type="button" class={classes("tab-close", !!dirty && "dirty")} aria-label={dirty ? t(`${label}, not saved`, `${label} 저장하지 않음`) : t(`Close ${label}`, `${label} 닫기`)}
+        title={dirty ? t("Not saved", "저장하지 않음") : t("Close (Ctrl+W)", "닫기 (Ctrl+W)")} onClick={close}><i /><Icon name="x" size={13} /></button>}
+    </div>
+  );
+}
+
+function TabBar({ ws, group, pane, front, last }: { ws: Workspace; group: Tab[]; pane: Pane; front?: Tab; last: boolean }) {
+  const split = panes.value.side.length > 0;
+  const more = (event: MouseEvent) => openMenu(event.currentTarget as Element, [
+    { label: panes.value.dock ? t("Hide the terminal", "아래 터미널 접기") : t("Terminal below", "아래에 터미널 열기"), icon: small("panel-bottom"), hint: "Ctrl `", disabled: !ws.host.ready, onPick: () => void toggleTerminal(ws) },
+    { label: panels.value.right ? t("Hide the right panel", "오른쪽 패널 접기") : t("Show the right panel", "오른쪽 패널 열기"), icon: small("panel-right"), hint: "Ctrl Alt B", onPick: toggleRight },
+    null,
+    ...taskMenu(ws),
+  ]);
+  const canSplit = split || group.length > 1;
+  return (
+    <div class="tabs" data-tauri-drag-region="" onDragOver={acceptTab} onDrop={(e) => dropTab(e, ws, pane)}>
+      <div class="tabs-list" onWheel={(e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY; }}>
+        {group.map((tab) => <TabButton ws={ws} tab={tab} front={tab.id === front?.id} pane={pane} key={tab.id} />)}
+      </div>
+      <button type="button" class="ib tab-add" aria-label={t("New tab", "새 탭")} title={t("New tab (Ctrl+T)", "새 탭 (Ctrl+T)")} onClick={(e) => openMenu(e.currentTarget, launchItems(ws, pane))}><Icon name="plus" size={15} /></button>
+      <div class="grow drag" data-tauri-drag-region="" />
+      {last && <>
+        <button type="button" class="ib" title={split ? t("One group again", "분할 합치기") : t("Split to the right", "오른쪽으로 분할")} aria-label={split ? t("One group again", "분할 합치기") : t("Split to the right", "오른쪽으로 분할")} aria-pressed={split} disabled={!canSplit}
+          onClick={() => split ? mergePanes(ws) : front && moveTab(ws, front.id, "side")}><Icon name="columns-2" /></button>
+        <button type="button" class="ib" title={t("Task menu", "작업 메뉴")} aria-label={t("Task menu", "작업 메뉴")} onClick={more}><Icon name="ellipsis" /></button>
+        {!panels.value.right && <button type="button" class="ib" title={t("Show the right panel (Ctrl+Alt+B)", "오른쪽 패널 열기 (Ctrl+Alt+B)")} aria-label={t("Show the right panel", "오른쪽 패널 열기")} onClick={toggleRight}><Icon name="panel-right" /></button>}
+      </>}
+    </div>
+  );
+}
+
+/** Stands in for the sidebar while it is closed. */
+function Crumbs({ ws }: { ws: Workspace | null }) {
+  return (
+    <div class="crumbs">
+      <button type="button" class="ib" title={t("Show the sidebar (Ctrl+B)", "사이드바 열기 (Ctrl+B)")} aria-label={t("Show the sidebar", "사이드바 열기")} onClick={() => toggleLeft(true)}><Icon name="panel-left" /></button>
+      {ws && <button type="button" class="crumb" title={[ws.project.name, ws.title, ws.branch].join("\n")}
+        onClick={(e) => openMenu(e.currentTarget, allWorkspaces.value.map((w) => ({
+          label: w.title, hint: w.project.name, checked: w.key === ws.key, icon: w.agent ? <AgentMark kind={agentOf(w.agent)} size={15} /> : <Icon name="git-branch" size={15} color="var(--dim)" />, onPick: () => select(w),
+        })))}><span class="cut">{ws.project.name}</span><Icon name="chevrons-up-down" size={13} color="var(--dim)" /></button>}
+    </div>
+  );
+}
+
+const DOING: Record<Status, () => string> = {
+  wait: () => t("Waiting for you", "입력 대기 중"),
+  run: () => t("Running", "실행 중"),
+  done: () => t("Done", "완료"),
+  idle: () => "",
+};
+
+/** Opens the review at the first change that is not staged. */
+export function openReview(ws: Workspace): void {
+  const { staged, changed } = sides(gitStatus.peek()[ws.key]);
+  const kept = reviews.peek()[ws.key];
+  const still = kept && (kept.staged ? staged : changed).some((f) => f.path === kept.file);
+  const first = changed[0] ?? staged[0];
+  if (still) reviewFile(ws, kept.file, kept.staged);
+  else if (first) reviewFile(ws, first.path, !changed.length);
+}
+
+function SessionFoot({ ws, session }: { ws: Workspace; session: Session }) {
+  const state = isShell(session) && !session.state ? "idle" : statusOf(session, seen.value[session.id] ?? 0);
+  const { files, added, removed } = totals(gitStatus.value[ws.key]);
+  const age = lasting(session.stateAt ?? session.activityAt, now.value);
+  const borrowed = session.status === "running" && session.sizeOwner !== null && session.sizeOwner !== ws.host.clientId;
+  return (
+    <footer class="foot">
+      {state !== "idle" && session.status === "running" && ws.host.ready && <span class="doing"><StateMark status={state} />{DOING[state]()}{age && <span class="num">{age}</span>}</span>}
+      <span class="cut" title={session.cwd}>{tilde(session.cwd, ws.host.home, ws.host.os)}</span>
+      {borrowed && <span class="cut extra" title={t("Type here to use this window's size.", "여기에 입력하면 이 창의 크기로 바뀝니다.")}>{t("Sized for another window", "다른 창의 크기로 표시 중")}</span>}
+      <span class="grow" />
+      {!!files && <button type="button" class="changed" title={t("Review the changes (F7)", "변경 사항 검토 (F7)")} onClick={() => openReview(ws)}>
+        {many(files, "changed file", "changed files", "변경된 파일 #개")}
+        <span class="delta">{!!added && <span class="plus">+{added}</span>}{!!removed && <span class="minus">−{removed}</span>}</span><Icon name="arrow-right" size={14} color="var(--muted)" /></button>}
+    </footer>
+  );
+}
+
+function SessionStrips({ ws, session }: { ws: Workspace; session: Session }) {
+  const host = ws.host;
+  if (host.state !== "open") return (
+    <div class="strip warn in-sheet" role="status"><Icon name="unplug" size={17} />
+      <span class="grow">{host.state === "connecting" && !host.detail ? t(`Connecting to ${hostName(host)}…`, `${hostName(host)}에 연결하는 중…`) : t(`The connection to ${hostName(host)} was lost`, josa(hostName(host), "과의", "와의") + " 연결이 끊겼습니다")}</span>
+      <button type="button" class="btn s" onClick={() => reconnectHost(host.config.id)}>{t("Reconnect", "다시 연결")}</button></div>
+  );
+  if (session.status !== "exited") return null;
+  return (
+    <div class="strip in-sheet" role="status"><Icon name="circle-stop" size={17} color="var(--muted)" />
+      <span class="grow">{t("Session ended", "세션 종료됨")}{session.exitCode !== null && <span class="aside"> · {t(`code ${session.exitCode}`, `코드 ${session.exitCode}`)}</span>}</span>
+      <button type="button" class="btn quiet s" onClick={() => void closeSession(ws.hostId, session.id)}>{t("Close tab", "탭 닫기")}</button>
+      {!session.managed && <button type="button" class="btn s restart" onClick={() => runAgain(ws, session)}><Icon name="rotate-cw" size={14} />{t("Run again", "다시 실행")}</button>}</div>
+  );
+}
+
+function TerminalDock({ ws, session, available }: { ws: Workspace; session: Session; available: number }) {
+  const [expanded, setExpanded] = useState(false);
+  const max = Math.max(140, available - 220);
+  const height = expanded ? max : Math.min(max, terminalHeight.value);
+  return (
+    <section class="sheet dock" style={{ height: height + "px" }} aria-label={t("Terminal below", "아래 터미널")}>
+      <ResizeHandle label={t("Terminal height", "터미널 높이")} vertical reverse value={height} min={140} max={max} reset={236} change={(v) => { setExpanded(false); terminalHeight.value = v; }} />
+      <div class="dock-bar">
+        <div class="tabs-list">{panes.value.docks.map((tab) => { const s = tab.session!; const front = s.id === session.id; return (
+          <div key={s.id} class={classes("tab", front && "front")} onContextMenu={(e) => openMenu(e, [
+            { label: t("Move to a tab", "탭으로 옮기기"), icon: small("arrow-up"), onPick: () => moveTab(ws, tab.id, "main") },
+            { label: t("End session", "세션 종료"), icon: small("x"), onPick: () => void closeTab(ws, tab) },
+          ])}>
+            <button type="button" class="tab-main" aria-pressed={front} title={titleOf(s)} onClick={() => moveTab(ws, tab.id, "dock")}>
+              <AgentMark kind={agentOf(s)} size={15} /><span class="cut">{labelOf(s)}</span></button>
+            {front && <button type="button" class="tab-close" aria-label={t(`Close ${labelOf(s)}`, `${labelOf(s)} 닫기`)} title={t("End session", "세션 종료")} onClick={() => void closeTab(ws, tab)}><Icon name="x" size={13} /></button>}
+          </div>); })}</div>
+        <button type="button" class="ib" title={t("New terminal", "새 터미널")} aria-label={t("New terminal", "새 터미널")} disabled={creatingTerminal.value} onClick={() => void toggleTerminal(ws, true)}><Icon name="plus" size={15} /></button>
+        <span class="grow" />
+        <button type="button" class="ib" aria-label={expanded ? t("Make it smaller", "원래 크기로") : t("Make it larger", "크게 보기")} title={expanded ? t("Make it smaller", "원래 크기로") : t("Make it larger", "크게 보기")} onClick={() => setExpanded(!expanded)}><Icon name={expanded ? "minimize-2" : "maximize-2"} size={14} /></button>
+        <button type="button" class="ib" aria-label={t("Hide the terminal", "터미널 접기")} title={t("Hide the terminal (Ctrl+`)", "터미널 접기 (Ctrl+`)")} onClick={() => hideDock(ws)}><Icon name="x" size={15} /></button>
+      </div>
+      <div class="body"><Suspense fallback={null}><TerminalView key={session.id} host={ws.host} session={session} /></Suspense></div>
+      <SessionStrips ws={ws} session={session} />
+    </section>
+  );
+}
+
+interface GroupProps {
+  ws: Workspace | null;
+  side: Pane;
+  group: Tab[];
+  front?: Tab;
+  width?: number;
+  available: number;
+  last: boolean;
+  dock?: Session;
+}
+
+function TabGroup({ ws, side, group, front, width, available, last, dock }: GroupProps) {
+  const activate = () => {
+    if (ws && front && front.id !== frontTab.peek()?.id) showTab(ws, front.id);
   };
-
-  if (tab.kind === "session") {
-    const s = tab.session!;
-    const kind = agentOf(s);
-    const state = statusOf(s, seen.value[s.id] ?? 0);
-    const close = async () => {
-      if (s.status === "running" && !(await ask(`"${titleOf(s)}" 세션을 끝낼까요?`, "끝내기", "실행 중인 프로세스가 종료됩니다."))) return;
-      void closeSession(ws.hostId, s.id);
-    };
-    return (
-      <div class={classes("tab", front && "front")} onAuxClick={(e) => middle(e, close)}>
-        <button class="tab-main" aria-pressed={front} title={`${kind.name} · ${STATUS_LABEL[state]}`} onClick={pick}>
-          {kind.id !== "shell" && <StatusGlyph status={state} />}
-          <AgentMark kind={kind} />
-          <span class="tab-title">{titleOf(s)}</span>
-          {modelOf(s) && <span class="tab-model">{modelOf(s)}</span>}
-        </button>
-        <button class="tab-close" aria-label="세션 닫기" onClick={() => void close()}>
-          <CloseIcon />
-        </button>
+  return (
+    <section class={classes("group", side)} style={width === undefined ? undefined : { flex: "none", width: width + "px" }}>
+      <div class={classes("bar", last && nativeWindow && !(ws && panels.value.right) && "with-controls")} data-tauri-drag-region="" onPointerDown={activate}>
+        {!panels.value.left && side === "main" && <Crumbs ws={ws} />}
+        {ws && !!group.length ? <TabBar ws={ws} group={group} pane={side} front={front} last={last} /> : <div class="grow drag" data-tauri-drag-region="" />}
       </div>
-    );
-  }
-
-  const path = tab.path!;
-  const doc = docs.value[docKey(ws.hostId, path)];
-  const status = gitStatus.value[ws.key];
-  const letter = gitLetter(status?.files.find((f) => f.path === relative(path, status.root, ws.host.os)));
-  const close = () => void closeFileTab(ws, path);
-  return (
-    <div class={classes("tab", front && "front")} onAuxClick={(e) => middle(e, close)}>
-      <button class="tab-main" aria-pressed={front} title={path} onClick={pick}>
-        <FileIcon />
-        <span class="tab-title">{baseName(path)}</span>
-        {letter && (
-          <span class={`git-letter ${letter.cls}`} title={letter.tip}>
-            {letter.letter}
-          </span>
-        )}
-      </button>
-      <button class="tab-close" aria-label={doc?.dirty ? "저장하지 않음, 닫기" : "닫기"} onClick={close}>
-        {doc?.dirty ? <span class="dirty-dot" /> : <CloseIcon />}
-      </button>
-    </div>
-  );
-}
-
-function TabStrip({ ws, front }: { ws: Workspace; front: Tab | null }) {
-  const add = (event: MouseEvent) =>
-    openMenu(event.currentTarget as Element, [
-      ...LAUNCHERS.map((l) => ({
-        label: l.label,
-        icon: <AgentMark kind={l.kind} />,
-        onPick: () => void startSession(ws, l.command),
-      })),
-      null,
-      { label: "명령 실행…", onPick: () => (dialog.value = { kind: "command", workspace: ws }) },
-    ]);
-
-  return (
-    <div class="tabs">
-      <div class="tabs-list">
-        {tabs.value.map((tab) => (
-          <TabButton key={tab.id} ws={ws} tab={tab} front={front?.id === tab.id} />
-        ))}
-        <button class="icon-button tab-add" aria-label="새 탭: 에이전트, 터미널 또는 명령" onClick={add}>
-          <PlusIcon />
-        </button>
-      </div>
-      <button
-        class={classes("icon-button tab-add", rightOpen.value && "on")}
-        aria-label="파일과 Git 패널 열기 또는 접기"
-        aria-pressed={rightOpen.value}
-        onClick={() => (rightOpen.value = !rightOpen.value)}
-      >
-        <PanelIcon />
-      </button>
-    </div>
-  );
-}
-
-function ThemeButton() {
-  const pick = (event: MouseEvent) =>
-    openMenu(
-      event.currentTarget as Element,
-      THEMES.map((t) => ({
-        label: t.name,
-        icon: (
-          <span class="swatch" data-theme={t.id}>
-            <span />
-            <span />
-            <span />
-          </span>
-        ),
-        checked: theme.value === t.id,
-        onPick: () => (theme.value = t.id),
-      })),
-    );
-  return (
-    <button class="status-button" aria-label="테마 바꾸기" title="테마" onClick={pick}>
-      <ThemeIcon />
-    </button>
-  );
-}
-
-function nextWaiting(from: Workspace | null): void {
-  const waiting = allWorkspaces.value.filter((w) => w.status === "wait");
-  if (waiting.length === 0) return;
-  const at = from ? waiting.findIndex((w) => w.key === from.key) : -1;
-  const next = waiting[(at + 1) % waiting.length]!;
-  select(next);
-  const session = next.sessions.find((s) => statusOf(s, seen.value[s.id] ?? 0) === "wait");
-  if (session) showTab(next, "s:" + session.id);
-}
-
-function StatusBar({ ws, front }: { ws: Workspace | null; front: Tab | null }) {
-  const n = counts.value;
-  const key = ws && front?.kind === "file" ? docKey(ws.hostId, front.path!) : "";
-  const doc = key ? docs.value[key] : undefined;
-  const md = !!front?.path && isMarkdown(front.path) && (mdModes.value[key] ?? "preview") === "preview";
-  const cursor = cursorInfo.value;
-
-  return (
-    <div class="status">
-      {ws && (
-        <>
-          <span class="status-host" title="이 작업공간이 실행 중인 기기">
-            {ws.host.config.local ? <LaptopIcon /> : <ServerIcon />}
-            {ws.host.config.local ? "로컬" : ws.host.config.label} · {OS_LABEL[ws.host.os]}
-          </span>
-          <span class="status-branch">
-            <BranchIcon />
-            <span class="mono">{ws.branch}</span>
-          </span>
-        </>
-      )}
-      {n.wait > 0 && (
-        <button class="status-wait" onClick={() => nextWaiting(ws)}>
-          <StatusGlyph status="wait" size={12} />
-          입력 대기 {n.wait} · 다음으로 이동
-        </button>
-      )}
-      {n.run > 0 && <span>실행 중 {n.run}</span>}
-      <div class="grow" />
-      {doc && doc.status === "ready" && !doc.unreadable && !md && (
-        <span class="status-group">
-          <span>
-            Ln {cursor.line}, Col {cursor.column}
-          </span>
-          <span>UTF-8</span>
-          {cursor.language && <span>{cursor.language}</span>}
-        </span>
-      )}
-      {doc && doc.status === "ready" && md && (
-        <span class="status-group">
-          <span>{stats(currentText(key))}</span>
-          {outline.value.length > 0 && (
-            <button
-              class={classes("status-toggle", outlineOpen.value && "on")}
-              aria-pressed={outlineOpen.value}
-              onClick={() => (outlineOpen.value = !outlineOpen.value)}
-            >
-              목차
-            </button>
-          )}
-        </span>
-      )}
-      <ThemeButton />
-    </div>
-  );
-}
-
-function FileView({ ws, path }: { ws: Workspace; path: string }) {
-  const key = docKey(ws.hostId, path);
-  const doc = docs.value[key];
-
-  useEffect(() => {
-    openDoc(ws.hostId, path);
-  }, [key]);
-
-  // Agents edit the same files. The daemon says when something in the
-  // file's directory changed, and the file on screen is then looked at again.
-  useEffect(() => {
-    const dir = parent(path, ws.host.os);
-    if (dir === null) return;
-    const name = baseName(path);
-    const sameName = ws.host.os === "linux" ? (n: string) => n === name : (n: string) => n.toLowerCase() === name.toLowerCase();
-    return watch(ws.hostId, dir, (names) => {
-      if (names === null || names.some(sameName)) void checkDoc(key);
-    });
-  }, [key]);
-
-  if (!doc || doc.status === "loading") return <div class="note">여는 중…</div>;
-  if (doc.status === "error") return <div class="note">열 수 없습니다 · {doc.error}</div>;
-  if (doc.unreadable === "binary") return <div class="note">텍스트가 아닌 파일이라 표시하지 않습니다.</div>;
-  if (doc.unreadable === "large") return <div class="note">파일이 너무 커서 열지 않습니다.</div>;
-
-  const md = isMarkdown(path);
-  const mode = mdModes.value[key] ?? "preview";
-  return (
-    <>
-      {doc.conflict && (
-        <div class="banner">
-          <span>디스크의 파일이 바뀌었습니다. 저장하지 않은 변경이 있습니다.</span>
-          <button class="text-button" onClick={() => void reloadDoc(key)}>
-            디스크 내용으로 되돌리기
-          </button>
-          <button class="text-button" onClick={() => void saveDoc(key)}>
-            내 변경으로 덮어쓰기
-          </button>
-        </div>
-      )}
-      {md && mode === "preview" ? (
-        <MarkdownView workspace={ws} path={path} text={currentText(key)} />
-      ) : (
-        <CodeEditor docKey={key} wrap={md} />
-      )}
-    </>
-  );
-}
-
-function PathRow({ ws, front }: { ws: Workspace; front: Tab | null }) {
-  const os = ws.host.os;
-  let text = tilde(ws.path, ws.host.home, os);
-  let key = "";
-  if (front?.kind === "session") {
-    const s = front.session!;
-    text = `${tilde(s.cwd, ws.host.home, os)}  ·  ${s.command.join(" ")}  ·  ${ws.branch}`;
-  } else if (front?.kind === "file") {
-    text = tilde(front.path!, ws.host.home, os);
-    key = docKey(ws.hostId, front.path!);
-  }
-  const md = front?.kind === "file" && isMarkdown(front.path!);
-  const mode = mdModes.value[key] ?? "preview";
-  const set = (m: MdMode) => () => (mdModes.value = { ...mdModes.value, [key]: m });
-
-  return (
-    <div class="pathrow">
-      <span class="path mono">{text}</span>
-      {md && (
-        <div class="segmented" data-at={mode === "source" ? 1 : 0}>
-          <span class="segmented-thumb" aria-hidden="true" />
-          <button aria-pressed={mode === "preview"} onClick={set("preview")}>
-            미리보기
-          </button>
-          <button aria-pressed={mode === "source"} onClick={set("source")}>
-            소스
-          </button>
-        </div>
-      )}
-    </div>
+      {front && ws ? <section class="sheet" onPointerDown={activate} onFocusIn={activate}>
+        {front.session && <>
+          <div class="body"><Suspense fallback={null}><TerminalView key={front.session.id} host={ws.host} session={front.session} /></Suspense></div>
+          <SessionStrips ws={ws} session={front.session} />
+          <SessionFoot ws={ws} session={front.session} />
+        </>}
+        {front.path && <FileView key={front.id} ws={ws} path={front.path} />}
+        {front.kind === "review" && <Suspense fallback={<div class="body" />}><Review key={ws.key} ws={ws} /></Suspense>}
+      </section> : ws ? <TaskStart ws={ws} /> : <Home />}
+      {dock && ws && <TerminalDock key={ws.key} ws={ws} session={dock} available={available} />}
+    </section>
   );
 }
 
 export function Workbench() {
   const ws = current.value;
-  const front = frontTab.value;
-
+  const root = useRef<HTMLElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setSize({ width: entry!.contentRect.width, height: entry!.contentRect.height }));
+    observer.observe(root.current!);
+    return () => observer.disconnect();
+  }, []);
+  const { main, mainTab, side, sideTab, front, dock } = panes.value;
+  const split = size.width >= 640 && !!sideTab;
+  const mainWidth = Math.max(310, Math.min(size.width - 310, Math.round(size.width * splitRatio.value)));
   return (
-    <main class="panel workbench">
-      {ws ? (
-        <>
-          <TabStrip ws={ws} front={front} />
-          <PathRow ws={ws} front={front} />
-          <div class="content">
-            {front?.kind === "session" && (
-              <TerminalView key={front.session!.id} host={ws.host} session={front.session!} />
-            )}
-            {front?.kind === "file" && <FileView ws={ws} path={front.path!} />}
-            {!front && (
-              <div class="start">
-                <p class="start-title">{ws.title}</p>
-                <p class="start-sub mono">
-                  {ws.name} · {ws.branch}
-                </p>
-                <div class="start-actions">
-                  {LAUNCHERS.map((l) => (
-                    <button key={l.id} class="start-button" onClick={() => void startSession(ws, l.command)}>
-                      <AgentMark kind={l.kind} size={15} />
-                      {l.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </>
-      ) : (
-        <div class="content">
-          <div class="start">
-            <p class="start-title">작업공간을 고르세요</p>
-            <p class="start-sub">왼쪽에서 작업공간을 고르거나 새로 만들면 여기에 에이전트와 파일이 열립니다.</p>
-          </div>
+    <main class="workbench" ref={root}>
+      <TabGroup ws={ws} side="main" group={split ? main : main.concat(side)} front={split ? mainTab : front} last={!split}
+        available={size.height} width={split ? mainWidth : undefined} dock={dock?.session} />
+      {split && <>
+        <div class="divider">
+          <ResizeHandle label={t("Width of the left group", "왼쪽 그룹 너비")} min={310} max={size.width - 310} value={mainWidth}
+            reset={size.width * 0.6} change={(v) => (splitRatio.value = v / size.width)} />
         </div>
-      )}
-      <StatusBar ws={ws} front={front} />
+        <TabGroup ws={ws} side="side" group={side} front={sideTab} available={size.height} last />
+      </>}
     </main>
   );
 }

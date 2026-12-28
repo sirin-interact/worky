@@ -4,7 +4,7 @@ import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 
-import { CheckIcon } from "./Icons.tsx";
+import { Icon } from "./Icons.tsx";
 
 export interface MenuItem {
   label: string;
@@ -23,16 +23,20 @@ interface OpenMenu {
   /** Grow upwards and to the left instead, to stay inside the window. */
   up: boolean;
   left: boolean;
+  /** As wide as what opened it, for one that stands in for a list. */
+  width?: number;
   items: (MenuItem | null)[];
+  trigger?: HTMLElement;
 }
 
 const open = signal<OpenMenu | null>(null);
 
 /** Opens a menu under an element, or at the pointer for a context menu. */
-export function openMenu(at: Element | MouseEvent, items: (MenuItem | null)[]): void {
+export function openMenu(at: Element | MouseEvent, items: (MenuItem | null)[], wide = false): void {
   if (at instanceof MouseEvent) {
     at.preventDefault();
     open.value = {
+      trigger: at.target instanceof Element ? at.target.closest<HTMLElement>("button") ?? undefined : undefined,
       x: at.clientX,
       y: at.clientY,
       up: at.clientY > window.innerHeight * 0.6,
@@ -43,12 +47,14 @@ export function openMenu(at: Element | MouseEvent, items: (MenuItem | null)[]): 
   }
   const box = at.getBoundingClientRect();
   const up = box.top > window.innerHeight * 0.6;
-  const left = box.left > window.innerWidth - 240;
+  const left = !wide && box.left > window.innerWidth - 240;
   open.value = {
+    trigger: at instanceof HTMLElement ? at : undefined,
     x: left ? box.right : box.left,
-    y: up ? box.top - 6 : box.bottom + 6,
+    y: up ? box.top - 5 : box.bottom + 5,
     up,
     left,
+    width: wide ? box.width : undefined,
     items,
   };
 }
@@ -64,57 +70,66 @@ export function MenuLayer() {
   useEffect(() => {
     if (!menu) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeMenu();
+      if (event.key === "Escape" || event.key === "Tab") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeMenu();
+        menu.trigger?.focus();
+        return;
+      }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      const buttons = [...(box.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+      if (!buttons.length) return;
+      event.preventDefault();
+      const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 :
+        (i + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+      buttons[next].focus();
     };
     const onDown = (event: MouseEvent) => {
       if (!box.current?.contains(event.target as Node)) closeMenu();
     };
-    window.addEventListener("keydown", onKey);
+    // Before a dialog hears of it, so that Escape closes the menu alone.
+    window.addEventListener("keydown", onKey, true);
     window.addEventListener("mousedown", onDown, true);
     window.addEventListener("blur", closeMenu);
+    window.addEventListener("resize", closeMenu);
     return () => {
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("mousedown", onDown, true);
       window.removeEventListener("blur", closeMenu);
+      window.removeEventListener("resize", closeMenu);
     };
   }, [menu]);
 
   useLayoutEffect(() => {
-    box.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+    const root = box.current;
+    if (!root || !menu) return;
+    const margin = 6;
+    const x = menu.left ? menu.x - root.offsetWidth : menu.x;
+    const y = menu.up ? menu.y - root.offsetHeight : menu.y;
+    root.style.left = Math.max(margin, Math.min(x, window.innerWidth - root.offsetWidth - margin)) + "px";
+    root.style.top = Math.max(margin, Math.min(y, window.innerHeight - root.offsetHeight - margin)) + "px";
+    const first = root.querySelector<HTMLElement>("[aria-checked=true]") ?? root.querySelector<HTMLElement>("button:not(:disabled)");
+    first?.focus({ preventScroll: true });
+    first?.scrollIntoView({ block: "nearest" });
   }, [menu]);
 
   if (!menu) return null;
-  const style = {
-    [menu.left ? "right" : "left"]: `${menu.left ? window.innerWidth - menu.x : menu.x}px`,
-    [menu.up ? "bottom" : "top"]: `${menu.up ? window.innerHeight - menu.y : menu.y}px`,
-  };
+  // Labels line up, whether or not each item has an icon of its own.
+  const icons = menu.items.some((item) => item?.icon !== undefined);
+  const checks = menu.items.some((item) => item?.checked !== undefined);
   return (
-    <div class="menu" role="menu" ref={box} style={style}>
-      {menu.items.map((item, i) =>
-        item === null ? (
-          <div key={i} class="menu-line" />
-        ) : (
-          <button
-            key={i}
-            role="menuitem"
-            class={item.danger ? "menu-item danger" : "menu-item"}
-            disabled={item.disabled}
-            onClick={() => {
-              closeMenu();
-              item.onPick();
-            }}
-          >
-            {item.icon !== undefined && <span class="menu-icon">{item.icon}</span>}
-            <span class="menu-label">{item.label}</span>
-            {item.hint && <span class="menu-hint">{item.hint}</span>}
-            {item.checked !== undefined && (
-              <span class="menu-check" style={{ opacity: item.checked ? 1 : 0 }}>
-                <CheckIcon />
-              </span>
-            )}
-          </button>
-        ),
-      )}
+    <div class="menu" role="menu" ref={box} style={menu.width ? { width: menu.width + "px", minWidth: 0 } : undefined}>
+      {menu.items.map((item, i) => item === null ? <div key={i} class="rule" /> : (
+        <button key={i} type="button" role={item.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={item.checked}
+          class={item.danger ? "row del" : "row"} disabled={item.disabled} onClick={() => { closeMenu(); item.onPick(); }}>
+          {icons && <span class="slot">{item.icon}</span>}
+          <span class="grow cut">{item.label}</span>
+          {item.hint && <span class="aside cut">{item.hint}</span>}
+          {checks && <span class="slot">{item.checked && <Icon name="check" size={15} />}</span>}
+        </button>
+      ))}
     </div>
   );
 }

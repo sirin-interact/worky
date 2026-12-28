@@ -1,5 +1,7 @@
 // Small helpers with no state of their own.
 
+import { t } from "./i18n.ts";
+
 export function toBase64(bytes: Uint8Array): string {
   let binary = "";
   const step = 0x8000;
@@ -34,6 +36,26 @@ export function save(key: string, value: unknown): void {
   }
 }
 
+/**
+ * Earlier versions kept every setting, also those the user never touched. The
+ * ones that are still as they were at first are dropped once, so that they
+ * follow the defaults of today.
+ */
+export function dropOldDefaults(): void {
+  if (load("defaults", 1) >= 2) return;
+  const sizes = { leftWidth: 268, rightWidth: 264, terminalHeight: 257 };
+  for (const [key, was] of Object.entries(sizes)) {
+    if (load(key, 0) === was) localStorage.removeItem("worky." + key);
+  }
+  const kept = load<Record<string, unknown>>("preferences", {});
+  for (const [key, was] of Object.entries({ editorSize: 13.5, terminalSize: 12.5, launcher: "" })) {
+    if (kept[key] === was) delete kept[key];
+  }
+  save("preferences", kept);
+  save("defaults", 2);
+}
+if (typeof localStorage !== "undefined") dropOldDefaults();
+
 export function classes(...names: (string | false | null | undefined)[]): string {
   return names.filter(Boolean).join(" ");
 }
@@ -53,14 +75,34 @@ export function ago(iso: string, now: number): string {
   const then = Date.parse(iso);
   if (Number.isNaN(then)) return "";
   const minutes = Math.floor((now - then) / 60000);
-  if (minutes < 1) return "방금";
-  if (minutes < 60) return `${minutes}분`;
+  if (minutes < 1) return t("Now", "방금");
+  if (minutes < 60) return t(`${minutes}m`, `${minutes}분 전`);
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}시간`;
+  if (hours < 24) return t(`${hours}h`, `${hours}시간 전`);
   const days = Math.floor(hours / 24);
-  if (days === 1) return "어제";
-  if (days < 7) return `${days}일`;
-  return `${Math.floor(days / 7)}주`;
+  if (days === 1) return t("Yesterday", "어제");
+  if (days < 7) return t(`${days}d`, `${days}일 전`);
+  return t(`${Math.floor(days / 7)}w`, `${Math.floor(days / 7)}주 전`);
+}
+
+/** How long something has lasted, for one that goes on. */
+export function lasting(iso: string, now: number): string {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60000);
+  if (!(minutes >= 1)) return "";
+  if (minutes < 60) return t(`${minutes} min`, `${minutes}분`);
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? t(`${hours} h`, `${hours}시간`) : t(`${Math.floor(hours / 24)} d`, `${Math.floor(hours / 24)}일`);
+}
+
+/** Writes arguments as a line that splitCommand reads back as they were. */
+export function joinCommand(args: string[]): string {
+  return args.map((arg) => {
+    if (arg !== "" && !/[\s"']/.test(arg)) return arg;
+    if (!arg.includes('"')) return `"${arg}"`;
+    if (!arg.includes("'")) return `'${arg}'`;
+    // Both kinds of quote: each piece is put in the one it does not hold.
+    return arg.split(/("+)/).filter(Boolean).map((part) => (part[0] === '"' ? `'${part}'` : `"${part}"`)).join("");
+  }).join(" ");
 }
 
 /** Splits a command line into arguments, honouring quotes. */
@@ -86,8 +128,4 @@ export function splitCommand(line: string): string[] {
   }
   if (started || current) args.push(current);
   return args;
-}
-
-export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

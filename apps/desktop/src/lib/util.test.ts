@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ago, fromBase64, splitCommand, toBase64 } from "./util.ts";
+import { setLang } from "./i18n.ts";
+import { ago, dropOldDefaults, fromBase64, lasting, load, splitCommand, toBase64 } from "./util.ts";
 
 test("base64 carries any bytes there and back", () => {
   const bytes = new Uint8Array(70000);
@@ -20,11 +21,34 @@ test("a command line splits into arguments", () => {
 
 test("ages are short", () => {
   const now = Date.parse("2026-11-27T12:00:00Z");
-  assert.equal(ago("2026-11-27T11:59:40Z", now), "방금");
-  assert.equal(ago("2026-11-27T11:48:00Z", now), "12분");
-  assert.equal(ago("2026-11-27T09:00:00Z", now), "3시간");
-  assert.equal(ago("2026-11-26T10:00:00Z", now), "어제");
-  assert.equal(ago("2026-11-23T12:00:00Z", now), "4일");
-  assert.equal(ago("2026-11-10T12:00:00Z", now), "2주");
-  assert.equal(ago("not a time", now), "");
+  const times = ["2026-11-27T11:59:40Z", "2026-11-27T11:48:00Z", "2026-11-27T09:00:00Z", "2026-11-26T10:00:00Z", "2026-11-23T12:00:00Z", "2026-11-10T12:00:00Z", "not a time"];
+  setLang("ko");
+  assert.deepEqual(times.map((time) => ago(time, now)), ["방금", "12분 전", "3시간 전", "어제", "4일 전", "2주 전", ""]);
+  assert.equal(lasting(times[1]!, now), "12분");
+  setLang("en");
+  assert.deepEqual(times.map((time) => ago(time, now)), ["Now", "12m", "3h", "Yesterday", "4d", "2w", ""]);
+  assert.deepEqual([times[0]!, times[2]!, "not a time"].map((time) => lasting(time, now)), ["", "3 h", ""]);
+});
+
+test("defaults an earlier version kept give way once, and choices stay", () => {
+  const kept = new Map<string, string>([
+    ["worky.leftWidth", "268"], ["worky.rightWidth", "300"],
+    ["worky.preferences", JSON.stringify({ editorSize: 13.5, terminalSize: 15, launcher: "", wrap: true })],
+  ]);
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key),
+  } });
+  try {
+    dropOldDefaults();
+    assert.equal(kept.has("worky.leftWidth"), false);
+    assert.equal(load("rightWidth", 0), 300);
+    assert.deepEqual(load("preferences", {}), { terminalSize: 15, wrap: true });
+    kept.set("worky.leftWidth", "268");
+    dropOldDefaults();
+    assert.equal(load("leftWidth", 0), 268);
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
 });

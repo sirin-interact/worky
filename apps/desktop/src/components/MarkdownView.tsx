@@ -1,60 +1,105 @@
 // The Markdown viewer: a file's text shown as a document.
 
-import { LanguageDescription } from "@codemirror/language";
-import { languages } from "@codemirror/language-data";
-import { classHighlighter, highlightTree } from "@lezer/highlight";
-import { signal } from "@preact/signals";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
-import { useEffect, useMemo, useRef } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
+import { docKey, rememberScroll, restoreScroll } from "../lib/docs.ts";
+import { activeHeading, outlines, type Heading } from "../lib/docViews.ts";
+import { highlight, languageNamed, type Token } from "../lib/highlight.ts";
+import { t } from "../lib/i18n.ts";
 import { dirName, join } from "../lib/paths.ts";
-import { clientOf, openFile, type Workspace } from "../lib/store.ts";
+import { clientOf, openFile, report, type Workspace } from "../lib/store.ts";
+import { openLink } from "../lib/ui.ts";
 import { fromBase64 } from "../lib/util.ts";
-
-export interface Heading {
-  id: string;
-  text: string;
-  level: number;
-}
-
-/** The headings of the document on screen, for the outline. */
-export const outline = signal<Heading[]>([]);
-/** Whether the outline is shown beside the document. */
-export const outlineOpen = signal(false);
-
-const IMAGE_TYPES: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  svg: "image/svg+xml",
-  avif: "image/avif",
-};
+import { viewerOf } from "../lib/viewers.ts";
+import { paths, type IconName } from "./iconPaths.ts";
 
 /** A file in a repository is not trusted: its HTML is cleaned before use. */
-function render(text: string): string {
-  const html = marked.parse(text, { gfm: true, async: false }) as string;
-  return DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "form"], FORBID_ATTR: ["style"] });
+export const clean = (html: string): string =>
+  DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "form", "button"], FORBID_ATTR: ["style", "data-tauri-drag-region"] });
+
+const elsewhere = (address: string) => /^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(address);
+
+export function markdown(text: string): string {
+  // Facts about the file at its top, as many tools keep them, are not text.
+  const page = document.createElement("template");
+  page.innerHTML = clean(marked.parse(text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ""), { gfm: true, async: false }) as string);
+  // A picture beside the file is asked from its device, not from where the
+  // app itself was loaded.
+  for (const img of page.content.querySelectorAll("img[src]")) {
+    const src = img.getAttribute("src")!;
+    if (elsewhere(src)) continue;
+    img.removeAttribute("src");
+    img.setAttribute("data-beside", src);
+  }
+  return page.innerHTML;
 }
+
+function decoded(text: string) {
+  try { return decodeURIComponent(text); } catch { return text; }
+}
+
+const drawing = (name: IconName, size: number) =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>]/g, (ch) => (ch === "&" ? "&amp;" : ch === "<" ? "&lt;" : "&gt;"));
 }
 
-async function highlight(block: HTMLElement, name: string): Promise<void> {
-  const description = LanguageDescription.matchLanguageName(languages, name, true);
-  if (!description) return;
-  const support = await description.load();
-  const code = block.textContent ?? "";
-  let html = "";
-  let at = 0;
-  highlightTree(support.language.parser.parse(code), classHighlighter, (from, to, cls) => {
-    html += escapeHtml(code.slice(at, from)) + `<span class="${cls}">${escapeHtml(code.slice(from, to))}</span>`;
-    at = to;
-  });
-  if (block.isConnected) block.innerHTML = html + escapeHtml(code.slice(at));
+async function paint(block: HTMLElement, name: string): Promise<void> {
+  const language = languageNamed(name);
+  if (!language) return;
+  const lines = await highlight(block.textContent ?? "", language);
+  if (block.isConnected) {
+    block.innerHTML = lines.map((line) => line.map((piece) => piece.cls ? `<span class="${piece.cls}">${escapeHtml(piece.text)}</span>` : escapeHtml(piece.text)).join("")).join("\n");
+  }
+}
+
+/** A line of code in its colours, or plain until they are known. */
+export function Line({ text, tokens }: { text: string; tokens?: Token[] }) {
+  return <>{tokens ? tokens.map((piece, i) => <span key={i} class={piece.cls || undefined}>{piece.text}</span>) : text}</>;
+}
+
+/** A block of code by itself. */
+export function Code({ text, language }: { text: string; language: string }) {
+  const [lines, setLines] = useState<Token[][]>();
+  useEffect(() => {
+    let live = true;
+    setLines(undefined);
+    const found = language && languageNamed(language);
+    if (found) void highlight(text, found).then((next) => { if (live) setLines(next); }).catch(() => {});
+    return () => { live = false; };
+  }, [text, language]);
+  return <pre class="code mono">{lines ? lines.map((line, i) => <div key={i}>{line.length ? <Line text="" tokens={line} /> : "\n"}</div>) : text}</pre>;
+}
+
+// What GitHub's alerts look like: a quote that starts with its kind.
+const ALERTS: Record<string, { icon: IconName; color: string; label: () => string }> = {
+  NOTE: { icon: "info", color: "sky", label: () => t("Note", "참고") },
+  TIP: { icon: "circle-check", color: "mint", label: () => t("Tip", "도움말") },
+  IMPORTANT: { icon: "info", color: "lilac", label: () => t("Important", "중요") },
+  WARNING: { icon: "triangle-alert", color: "apricot", label: () => t("Warning", "주의") },
+  CAUTION: { icon: "triangle-alert", color: "del", label: () => t("Caution", "경고") },
+};
+
+function alerts(root: HTMLElement): void {
+  for (const quote of root.querySelectorAll<HTMLElement>("blockquote")) {
+    const first = quote.querySelector("p");
+    const text = first?.firstChild;
+    const kind = text?.nodeType === Node.TEXT_NODE ? /^\[!([A-Z]+)\]\s*/.exec(text.textContent ?? "") : null;
+    const alert = kind && ALERTS[kind[1]!];
+    if (!alert) continue;
+    text!.textContent = text!.textContent!.slice(kind[0].length);
+    if (first!.firstElementChild?.tagName === "BR" && !text!.textContent) first!.firstElementChild.remove();
+    if (!first!.textContent?.trim() && !first!.children.length) first!.remove();
+    quote.className = "alert";
+    quote.setAttribute("role", "note");
+    quote.setAttribute("aria-label", alert.label());
+    quote.title = alert.label();
+    quote.style.setProperty("--tone", `var(--${alert.color})`);
+    quote.insertAdjacentHTML("afterbegin", `<span class="alert-icon">${drawing(alert.icon, 17)}</span>`);
+  }
 }
 
 interface Props {
@@ -66,8 +111,9 @@ interface Props {
 
 export function MarkdownView({ workspace, path, text }: Props) {
   const body = useRef<HTMLDivElement>(null);
-  const html = useMemo(() => render(text), [text]);
+  const html = useMemo(() => markdown(text), [text]);
   const os = workspace.host.os;
+  const key = docKey(workspace.hostId, path);
 
   useEffect(() => {
     const root = body.current;
@@ -83,26 +129,58 @@ export function MarkdownView({ workspace, path, text }: Props) {
       const count = used.get(id) ?? 0;
       used.set(id, count + 1);
       if (count > 0) id += "-" + count;
-      h.id = "md-" + id;
+      h.id = "md-" + encodeURIComponent(key) + "-" + id;
       h.dataset.slug = id;
       const level = Number(h.tagName[1]);
-      if (level <= 3) headings.push({ id: h.id, text: label, level });
+      if (level <= 3) headings.push({ id: h.id, text: label, level, element: h });
     }
-    outline.value = headings;
-
-    for (const code of root.querySelectorAll<HTMLElement>("pre > code[class*='language-']")) {
-      const name = /language-([\w+#-]+)/.exec(code.className)?.[1];
-      if (name) void highlight(code, name).catch(() => {});
+    outlines.value = { ...outlines.peek(), [key]: headings };
+    const scroll = root.parentElement!;
+    restoreScroll(key, scroll, true);
+    const updateHeading = () => {
+      rememberScroll(key, scroll, true);
+      const top = scroll.getBoundingClientRect().top + 55;
+      let heading = headings[0];
+      for (const h of headings) {
+        if (h.element.getBoundingClientRect().top > top) break;
+        heading = h;
+      }
+      if (heading && activeHeading.peek()[key] !== heading.id) {
+        activeHeading.value = { ...activeHeading.peek(), [key]: heading.id };
+      }
+    };
+    updateHeading();
+    scroll.addEventListener("scroll", updateHeading, { passive: true });
+    alerts(root);
+    for (const box of root.querySelectorAll<HTMLInputElement>("li > input[type=checkbox], li > p > input[type=checkbox]")) {
+      box.closest("li")!.classList.add("task-item");
+      box.closest("ul")?.classList.add("task-list");
+    }
+    for (const code of root.querySelectorAll<HTMLElement>("pre > code")) {
+      const name = /language-([\w+#-]+)/.exec(code.className)?.[1] ?? "";
+      const head = document.createElement("div");
+      head.className = "code-head";
+      head.innerHTML = `<span>${escapeHtml(name)}</span><button type="button" class="ib s">${drawing("copy", 14)}</button>`;
+      const copy = head.querySelector("button")!;
+      const label = (text: string) => { copy.title = text; copy.setAttribute("aria-label", text); };
+      label(t("Copy", "복사"));
+      copy.onclick = () => {
+        navigator.clipboard.writeText(code.textContent ?? "").then(() => {
+          copy.innerHTML = drawing("check", 14);
+          label(t("Copied", "복사됨"));
+          window.setTimeout(() => { copy.innerHTML = drawing("copy", 14); label(t("Copy", "복사")); }, 1500);
+        }).catch(report);
+      };
+      code.parentElement!.prepend(head);
+      if (name) void paint(code, name).catch(() => {});
     }
 
     // Pictures kept next to the file come from the daemon, like the file.
-    for (const img of root.querySelectorAll<HTMLImageElement>("img[src]")) {
-      const src = img.getAttribute("src") ?? "";
-      if (/^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(src)) continue;
-      const type = IMAGE_TYPES[src.split(/[?#]/)[0]!.split(".").pop()?.toLowerCase() ?? ""];
-      if (!type) continue;
-      img.removeAttribute("src");
-      const target = join(dirName(path), decodeURIComponent(src.split(/[?#]/)[0]!), os);
+    for (const img of root.querySelectorAll<HTMLImageElement>("img[data-beside]")) {
+      const src = img.dataset.beside!;
+      const type = viewerOf(src.split(/[?#]/)[0]!)?.mime;
+      if (!type?.startsWith("image/")) continue;
+      const target = join(dirName(path), decoded(src.split(/[?#]/)[0]!), os);
       void clientOf(workspace.hostId)
         .request("fs.read", { path: target })
         .then((file) => {
@@ -118,11 +196,14 @@ export function MarkdownView({ workspace, path, text }: Props) {
 
     return () => {
       live = false;
+      scroll.removeEventListener("scroll", updateHeading);
+      const { [key]: _outline, ...remaining } = outlines.peek();
+      const { [key]: _active, ...others } = activeHeading.peek();
+      outlines.value = remaining;
+      activeHeading.value = others;
       urls.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [html]);
-
-  useEffect(() => () => void (outline.value = []), []);
+  }, [html, key]);
 
   // A link must never take the app's own window somewhere else.
   const onClick = (event: MouseEvent) => {
@@ -131,58 +212,21 @@ export function MarkdownView({ workspace, path, text }: Props) {
     event.preventDefault();
     const href = link.getAttribute("href") ?? "";
     if (href.startsWith("#")) {
-      const slug = decodeURIComponent(href.slice(1)).toLowerCase();
+      const slug = decoded(href.slice(1)).toLowerCase();
       const target = [...(body.current?.querySelectorAll<HTMLElement>("[data-slug]") ?? [])].find(
         (h) => h.dataset.slug === slug,
       );
       target?.scrollIntoView({ behavior: "smooth", block: "start" });
     } else if (/^(https?:|mailto:)/i.test(href)) {
-      void openExternal(href);
+      openLink(href);
     } else if (!/^[a-z][a-z0-9+.-]*:/i.test(href) && href) {
-      openFile(workspace, join(dirName(path), decodeURIComponent(href.split(/[?#]/)[0]!), os));
+      openFile(workspace, join(dirName(path), decoded(href.split(/[?#]/)[0]!), os));
     }
   };
 
-  const headings = outline.value;
   return (
-    <div class="md">
-      <div class="md-scroll">
-        <div class="md-body" ref={body} onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
-      </div>
-      {outlineOpen.value && headings.length > 0 && (
-        <nav class="md-outline" aria-label="목차">
-          <span class="md-outline-title">목차</span>
-          {headings.map((h) => (
-            <button
-              key={h.id}
-              class="md-outline-item"
-              style={{ paddingLeft: `${10 + (h.level - 1) * 10}px` }}
-              onClick={() => document.getElementById(h.id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
-            >
-              {h.text}
-            </button>
-          ))}
-        </nav>
-      )}
+    <div class="md scroll" tabIndex={0}>
+      <div class="md-body" ref={body} onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
     </div>
   );
-}
-
-interface Shell {
-  invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
-}
-
-/** Opens a link in the user's browser. Outside the app shell it does nothing. */
-async function openExternal(url: string): Promise<void> {
-  const shell = (window as unknown as { __TAURI_INTERNALS__?: Shell }).__TAURI_INTERNALS__;
-  if (shell) await shell.invoke("plugin:opener|open_url", { url }).catch(() => {});
-  else window.open(url, "_blank", "noopener");
-}
-
-/** Lines, words and characters, for the status bar. */
-export function stats(text: string): string {
-  const lines = text === "" ? 0 : text.split("\n").length;
-  const words = text.split(/\s+/).filter(Boolean).length;
-  const chars = text.replace(/\s/g, "").length;
-  return `${lines}줄 · 단어 ${words} · 글자 ${chars}`;
 }

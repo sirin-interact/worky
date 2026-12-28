@@ -56,6 +56,7 @@ export function parent(path: string, os: HostOS): string | null {
   if (at < 0) return null;
   if (os === "windows") {
     if (/^[A-Za-z]:$/.test(trimmed)) return null;
+    if (/^\\\\[^\\]+\\[^\\]+$/.test(trimmed)) return null;
     const head = trimmed.slice(0, at);
     return /^[A-Za-z]:$/.test(head) ? head + sep : head;
   }
@@ -73,7 +74,8 @@ export function relative(path: string, root: string, os: HostOS): string {
 /** Shortens the home directory to ~ for display. */
 export function tilde(path: string, home: string, os: HostOS): string {
   if (home && isWithin(path, home, os)) {
-    return "~" + path.slice(trimEnd(home).length).replace(/\\/g, "/");
+    const rest = relative(path, home, os);
+    return rest ? "~/" + rest : "~";
   }
   return path;
 }

@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { compare, editedLines, readPatch, signOf, type Hunk } from "./patch.ts";
+
+const show = (hunks: Hunk[]) => hunks.map((h) => h.rows.map((r) => (signOf(r) || " ") + r.text));
+
+test("a patch becomes rows with the numbers of both sides", () => {
+  const hunks = readPatch([
+    "diff --git a/x.ts b/x.ts", "index 1..2 100644", "--- a/x.ts", "+++ b/x.ts",
+    "@@ -10,3 +10,4 @@ private retry()", " a", "-b", "+c", "+d", " e", "\\ No newline at end of file",
+    "@@ -40 +41 @@", "-one", "+two", "",
+  ].join("\n"));
+  assert.equal(hunks.length, 2);
+  assert.equal(hunks[0]!.title, "private retry()");
+  assert.deepEqual(hunks[0]!.rows, [
+    { before: 10, after: 10, text: "a" }, { before: 11, text: "b" }, { after: 11, text: "c" }, { after: 12, text: "d" }, { before: 12, after: 13, text: "e" },
+  ]);
+  assert.deepEqual(hunks[1]!.rows, [{ before: 40, text: "one" }, { after: 41, text: "two" }]);
+});
+
+test("lines that look like headers are read as text", () => {
+  const [hunk] = readPatch("--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- old comment\n+++ new\n @@ -1 +1 @@\r\n");
+  assert.deepEqual(hunk!.rows.map((r) => r.text), ["-- old comment", "++ new", "@@ -1 +1 @@"]);
+  assert.deepEqual(readPatch(""), []);
+  assert.deepEqual(readPatch("Binary files a/x and b/x differ\n"), []);
+});
+
+test("two texts are compared line by line", () => {
+  assert.deepEqual(compare("a\nb\nc", "a\nb\nc"), []);
+  assert.deepEqual(show(compare("a\nb\nc\nd", "a\nx\nc\nd\ne", 1)), [[" a", "−b", "+x", " c", " d", "+e"]]);
+  assert.deepEqual(show(compare("", "new")), [["−", "+new"]]);
+  const long = Array.from({ length: 30 }, (_, i) => String(i));
+  const changed = long.map((line, i) => (i === 2 ? "two" : i === 25 ? "x" : line));
+  const hunks = compare(long.join("\n"), changed.join("\n"));
+  assert.equal(hunks.length, 2);
+  assert.deepEqual(hunks[1]!.rows[0], { before: 23, after: 23, text: "22" });
+});
+
+test("a comparison rebuilds both texts, whatever the edits", () => {
+  let seed = 7;
+  const next = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  for (let round = 0; round < 300; round++) {
+    const a = Array.from({ length: next(12) }, () => "abc"[next(3)]!);
+    const b = Array.from({ length: next(12) }, () => "abc"[next(3)]!);
+    const rows = compare(a.join("\n"), b.join("\n"), 1000).flatMap((h) => h.rows);
+    if (!rows.length) { assert.equal(a.join("\n"), b.join("\n")); continue; }
+    assert.equal(rows.filter((r) => r.before !== undefined).map((r) => r.text).join("\n"), a.join("\n"));
+    assert.equal(rows.filter((r) => r.after !== undefined).map((r) => r.text).join("\n"), b.join("\n"));
+    rows.filter((r) => r.before !== undefined).forEach((r, i) => assert.equal(r.before, i + 1));
+    rows.filter((r) => r.after !== undefined).forEach((r, i) => assert.equal(r.after, i + 1));
+  }
+});
+
+test("the edge of the editor shows added lines and where some are gone", () => {
+  const edited = (from: string, to: string) => editedLines(compare(from, to));
+  assert.deepEqual(edited("a\nb\nc", "a\nx\ny\nc"), { added: [2, 3], removed: [] });
+  assert.deepEqual(edited("a\nb\nc", "a\nc"), { added: [], removed: [2] });
+  assert.deepEqual(edited("a\nb", "a"), { added: [], removed: [2] });
+  assert.deepEqual(edited("a", "a"), { added: [], removed: [] });
+});

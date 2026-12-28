@@ -6,8 +6,11 @@ import { signal } from "@preact/signals";
 import { MAX_FILE_CHUNK } from "@worky/protocol";
 
 import { RequestError } from "./daemon.ts";
-import { clientOf, report } from "./store.ts";
-import { errorText, fromBase64, toBase64 } from "./util.ts";
+import { many, t } from "./i18n.ts";
+import { prefs } from "./preferences.ts";
+import { clientOf, dialog, report, say } from "./store.ts";
+import { fromBase64, toBase64 } from "./util.ts";
+import { messageFor } from "./validation.ts";
 
 /** A larger file is not opened: it would not be pleasant to edit here. */
 const MAX_OPEN = 4 * 1024 * 1024;
@@ -26,6 +29,7 @@ export interface Doc {
   dirty: boolean;
   /** The file changed on disk while there were unsaved edits. */
   conflict: boolean;
+  missing?: boolean;
   /** Goes up whenever the text read from disk is replaced. */
   revision: number;
 }
@@ -36,10 +40,30 @@ interface Contents {
   state: EditorState | null;
   crlf: boolean;
   bom: boolean;
+  scroll?: { top: number; left: number };
+  previewTop?: number;
 }
 
 export const docs = signal<Record<string, Doc>>({});
 const contents = new Map<string, Contents>();
+const autosaves = new Map<string, number>();
+const saving = new Map<string, Promise<void>>();
+const recheck = new Set<string>();
+
+function cancelAutoSave(key: string) {
+  window.clearTimeout(autosaves.get(key));
+  autosaves.delete(key);
+}
+
+function scheduleSave(key: string) {
+  cancelAutoSave(key);
+  if (!prefs.peek().autoSave) return;
+  autosaves.set(key, window.setTimeout(() => {
+    autosaves.delete(key);
+    const doc = docs.peek()[key];
+    if (prefs.peek().autoSave && doc?.dirty && !doc.conflict) void saveDoc(key);
+  }, 1000));
+}
 /** Lines to show once a file has been opened, counted from 1. */
 const reveals = new Map<string, number>();
 
@@ -59,7 +83,7 @@ interface Whole {
 }
 
 /** Reads a whole file, piece by piece, as it was at one moment. */
-async function read(hostId: string, path: string): Promise<Whole | "large"> {
+export async function readFile(hostId: string, path: string, most = MAX_OPEN, progress?: (part: number) => void): Promise<Whole | "large"> {
   const client = clientOf(hostId);
   for (let attempt = 0; ; attempt++) {
     const parts: Uint8Array[] = [];
@@ -69,7 +93,7 @@ async function read(hostId: string, path: string): Promise<Whole | "large"> {
     let moved = false;
     for (;;) {
       const piece = await client.request("fs.read", { path, offset, length: MAX_FILE_CHUNK });
-      if (piece.size > MAX_OPEN) return "large";
+      if (piece.size > most) return "large";
       // Another version means the file changed between two pieces, and
       // what was read so far belongs to a file that no longer exists.
       if (parts.length > 0 && piece.version !== version) {
@@ -81,6 +105,7 @@ async function read(hostId: string, path: string): Promise<Whole | "large"> {
       const bytes = fromBase64(piece.data);
       parts.push(bytes);
       offset += bytes.length;
+      if (size) progress?.(offset / size);
       if (offset >= size || bytes.length === 0) break;
     }
     if (moved && attempt < 4) continue;
@@ -95,10 +120,18 @@ async function read(hostId: string, path: string): Promise<Whole | "large"> {
 }
 
 async function loadInto(key: string, hostId: string, path: string): Promise<void> {
+  const before = docs.peek()[key];
+  const previousText = before?.dirty ? currentText(key) : undefined;
   try {
-    const file = await read(hostId, path);
-    if (!docs.value[key]) return; // closed while loading
+    const file = await readFile(hostId, path);
+    const latest = docs.peek()[key];
+    if (!latest || latest.revision !== before?.revision) return;
+    if (latest.dirty && (latest !== before || currentText(key) !== previousText)) {
+      patch(key, { conflict: true });
+      return;
+    }
     if (file === "large") {
+      if (latest.dirty) return report(t("The file on disk is now too large to open. Your edits are kept.", "디스크의 파일이 너무 커져서 열 수 없습니다. 편집 내용은 유지됩니다."));
       patch(key, { status: "ready", unreadable: "large" });
       return;
     }
@@ -107,6 +140,7 @@ async function loadInto(key: string, hostId: string, path: string): Promise<void
       if (file.bytes.subarray(0, 8000).includes(0)) throw new Error("binary");
       text = new TextDecoder("utf-8", { fatal: true }).decode(file.bytes);
     } catch {
+      if (latest.dirty) return report(t("The file on disk is no longer text. Your edits are kept.", "디스크의 파일이 더 이상 텍스트가 아닙니다. 편집 내용은 유지됩니다."));
       patch(key, { status: "ready", unreadable: "binary", size: file.size, version: file.version });
       return;
     }
@@ -121,10 +155,12 @@ async function loadInto(key: string, hostId: string, path: string): Promise<void
       version: file.version,
       dirty: false,
       conflict: false,
+      missing: false,
       revision: (docs.value[key]?.revision ?? 0) + 1,
     });
   } catch (error) {
-    patch(key, { status: "error", error: errorText(error) });
+    if (docs.peek()[key]?.status === "ready") { report(error); return; }
+    patch(key, { status: "error", error: messageFor(error) });
   }
 }
 
@@ -146,6 +182,7 @@ export function openDoc(hostId: string, path: string): string {
 }
 
 export function closeDoc(key: string): void {
+  cancelAutoSave(key);
   if (!docs.value[key]) return;
   const { [key]: _, ...rest } = docs.value;
   docs.value = rest;
@@ -164,6 +201,19 @@ export function currentText(key: string): string {
   return c ? (c.state ? c.state.sliceDoc() : c.saved) : "";
 }
 
+export function rememberScroll(key: string, element: HTMLElement, preview = false): void {
+  const c = contents.get(key);
+  if (!c) return;
+  if (preview) c.previewTop = element.scrollTop;
+  else c.scroll = { top: element.scrollTop, left: element.scrollLeft };
+}
+
+export function restoreScroll(key: string, element: HTMLElement, preview = false): void {
+  const c = contents.get(key);
+  if (preview) element.scrollTop = c?.previewTop ?? 0;
+  else if (c?.scroll) element.scrollTo(c.scroll.left, c.scroll.top);
+}
+
 export function keptState(key: string): EditorState | null {
   return contents.get(key)?.state ?? null;
 }
@@ -171,9 +221,11 @@ export function keptState(key: string): EditorState | null {
 export function keepState(key: string, state: EditorState): void {
   const c = contents.get(key);
   if (!c) return;
+  const edited = c.state?.doc !== state.doc;
   c.state = state;
   const dirty = state.sliceDoc() !== c.saved;
   if (docs.value[key] && docs.value[key]!.dirty !== dirty) patch(key, { dirty });
+  if (edited && dirty) scheduleSave(key);
 }
 
 export function reveal(key: string, line: number): void {
@@ -193,39 +245,89 @@ export const revealed = signal(0);
 /** Goes up after every save, for views that show what is on disk. */
 export const saved = signal(0);
 
-export async function saveDoc(key: string): Promise<void> {
+export function unsavedKeys() {
+  return Object.values(docs.peek()).filter((doc) => doc.dirty).map((doc) => doc.key);
+}
+
+export function confirmSave(keys: string[], quit = false): Promise<boolean> {
+  if (!keys.length) return Promise.resolve(true);
+  if (dialog.peek()) return Promise.resolve(false);
+  return new Promise((resolve) => { dialog.value = { kind: "save-changes", keys, quit, resolve }; });
+}
+
+// Let a single connection finish each write. A conflict or lost connection
+// keeps that tab dirty and must never count as a successful save on close.
+export async function saveAll(keys = unsavedKeys(), announce = true): Promise<string[]> {
+  for (const key of keys) {
+    const doc = docs.peek()[key];
+    if (doc?.dirty && !doc.conflict) await saveDoc(key);
+  }
+  const pending = keys.filter((key) => docs.peek()[key]?.dirty);
+  if (announce && pending.length) {
+    report(many(pending.length, "file couldn't be saved.", "files couldn't be saved.", "파일 #개를 저장하지 못했습니다."));
+  } else if (announce && keys.length) say(many(keys.length, "file saved", "files saved", "파일 #개를 저장했습니다"));
+  return pending;
+}
+
+export async function saveDoc(key: string, overwrite = false): Promise<void> {
+  cancelAutoSave(key);
+  const previous = saving.get(key);
+  if (previous) {
+    await previous;
+    if (docs.peek()[key]?.dirty && !docs.peek()[key]?.conflict) return saveDoc(key, overwrite);
+    return;
+  }
+  const work = persistDoc(key, overwrite).finally(() => {
+    saving.delete(key);
+    if (recheck.delete(key)) void checkDoc(key);
+  });
+  saving.set(key, work);
+  await work;
+}
+
+async function persistDoc(key: string, overwrite: boolean): Promise<void> {
   const doc = docs.value[key];
   const c = contents.get(key);
-  if (!doc || !c || doc.status !== "ready" || doc.unreadable) return;
+  if (!doc || !c || doc.status !== "ready" || doc.unreadable || (!doc.dirty && !(doc.missing && overwrite))) return;
+  if (doc.conflict && !overwrite) {
+    report(new Error(t("The file changed on disk. Choose which version to keep above the editor.", "디스크의 파일이 변경되었습니다. 편집기 위에서 남길 버전을 고르세요.")));
+    return;
+  }
   const text = currentText(key);
   const bytes = new TextEncoder().encode((c.bom ? "﻿" : "") + (c.crlf ? text.replace(/\n/g, "\r\n") : text));
-  const client = clientOf(doc.hostId);
   try {
-    // The first piece replaces the file, but only if it is still the one
-    // that was read. The rest is added to the end, each piece only if the
-    // one before it is still the last thing written.
-    let expect: string | undefined = doc.conflict || doc.version === "" ? undefined : doc.version;
+    const client = clientOf(doc.hostId);
+    if (bytes.length > MAX_OPEN) throw Error(t("The file is over the 4 MB limit for editing.", "편집할 수 있는 크기(4MB)를 넘었습니다."));
+    const expect = doc.conflict || doc.version === "" ? undefined : doc.version;
     let result = { size: 0, version: "" };
-    for (let at = 0; at === 0 || at < bytes.length; at += MAX_FILE_CHUNK) {
-      result = await client.request("fs.write", {
-        path: doc.path,
-        data: toBase64(bytes.subarray(at, at + MAX_FILE_CHUNK)),
-        ...(expect === undefined ? {} : { expect }),
-        ...(at > 0 ? { append: true } : {}),
-      });
-      expect = result.version;
+    if (bytes.length > MAX_FILE_CHUNK) {
+      if (!client.hello?.capabilities?.includes("fs.save")) {
+        throw Error(t("Update workyd on this device to save large files.", "큰 파일을 저장하려면 이 기기의 workyd를 업데이트하세요."));
+      }
+      const upload = crypto.randomUUID();
+      for (let offset = 0; offset < bytes.length; offset += MAX_FILE_CHUNK) {
+        const data = toBase64(bytes.subarray(offset, offset + MAX_FILE_CHUNK));
+        result = await client.request("fs.save", { path: doc.path, upload, data, offset, size: bytes.length, expect,
+          ...(doc.missing ? { exclusive: true } : {}) });
+      }
+    } else {
+      result = await client.request("fs.write", { path: doc.path, data: toBase64(bytes), expect,
+        ...(doc.missing ? { exclusive: true } : {}) });
     }
+    if (!result.version || result.size !== bytes.length) throw Error(t("The save couldn't be confirmed.", "파일이 저장되었는지 확인하지 못했습니다."));
+    if (contents.get(key) !== c) return;
     c.saved = text;
     patch(key, {
       version: result.version,
       size: result.size,
+      missing: false,
       conflict: false,
       dirty: currentText(key) !== text,
     });
     saved.value++;
   } catch (error) {
-    if (error instanceof RequestError && (error.code === "conflict" || error.code === "not_found")) {
-      patch(key, { conflict: true });
+    if (error instanceof RequestError && ["conflict", "not_found", "already_exists"].includes(error.code)) {
+      patch(key, { conflict: true, missing: error.code === "not_found" });
       return;
     }
     report(error);
@@ -244,15 +346,20 @@ export async function reloadDoc(key: string): Promise<void> {
  * so a file with no unsaved edits simply follows the disk.
  */
 export async function checkDoc(key: string): Promise<void> {
+  if (saving.has(key)) { recheck.add(key); return; }
   const doc = docs.value[key];
   if (!doc || doc.status !== "ready" || doc.unreadable === "large") return;
   try {
     const stat = await clientOf(doc.hostId).request("fs.stat", { path: doc.path });
     const now = docs.value[key];
-    if (!now || stat.version === now.version) return;
+    if (saving.has(key)) { recheck.add(key); return; }
+    if (!now) return;
+    if (now.missing) patch(key, { missing: false, conflict: stat.version !== now.version });
+    if (stat.version === now.version) return;
     if (now.dirty) patch(key, { conflict: true });
     else await loadInto(key, doc.hostId, doc.path);
-  } catch {
-    // Deleted or unreachable. The tab keeps what it has.
+  } catch (error) {
+    // Keep the buffer when a file disappears. Never recreate it implicitly.
+    if (error instanceof RequestError && error.code === "not_found" && docs.peek()[key]) patch(key, { conflict: true, missing: true });
   }
 }

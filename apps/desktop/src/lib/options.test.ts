@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { abilities, argumentsFor, describeOptions, fit } from "./options.ts";
+import { joinCommand, splitCommand } from "./util.ts";
+
+const known = { codex: [
+  { id: "gpt-a", name: "GPT-A", efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"], fast: true },
+  { id: "gpt-b", name: "GPT-B", efforts: ["low", "medium", "high"], fast: false },
+] };
+
+test("nothing picked passes nothing", () => {
+  for (const agent of ["claude", "codex", "gemini", "shell"]) assert.deepEqual(argumentsFor(agent, {}), []);
+});
+
+test("each agent is told in its own words", () => {
+  assert.deepEqual(argumentsFor("claude", { model: "opus", effort: "high" }), ["--model", "opus", "--effort", "high"]);
+  assert.deepEqual(argumentsFor("claude", { effort: "low", ultracode: true, fast: true }), ["--effort", "ultracode", "--settings", '{"fastMode":true}']);
+  assert.deepEqual(argumentsFor("codex", { model: "gpt-a", effort: "ultra", fast: true }), ["-m", "gpt-a", "-c", "model_reasoning_effort=ultra", "-c", "service_tier=fast"]);
+  assert.deepEqual(argumentsFor("gemini", { model: "pro", effort: "high", fast: true }), ["--model", "pro"]);
+});
+
+test("a model that can do less lowers what was picked", () => {
+  const able = abilities("codex", known, "gpt-b");
+  const { options, lowered } = fit({ model: "gpt-b", effort: "ultra", fast: true, ultracode: true }, able);
+  assert.deepEqual(options, { model: "gpt-b", effort: "high" });
+  assert.deepEqual(lowered, { from: "ultra", to: "high" });
+  assert.equal(fit({ effort: "high" }, able).lowered, undefined);
+  assert.deepEqual(fit({ effort: "high" }, abilities("gemini")).options, {});
+});
+
+test("an unknown model gets the steps every model has", () => {
+  assert.equal(abilities("codex", known, "typed-by-hand").efforts.length, 5);
+  assert.equal(abilities("codex", undefined).models.length, 0);
+  assert.equal(abilities("claude", known, "sonnet").fast, false);
+});
+
+test("a command survives being shown and read again", () => {
+  for (const args of [["claude", "--settings", '{"fastMode":true}'], ["C:\\Program Files\\x.exe", "a b", "it's"], ["", "x"]]) {
+    assert.deepEqual(splitCommand(joinCommand(args)), args);
+  }
+});
+
+test("options in a few words", () => {
+  assert.equal(describeOptions({ model: "gpt-a", effort: "high", fast: true }, known.codex), "GPT-A · high · fast");
+  assert.equal(describeOptions({}, []), "");
+});

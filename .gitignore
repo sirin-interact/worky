@@ -12,3 +12,5 @@ dist/
 # Rust and Tauri
 target/
 /apps/desktop/src-tauri/gen/schemas/
+/apps/desktop/src-tauri/binaries/
+/apps/desktop/tests/__pycache__/

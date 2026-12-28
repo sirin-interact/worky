@@ -21,10 +21,10 @@ export type ConnectionState = "connecting" | "open" | "closed" | "failed";
 
 /** A request the daemon refused, or one that never got an answer. */
 export class RequestError extends Error {
-  readonly code: ErrorCode | "disconnected";
+  readonly code: ErrorCode | "disconnected" | "timeout";
   readonly data: unknown;
 
-  constructor(code: ErrorCode | "disconnected", message: string, data?: unknown) {
+  constructor(code: ErrorCode | "disconnected" | "timeout", message: string, data?: unknown) {
     super(message);
     this.name = "RequestError";
     this.code = code;
@@ -35,6 +35,7 @@ export class RequestError extends Error {
 type FrameHandler = (frame: Frame) => void;
 
 interface Pending {
+  timer: number;
   resolve: (result: unknown) => void;
   reject: (error: RequestError) => void;
   /** Runs before any later message is looked at. */
@@ -48,7 +49,7 @@ export interface DaemonOptions {
   onEvent: (message: EventMessage) => void;
 }
 
-const CLIENT = { name: "worky-desktop", version: "0.1.0" };
+const CLIENT = { name: "worky-desktop", version: "0.2.0" };
 const CLOSE_UNAUTHORIZED = 4401;
 const RETRY_MIN = 500;
 const RETRY_MAX = 8000;
@@ -66,6 +67,7 @@ export class DaemonClient {
   private channels = new Map<number, FrameHandler>();
   private retry = RETRY_MIN;
   private timer: number | undefined;
+  private handshake: number | undefined;
   private stopped = false;
   private readonly options: DaemonOptions;
 
@@ -84,7 +86,19 @@ export class DaemonClient {
     window.clearTimeout(this.timer);
     this.ws?.close();
     this.ws = null;
+    this.reset();
     this.setState("closed", "");
+  }
+
+  private reset(): void {
+    window.clearTimeout(this.handshake);
+    this.hello = null;
+    this.channels.clear();
+    for (const waiting of this.pending.values()) {
+      window.clearTimeout(waiting.timer);
+      waiting.reject(new RequestError("disconnected", "the connection was lost"));
+    }
+    this.pending.clear();
   }
 
   private setState(state: ConnectionState, detail: string): void {
@@ -105,13 +119,26 @@ export class DaemonClient {
     ws.binaryType = "arraybuffer";
     this.ws = ws;
 
+    this.handshake = window.setTimeout(() => {
+      if (this.ws === ws && this.state !== "open") ws.close();
+    }, 12000);
     ws.onopen = () => {
+      if (this.ws !== ws) return;
       this.send("hello", {
         protocol: { min: MIN_PROTOCOL_VERSION, max: PROTOCOL_VERSION },
         token: this.options.token,
         client: CLIENT,
       }).then(
         (hello) => {
+          if (this.ws !== ws) return;
+          window.clearTimeout(this.handshake);
+          if (!hello?.clientId || hello.daemon?.name !== "workyd" || !hello.host?.os ||
+              hello.protocol < MIN_PROTOCOL_VERSION || hello.protocol > PROTOCOL_VERSION) {
+            this.stopped = true;
+            this.setState("failed", "unsupported_protocol");
+            ws.close();
+            return;
+          }
           this.hello = hello;
           this.retry = RETRY_MIN;
           this.setState("open", "");
@@ -119,10 +146,12 @@ export class DaemonClient {
         (error: RequestError) => {
           // Trying again with the same token or the same versions changes
           // nothing, so these two stop the reconnecting.
+          if (this.ws !== ws) return;
           if (error.code === "unauthorized" || error.code === "unsupported_protocol") {
             this.stopped = true;
             this.setState("failed", error.code);
           }
+          ws.close();
         },
       );
     };
@@ -145,12 +174,7 @@ export class DaemonClient {
     ws.onclose = (event) => {
       if (this.ws !== ws) return;
       this.ws = null;
-      this.hello = null;
-      this.channels.clear();
-      for (const waiting of this.pending.values()) {
-        waiting.reject(new RequestError("disconnected", "the connection was lost"));
-      }
-      this.pending.clear();
+      this.reset();
 
       if (event.code === CLOSE_UNAUTHORIZED) {
         this.stopped = true;
@@ -162,6 +186,7 @@ export class DaemonClient {
         return;
       }
       this.setState("closed", event.reason);
+      if (this.stopped) return;
       this.timer = window.setTimeout(() => this.open(), this.retry);
       this.retry = Math.min(this.retry * 2, RETRY_MAX);
     };
@@ -182,6 +207,7 @@ export class DaemonClient {
     const waiting = this.pending.get(message.id);
     if (!waiting) return;
     this.pending.delete(message.id);
+    window.clearTimeout(waiting.timer);
     if (message.error) {
       waiting.reject(new RequestError(message.error.code, message.error.message, message.error.data));
       return;
@@ -202,12 +228,31 @@ export class DaemonClient {
         return;
       }
       const id = this.nextId++;
+      // Keep the client deadline above the corresponding Git process
+      // limit, including the two minutes allowed for commit hooks.
+      const checkout = method === "worktree.create" || method === "worktree.remove" ||
+        method === "project.clone" || method === "git.sync";
+      const deadline = checkout ? 16 * 60_000 : method === "git.commit" ? 3 * 60_000 : 90_000;
+      const timer = window.setTimeout(() => {
+        if (!this.pending.delete(id)) return;
+        reject(new RequestError("timeout", "the host did not reply"));
+        // Do not automatically replay a timed-out write. Reconnect to
+        // refresh the project list and release any late terminal attaches.
+        if (this.ws === ws) ws.close();
+      }, deadline);
       this.pending.set(id, {
+        timer,
         resolve: resolve as (result: unknown) => void,
         reject,
         first: first as ((result: unknown) => void) | undefined,
       });
-      ws.send(JSON.stringify(params === undefined ? { id, method } : { id, method, params }));
+      try {
+        ws.send(JSON.stringify(params === undefined ? { id, method } : { id, method, params }));
+      } catch (error) {
+        window.clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error);
+      }
     });
   }
 

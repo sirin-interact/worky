@@ -3,7 +3,8 @@ import { test } from "node:test";
 
 import type { Session } from "@worky/protocol";
 
-import { agentOf, isShell, modelOf, statusOf, titleOf, worst } from "./agents.ts";
+import { agentOf, isShell, labelOf, modelName, modelOf, statusOf, titleOf, worst } from "./agents.ts";
+import { setLang } from "./i18n.ts";
 
 function session(change: Partial<Session>): Session {
   return {
@@ -57,10 +58,18 @@ test("the model an agent reports is newer than its command line", () => {
   assert.equal(modelOf(session({ command: ["claude", "--model", "old"], model: "new" })), "new");
 });
 
+test("a model is called what people call it", () => {
+  const names = ["claude-fable-5-2", "claude-opus-5-6-20261001", "gpt-6.3-astra", "gemini-3-pro", "opus", "o9", "local/qwen-3"];
+  assert.deepEqual(names.map((id) => modelName(id)), ["Fable 5.2", "Opus 5.6", "GPT-6.3-Astra", "Gemini 3 Pro", "opus", "o9", "local/qwen-3"]);
+  assert.equal(modelName("gpt-6.3-astra", [{ id: "gpt-6.3-astra", name: "Astra" }]), "Astra");
+});
+
 test("a title loses the symbol an agent animates in front of it", () => {
   assert.equal(titleOf(session({ title: "✳ 로그인 리다이렉트 수정" })), "로그인 리다이렉트 수정");
   assert.equal(titleOf(session({ title: "⠂ Fix the login redirect" })), "Fix the login redirect");
   assert.equal(titleOf(session({ title: "" })), "claude");
+  assert.equal(titleOf(session({ title: "C:\\Program Files\\claude.exe" })), "claude");
+  assert.equal(titleOf(session({ title: "/usr/local/bin/claude" })), "claude");
   // A shell's title is its own path, which says nothing.
   assert.equal(titleOf(session({ command: ["pwsh"], name: "pwsh", title: "C:\\pwsh.exe" })), "pwsh");
 });
@@ -96,4 +105,14 @@ test("the state that needs the user most wins", () => {
   assert.equal(worst([]), "idle");
   assert.equal(worst(["idle", "done", "run"]), "run");
   assert.equal(worst(["run", "wait", "done"]), "wait");
+});
+
+test("a tab says what its session is about", () => {
+  setLang("en");
+  assert.equal(labelOf(session({ command: ["claude"], name: "claude", title: "✳ Fix the build" })), "Fix the build");
+  assert.equal(labelOf(session({ command: ["claude"], name: "claude" })), "Claude Code");
+  assert.equal(labelOf(session({ command: ["claude"], name: "mine", title: "✳ Fix the build" })), "mine");
+  assert.equal(labelOf(session({ command: ["C:\\x\\powershell.exe"], name: "powershell", title: "C:\\x" })), "PowerShell");
+  assert.equal(labelOf(session({ command: ["cmd.exe"], name: "cmd" })), "Command Prompt");
+  assert.equal(labelOf(session({ command: ["htop"], name: "htop" })), "htop");
 });
