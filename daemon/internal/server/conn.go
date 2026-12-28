@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/sirin-interact/worky/daemon/internal/auth"
+	"github.com/sirin-interact/worky/daemon/internal/files"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/session"
 )
@@ -43,10 +45,11 @@ type outgoing struct {
 
 // conn is one client connection.
 type conn struct {
-	srv    *server
-	ws     *websocket.Conn
-	ctx    context.Context
-	cancel context.CancelFunc
+	uploads files.Uploads
+	srv     *server
+	ws      *websocket.Conn
+	ctx     context.Context
+	cancel  context.CancelFunc
 
 	remote    string // where the client is, for the log
 	clientID  string
@@ -187,14 +190,15 @@ func (c *conn) handshake() bool {
 	c.clientID = session.NewClientID()
 	hostname, _ := os.Hostname()
 	result := protocol.HelloResult{
-		Protocol:   version,
-		ClientID:   c.clientID,
-		Daemon:     protocol.Program{Name: "workyd", Version: c.srv.Version},
-		Host:       protocol.Host{Hostname: hostname, OS: protocol.HostOS(runtime.GOOS)},
-		TaskAgents: session.TaskAgents(),
+		Protocol:     version,
+		ClientID:     c.clientID,
+		Daemon:       protocol.Program{Name: "workyd", Version: c.srv.Version},
+		Host:         protocol.Host{Hostname: hostname, OS: protocol.HostOS(runtime.GOOS)},
+		Capabilities: slices.Clone(protocol.DesktopMethods),
+		TaskAgents:   session.TaskAgents(),
 	}
 	if runs := c.srv.Runs; runs != nil {
-		result.Capabilities = []string{protocol.OrchestrationV1}
+		result.Capabilities = append(result.Capabilities, protocol.OrchestrationV1)
 		result.StoreID = runs.StoreID()
 		result.RunSlots = runs.Capacity()
 	}

@@ -4,6 +4,7 @@ package session
 
 import (
 	"os"
+	"os/exec"
 	"syscall"
 	"time"
 )
@@ -14,6 +15,10 @@ const drainQuiet = time.Second
 
 // seesEnd says that reading ends when nobody uses the terminal any more.
 const seesEnd = true
+
+func settingsArgument(path string) string { return path }
+
+func hideBackgroundWindow(_ *exec.Cmd) {}
 
 // sysProcAttr makes the child the leader of a new session with the PTY as its
 // controlling terminal, so job control and signals from the keyboard work.

@@ -83,6 +83,15 @@ var methods = map[string][2]any{
 	p.MethodRunEvents:             {query("runId afterSeq"), p.RunEventsResult{}},
 	p.MethodCommandGet:            {query("commandId"), p.RunReceipt{}},
 	p.MethodAttemptGet:            {query("runId attemptId"), p.Attempt{}},
+	p.MethodFsSave:                {p.FsSaveParams{}, p.FsWriteResult{}},
+	p.MethodHostInfo:              {none{}, p.HostInfo{}},
+	p.MethodProjectInspect:        {p.ProjectAddParams{}, p.Repository{}},
+	p.MethodProjectInit:           {p.ProjectInitParams{}, p.ProjectResult{}},
+	p.MethodProjectClone:          {p.ProjectCloneParams{}, p.ProjectResult{}},
+	p.MethodGitRemote:             {p.GitRemoteParams{}, p.GitRemote{}},
+	p.MethodGitRemoteAdd:          {p.GitRemoteAddParams{}, none{}},
+	p.MethodGitSync:               {p.GitSyncParams{}, p.GitSyncResult{}},
+	p.MethodUsageCodex:            {none{}, p.RateLimits{}},
 }
 
 // Each run method accepts a subset of the shared command or query envelope.
@@ -233,7 +242,7 @@ func (d describer) shape(t reflect.Type) any {
 		return map[string]any{"oneOf": values}
 	case reflect.Bool:
 		return "boolean"
-	case reflect.Int, reflect.Int64, reflect.Uint32, reflect.Uint64:
+	case reflect.Int, reflect.Int64, reflect.Uint32, reflect.Uint64, reflect.Float64:
 		return "number"
 	case reflect.Pointer:
 		return map[string]any{"nullable": d.shape(t.Elem())}

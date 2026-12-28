@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -271,5 +272,28 @@ func TestReceiptAndUncertainLaunch(t *testing.T) {
 		if ev.Seq != int64(i+3) {
 			t.Fatal("gap")
 		}
+	}
+}
+
+func TestBusyOnlyWhileSomethingRunsByItself(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	m := &Manager{ctx: ctx, runs: map[string]*protocol.Run{}}
+	busy := func(states ...protocol.TaskStatus) bool {
+		r := &protocol.Run{}
+		for _, state := range states {
+			r.Tasks = append(r.Tasks, protocol.RunTask{Status: state})
+		}
+		m.runs["r_1"] = r
+		return m.Busy()
+	}
+	if m.Busy() || busy() || busy("blocked", "awaiting_approval", "unknown", "failed", "passed") {
+		t.Fatal("busy with nothing that goes on by itself")
+	}
+	if !busy("awaiting_approval", "ready") || !busy("verifying") || !busy("stopping") {
+		t.Fatal("not busy with work left")
+	}
+	cancel()
+	if m.Busy() {
+		t.Fatal("busy after dispatch has ended")
 	}
 }

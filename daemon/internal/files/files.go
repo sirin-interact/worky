@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
@@ -197,6 +199,21 @@ func Write(params protocol.FsWriteParams) (protocol.FsWriteResult, *protocol.Err
 		return protocol.FsWriteResult{}, protocol.Errorf(protocol.ErrInvalidRequest,
 			"%d bytes is more than one call carries", len(params.Data))
 	}
+	return write(path, params)
+}
+
+// A bounded set of locks serializes competing writes to the same path
+// across connections. A version check must protect the write it authorizes.
+var writeLocks [64]sync.Mutex
+var writeSeed = maphash.MakeSeed()
+
+// write is also used once a complete editor upload is available. Keep the
+// version check next to the actual write, not the first network packet.
+func write(path string, params protocol.FsWriteParams) (protocol.FsWriteResult, *protocol.Error) {
+	key := maphash.String(writeSeed, strings.ToLower(path))
+	lock := &writeLocks[key%uint64(len(writeLocks))]
+	lock.Lock()
+	defer lock.Unlock()
 	if params.Exclusive && (params.Append || params.Expect != nil) {
 		return protocol.FsWriteResult{}, protocol.Errorf(protocol.ErrInvalidRequest,
 			"exclusive goes with neither append nor expect")
@@ -214,14 +231,15 @@ func Write(params protocol.FsWriteParams) (protocol.FsWriteResult, *protocol.Err
 
 	// Written into the file that is there, so its permissions, its links and
 	// whatever watches it stay as they are.
-	flags := os.O_WRONLY | os.O_CREATE
+	flags := os.O_WRONLY
+	if params.Expect == nil {
+		flags |= os.O_CREATE
+	}
 	switch {
 	case params.Exclusive:
 		flags |= os.O_EXCL
 	case params.Append:
 		flags |= os.O_APPEND
-	default:
-		flags |= os.O_TRUNC
 	}
 	// Looked at before it is opened, as in List.
 	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
@@ -234,7 +252,23 @@ func Write(params protocol.FsWriteParams) (protocol.FsWriteResult, *protocol.Err
 	if err != nil {
 		return protocol.FsWriteResult{}, Error(err)
 	}
+	// A separate editor can swap the file between Stat and OpenFile. Check
+	// the opened handle as well, before changing any of its contents.
+	if params.Expect != nil {
+		info, statErr := file.Stat()
+		if statErr != nil {
+			_ = file.Close()
+			return protocol.FsWriteResult{}, Error(statErr)
+		}
+		if version(info) != *params.Expect {
+			_ = file.Close()
+			return protocol.FsWriteResult{}, protocol.Errorf(protocol.ErrConflict, "%q changed while opening", path)
+		}
+	}
 	_, err = file.Write(params.Data)
+	if err == nil && !params.Append && !params.Exclusive {
+		err = file.Truncate(int64(len(params.Data)))
+	}
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}

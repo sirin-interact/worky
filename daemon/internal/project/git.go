@@ -125,17 +125,8 @@ func (r gitRun) runContext(parent context.Context, dir string, args ...string) (
 	ctx, cancel := context.WithTimeout(parent, r.limit)
 	defer cancel()
 
-	// git goes to the directory itself. When the drive it is on does not
-	// answer, that is git's to wait for, and the limit ends it. With cmd.Dir
-	// it would be this process, and on Linux nothing else would run meanwhile.
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(gitEnv(), r.env...)
-	cmd.SysProcAttr = sysProcAttr()
-	// Without this, the wait goes on for as long as anything git started
-	// keeps the output open: a hook's background process, or the real git
-	// behind a launcher that was killed in its place.
-	cmd.WaitDelay = waitDelay
-	letFinish(cmd)
+	cmd := gitCommand(ctx, dir, args...)
+	cmd.Env = append(cmd.Env, r.env...)
 	stdout := capped{max: r.max, full: cancel}
 	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -158,6 +149,22 @@ func (r gitRun) runContext(parent context.Context, dir string, args ...string) (
 		return stdout.buf.String(), false, &gitError{stderr: strings.TrimSpace(stderr.String()), err: err}
 	}
 	return stdout.buf.String(), false, nil
+}
+
+// gitCommand returns a git command that runs in dir and ends with ctx.
+func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	// git goes to the directory itself. When the drive it is on does not
+	// answer, that is git's to wait for, and the limit ends it. With cmd.Dir
+	// it would be this process, and on Linux nothing else would run meanwhile.
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = gitEnv()
+	cmd.SysProcAttr = sysProcAttr()
+	// Without this, the wait goes on for as long as anything git started
+	// keeps the output open: a hook's background process, or the real git
+	// behind a launcher that was killed in its place.
+	cmd.WaitDelay = waitDelay
+	letFinish(cmd)
+	return cmd
 }
 
 // succeeds reports whether a git command exits with status 0.

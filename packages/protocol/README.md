@@ -310,7 +310,7 @@ character as that worktree's entry in its project has it. It is `null` when
 | Method | Params | Result |
 |---|---|---|
 | `session.list` | none | `{ sessions }` |
-| `session.create` | `{ cwd, cols, rows, command?, task?, env?, name? }` | `{ session }` |
+| `session.create` | `{ cwd, cols, rows, command?, task?, env?, name?, claudeStatusLine? }` | `{ session }` |
 | `session.rename` | `{ sessionId, name }` | `{}` |
 | `session.restart` | `{ sessionId, command? }` | `{ session }` |
 | `session.close` | `{ sessionId }` | `{}` |
@@ -929,6 +929,47 @@ out something, after a client changed files or ran a git command, and every 15
 seconds otherwise. So a change made by another program can take that long to be
 reported. A client should watch only what it shows, and end the watch when its
 window is not in use.
+
+## Optional desktop methods
+
+The v1 hello result may contain a `capabilities` array of method names. Missing
+names mean the client must fall back to the original v1 behavior or indicate
+that the feature needs a newer host. The following calls use the existing
+authenticated connection and paths on that host.
+
+| Method | Input | Result |
+| --- | --- | --- |
+| `host.info` | Empty object | `programs` maps detected CLI names to paths. `shell` is the default shell. Optional `claudeStatusLine` gives the local command for session-only Claude usage. Discovery does not run the programs. |
+| `project.inspect` | `path` | `root`, `worktree`, nullable `branch` and worktree `count`. Does not register the project. |
+| `project.init` | `path`, `branch`, `existing` | Registered project. An existing folder requires an explicit opt-in. |
+| `project.clone` | `source`, `path` | Registered project in a new folder. HTTPS, SSH or an absolute local path. Git on the host handles credentials. |
+| `git.remote` | `path`, optional `remote` | Local branch, head, available remotes, resolved fetch/push addresses, target, tracking state, counts and up to four commit subjects in each direction. |
+| `git.remoteAdd` | `path`, `remote`, `address` | Empty object. Adds one new remote to local Git configuration. |
+| `git.sync` | `path`, `remote`, `action`, `address`, `branch`, `target`, `head` | `changed` after a fast-forward and `trackingFailed` when a first push succeeded but upstream setup failed. |
+| `usage.codex` | Empty object | Optional `primary` and `secondary` windows with `usedPercent`, optional `windowDurationMins` and `resetsAt`. No detailed account payload. |
+| `fs.save` | `path`, `upload`, `offset`, `size`, `data`, optional `expect` and `exclusive` | Bytes accepted so far as `size`. Only the final response includes a nonempty file `version`. |
+
+When `host.info` returns a `claudeStatusLine` command, the desktop client can
+opt a new Claude launch into that integration by passing `claudeStatusLine: true`
+in `session.create`. The host gives the CLI a temporary settings file,
+removes the file at exit and reports the original command to clients.
+Wrappers and commands that already supply `--settings` cannot use the flag.
+
+The `git.remote` preview reads local state. An empty address means that
+operation cannot be used, for example when a push has multiple destinations.
+`git.sync` accepts `fetch`, `pull` and `push`. Pass the branch, target, commit
+and the relevant address from the preview. The service verifies them before
+execution. Pull requires a clean worktree and uses fast-forward only. Push
+sends the reviewed commit to the matching branch without force or tag expansion.
+Do not retry automatically if a connection drops during a write.
+
+For `fs.save` a connection sends successive base64 chunks with the same upload
+ID, path, total byte size and write conditions. Offsets start at zero. A chunk
+is at most 512 KiB. The server accepts up to 8 MiB per upload and 16 MiB in
+pending buffers per connection. Only the final chunk attempts a write and it
+checks the original version or exclusive-create requirement at that time.
+Disconnects discard incomplete uploads. An upload idle for more than two
+minutes expires. Small or empty files should use `fs.write`.
 
 ## Open questions
 

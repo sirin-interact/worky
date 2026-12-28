@@ -85,6 +85,26 @@ func (m *Manager) Close() error {
 	defer m.mu.Unlock()
 	return m.store.close()
 }
+
+// Busy reports whether a run still has something to do by itself. One that
+// waits for the user, or for a retry, is kept in the store and can wait there.
+func (m *Manager) Busy() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ctx.Err() != nil {
+		return false
+	}
+	for _, r := range m.runs {
+		for _, t := range r.Tasks {
+			switch t.Status {
+			case "ready", "verify_ready", "preparing", "launching", "running", "resume_ready", "reported", "collecting", "verifying", "stopping":
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (m *Manager) StoreID() string { return m.store.id }
 func (m *Manager) Capacity() int   { return m.capacity }
 

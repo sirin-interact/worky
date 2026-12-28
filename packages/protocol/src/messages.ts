@@ -331,6 +331,8 @@ export interface HelloResult {
 }
 
 export interface SessionCreateParams {
+  /** Only the explicit Claude launcher can request a per-session status line. */
+  claudeStatusLine?: boolean;
   cwd: string;
   cols: number;
   rows: number;
@@ -370,8 +372,71 @@ export interface TerminalResizeParams {
 
 type Empty = Record<string, never>;
 
+/** A model one of the host's agents says it can use. */
+export interface AgentModel {
+  id: string;
+  name: string;
+  /** The efforts it takes, the least first. */
+  efforts: string[];
+  /** Whether it has a faster tier. */
+  fast: boolean;
+}
+
+export interface HostInfo {
+  /** By program name. Only agents that keep such a list are in it. */
+  models?: Record<string, AgentModel[]>;
+  claudeStatusLine?: string;
+  programs: Record<string, string>;
+  shell: string;
+}
+
+export interface Repository {
+  root: string;
+  worktree: string;
+  branch: string | null;
+  count: number;
+}
+
+export interface GitRemote {
+  remotes: string[];
+  remote: string;
+  fetchUrl: string;
+  pushUrl: string;
+  head: string;
+  branch: string;
+  target: string;
+  tracking: string;
+  dirty: boolean;
+  known: boolean;
+  ahead: number;
+  behind: number;
+  outgoing: string[];
+  incoming: string[];
+}
+
+export interface GitSyncParams {
+  path: string;
+  remote: string;
+  action: "fetch" | "pull" | "push";
+  address: string;
+  branch: string;
+  target: string;
+  head: string;
+}
+
+export interface RateWindow {
+  usedPercent: number | null;
+  windowDurationMins?: number;
+  resetsAt?: number;
+}
+
 /** Every method, with its params and result. */
 export interface Methods extends RunCommands, RunQueries {
+  "host.info": { params: Empty; result: HostInfo };
+  "project.inspect": { params: { path: string }; result: Repository };
+  "project.init": { params: { path: string; branch: string; existing: boolean }; result: { project: Project } };
+  "project.clone": { params: { source: string; path: string }; result: { project: Project } };
+  "usage.codex": { params: Empty; result: { primary: RateWindow | null; secondary: RateWindow | null } };
   hello: { params: HelloParams; result: HelloResult };
   "daemon.stop": { params: Empty; result: Empty };
   "session.list": { params: Empty; result: { sessions: Session[] } };
@@ -395,6 +460,10 @@ export interface Methods extends RunCommands, RunQueries {
   "fs.list": { params: { path: string }; result: FsListResult };
   "fs.stat": { params: { path: string }; result: FsStatResult };
   "fs.read": { params: FsReadParams; result: FsReadResult };
+  "fs.save": {
+    params: { path: string; upload: string; data: string; offset: number; size: number; expect?: string; exclusive?: boolean };
+    result: { size: number; version: string };
+  };
   "fs.write": { params: FsWriteParams; result: { size: number; version: string } };
   "fs.mkdir": { params: { path: string }; result: Empty };
   "fs.rename": { params: { from: string; to: string }; result: Empty };
@@ -402,6 +471,9 @@ export interface Methods extends RunCommands, RunQueries {
   "fs.watch": { params: { path: string }; result: { watch: number } };
   "fs.unwatch": { params: { watch: number }; result: Empty };
   "fs.search": { params: FsSearchParams; result: FsSearchResult };
+  "git.remote": { params: { path: string; remote?: string }; result: GitRemote };
+  "git.remoteAdd": { params: { path: string; remote: string; address: string }; result: Empty };
+  "git.sync": { params: GitSyncParams; result: { changed: boolean; trackingFailed: boolean } };
   "git.status": { params: { path: string }; result: GitStatus };
   "git.stage": { params: GitFilesParams; result: Empty };
   "git.unstage": { params: GitFilesParams; result: Empty };

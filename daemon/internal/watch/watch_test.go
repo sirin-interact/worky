@@ -152,6 +152,8 @@ func TestCollectsChanges(t *testing.T) {
 	}
 }
 
+// The name limit applies to one batch. Inject the burst at the same sink
+// used by the OS, so slow storage cannot split it across collection windows.
 func TestTooManyChangesAreNotNamed(t *testing.T) {
 	w := testWatcher(t)
 	w.delay = 500 * time.Millisecond
@@ -164,13 +166,43 @@ func TestTooManyChangesAreNotNamed(t *testing.T) {
 	}
 	defer x.Stop()
 
+	// The backend reports the real path, which a temporary one need not be.
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := range maxNames + 20 {
-		write(t, filepath.Join(dir, "f"+string(rune('a'+i%26))+string(rune('a'+i/26))), "1")
+		w.changed(filepath.Join(real, "f"+string(rune('a'+i%26))+string(rune('a'+i/26))))
 	}
 	eventually(t, "a report without names", func() bool {
 		got.mu.Lock()
 		defer got.mu.Unlock()
 		return got.unknown > 0
+	})
+}
+
+// Keep the end-to-end test as well. A filesystem may deliver all entries
+// in one report, or spread them across multiple complete name lists.
+func TestLargeDirectoryUpdates(t *testing.T) {
+	w := testWatcher(t)
+	w.delay = 500 * time.Millisecond
+	dir := t.TempDir()
+	var got seen
+	x, err := w.Add(dir, "", got.note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer x.Stop()
+	names := make([]string, maxNames+20)
+	for i := range names {
+		names[i] = "f" + string(rune('a'+i%26)) + string(rune('a'+i/26))
+		write(t, filepath.Join(dir, names[i]), "1")
+	}
+	eventually(t, "every created name or a full rescan", func() bool {
+		got.mu.Lock()
+		unknown := got.unknown
+		got.mu.Unlock()
+		return unknown > 0 || got.has(names...)
 	})
 }
 

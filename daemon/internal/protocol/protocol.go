@@ -262,13 +262,14 @@ type SessionListResult struct {
 }
 
 type SessionCreateParams struct {
-	Cwd     string            `json:"cwd"`
-	Cols    int               `json:"cols"`
-	Rows    int               `json:"rows"`
-	Command []string          `json:"command,omitempty"`
-	Task    *string           `json:"task,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
-	Name    string            `json:"name,omitempty"`
+	ClaudeStatusLine bool              `json:"claudeStatusLine,omitempty"`
+	Cwd              string            `json:"cwd"`
+	Cols             int               `json:"cols"`
+	Rows             int               `json:"rows"`
+	Command          []string          `json:"command,omitempty"`
+	Task             *string           `json:"task,omitempty"`
+	Env              map[string]string `json:"env,omitempty"`
+	Name             string            `json:"name,omitempty"`
 }
 
 type SessionResult struct {

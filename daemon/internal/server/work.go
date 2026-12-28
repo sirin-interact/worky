@@ -11,6 +11,7 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/project"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/search"
+	"github.com/sirin-interact/worky/daemon/internal/session"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
 )
 
@@ -120,6 +121,32 @@ func (c *conn) background(req protocol.Request) work {
 			return c.srv.Sharer.Set(p.Interfaces)
 		})
 
+	case protocol.MethodHostInfo:
+		return answer(req, func(empty) (protocol.HostInfo, *protocol.Error) { return session.HostInfo(), nil })
+	case protocol.MethodUsageCodex:
+		return answer(req, func(empty) (protocol.RateLimits, *protocol.Error) { return session.ReadCodex(c.ctx) })
+	case protocol.MethodGitRemote:
+		return answer(req, project.Remote)
+	case protocol.MethodGitRemoteAdd:
+		return c.touches(do(req, project.AddRemote))
+	case protocol.MethodGitSync:
+		return c.touches(answer(req, func(p protocol.GitSyncParams) (protocol.GitSyncResult, *protocol.Error) {
+			return project.Sync(c.ctx, p)
+		}))
+	case protocol.MethodProjectInspect:
+		return answer(req, func(p protocol.ProjectAddParams) (protocol.Repository, *protocol.Error) {
+			return project.Inspect(p.Path)
+		})
+	case protocol.MethodProjectInit:
+		return answer(req, func(p protocol.ProjectInitParams) (protocol.ProjectResult, *protocol.Error) {
+			item, perr := projects.Init(p)
+			return protocol.ProjectResult{Project: item}, perr
+		})
+	case protocol.MethodProjectClone:
+		return answer(req, func(p protocol.ProjectCloneParams) (protocol.ProjectResult, *protocol.Error) {
+			item, perr := projects.Clone(c.ctx, p)
+			return protocol.ProjectResult{Project: item}, perr
+		})
 	case protocol.MethodProjectList:
 		return answer(req, func(empty) (protocol.ProjectListResult, *protocol.Error) {
 			return protocol.ProjectListResult{Projects: projects.List()}, nil
@@ -177,6 +204,8 @@ func (c *conn) background(req protocol.Request) work {
 		})
 	case protocol.MethodFsRead:
 		return answer(req, files.Read)
+	case protocol.MethodFsSave:
+		return c.touches(answer(req, c.uploads.Save))
 	case protocol.MethodFsWrite:
 		return c.touches(answer(req, files.Write))
 	case protocol.MethodFsMkdir:

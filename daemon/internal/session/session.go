@@ -339,6 +339,8 @@ type spec struct {
 	command []string // empty for the default shell
 	env     map[string]string
 	key     string // lets the program report about its session
+	// statusLine has Claude tell its usage limits. See claude.go.
+	statusLine bool
 }
 
 // Create starts a process in a new PTY.
@@ -378,7 +380,7 @@ func (m *Manager) create(p protocol.SessionCreateParams, id string, owner *proto
 	if owner != nil && p.Task != nil {
 		return nil, protocolError(protocol.ErrInvalidRequest, "a managed session cannot start a direct task")
 	}
-	sp := spec{cwd: filepath.Clean(p.Cwd), command: p.Command, env: p.Env, key: newID("")}
+	sp := spec{cwd: filepath.Clean(p.Cwd), command: p.Command, env: p.Env, key: newID(""), statusLine: p.ClaudeStatusLine}
 	run, argv, perr := m.launch(sp, p.Cols, p.Rows, p.Task, owner != nil)
 	if perr != nil {
 		return nil, perr
@@ -474,7 +476,7 @@ func (m *Manager) Restart(p protocol.SessionRestartParams) (*Session, *protocol.
 		return nil, protocolError(protocol.ErrInvalidRequest, "the session is still running")
 	}
 	if len(p.Command) > 0 {
-		sp.command = p.Command
+		sp.command, sp.statusLine = p.Command, false
 	}
 	sp.key = newID("")
 	run, argv, perr := m.launch(sp, cols, rows, nil, false)
@@ -523,16 +525,35 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 	if len(argv) == 0 {
 		argv = defaultShell()
 	}
-	launch, perr := agentCommand(argv, task)
+	program, args, perr := agentCommand(argv, task)
 	if perr != nil {
 		return nil, nil, perr
 	}
-	path, err := exec.LookPath(commandPath(launch[0], sp.cwd))
+	path, err := exec.LookPath(commandPath(program[0], sp.cwd))
 	if errors.Is(err, exec.ErrNotFound) && env != nil {
 		env.Update()
-		path, err = exec.LookPath(commandPath(launch[0], sp.cwd))
+		path, err = exec.LookPath(commandPath(program[0], sp.cwd))
 	}
 	if err != nil {
+		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
+	}
+
+	// Where a script is the program, only the command says whose it is.
+	name := path
+	if len(program) > 1 {
+		name = argv[0]
+	}
+	args, cleanup, err := claudeArguments(name, args, sp.statusLine)
+	if err != nil {
+		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
+	}
+	// The process has the files it was given until it is done.
+	defer func() {
+		if run == nil {
+			cleanup()
+		}
+	}()
+	if path, args, err = launchCommand(path, append(program[1:len(program):len(program)], args...)); err != nil {
 		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
 	}
 
@@ -541,7 +562,7 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 		return nil, nil, protocolError(protocol.ErrInternal, "open pty: %v", err)
 	}
 
-	cmd := exec.Command(path, launch[1:]...)
+	cmd := exec.Command(path, args...)
 	cmd.Dir = sp.cwd
 	if managed {
 		cmd.Env = buildEnv(managedEnv(), sp.env)
@@ -566,6 +587,7 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 	reading := make(chan struct{})
 	go run.read(reading)
 	<-reading
+	run.cleanup = cleanup
 	if err := pty.Start(cmd); err != nil {
 		run.cancel()
 		close(run.over)
@@ -671,6 +693,7 @@ type process struct {
 	cancel  context.CancelFunc
 	input   chan []byte
 	hold    time.Duration // see SetHold
+	cleanup func()        // removes what was made for the process alone
 	exited  chan struct{} // closed when the process is gone
 	done    chan struct{} // closed when its output is logged as well
 	endOnce sync.Once     // cancellation can race daemon shutdown
@@ -1028,6 +1051,7 @@ func (r *process) abandon() {
 	}()
 	r.closePty()
 	_ = xpty.WaitProcess(context.Background(), r.cmd)
+	r.cleanup()
 }
 
 // dropSlave closes this process's copy of the slave end. A console has none.
@@ -1106,6 +1130,7 @@ drain:
 	close(run.over)
 	<-readDone
 	run.cancel()
+	run.cleanup()
 	close(run.done)
 
 	s.mu.Lock()
@@ -1306,9 +1331,10 @@ func NewClientID() string { return newID("c_") }
 // defaultShell returns the command for the user's shell.
 func defaultShell() []string {
 	if runtime.GOOS == "windows" {
-		for _, name := range []string{"pwsh.exe", "powershell.exe"} {
-			if _, err := exec.LookPath(name); err == nil {
-				return []string{name}
+		found := findPrograms("pwsh", "powershell")
+		for _, name := range []string{"pwsh", "powershell"} {
+			if found[name] != "" {
+				return []string{name + ".exe"}
 			}
 		}
 	}

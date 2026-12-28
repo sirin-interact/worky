@@ -177,6 +177,21 @@
         ]
       }
     },
+    "fs.save": {
+      "params": {
+        "data": "string",
+        "exclusive?": "boolean",
+        "expect?": "string",
+        "offset": "number",
+        "path": "string",
+        "size": "number",
+        "upload": "string"
+      },
+      "result": {
+        "size": "number",
+        "version": "string"
+      }
+    },
     "fs.search": {
       "params": {
         "caseSensitive?": "boolean",
@@ -319,6 +334,42 @@
       },
       "result": {}
     },
+    "git.remote": {
+      "params": {
+        "path": "string",
+        "remote?": "string"
+      },
+      "result": {
+        "ahead": "number",
+        "behind": "number",
+        "branch": "string",
+        "dirty": "boolean",
+        "fetchUrl": "string",
+        "head": "string",
+        "incoming": [
+          "string"
+        ],
+        "known": "boolean",
+        "outgoing": [
+          "string"
+        ],
+        "pushUrl": "string",
+        "remote": "string",
+        "remotes": [
+          "string"
+        ],
+        "target": "string",
+        "tracking": "string"
+      }
+    },
+    "git.remoteAdd": {
+      "params": {
+        "address": "string",
+        "path": "string",
+        "remote": "string"
+      },
+      "result": {}
+    },
     "git.stage": {
       "params": {
         "files": [
@@ -354,6 +405,27 @@
         "upstream": {
           "nullable": "string"
         }
+      }
+    },
+    "git.sync": {
+      "params": {
+        "action": {
+          "oneOf": [
+            "fetch",
+            "pull",
+            "push"
+          ]
+        },
+        "address": "string",
+        "branch": "string",
+        "head": "string",
+        "path": "string",
+        "remote": "string",
+        "target": "string"
+      },
+      "result": {
+        "changed": "boolean",
+        "trackingFailed": "boolean"
       }
     },
     "git.unstage": {
@@ -418,6 +490,28 @@
         ]
       }
     },
+    "host.info": {
+      "params": {},
+      "result": {
+        "claudeStatusLine?": "string",
+        "models?": {
+          "map": [
+            {
+              "efforts": [
+                "string"
+              ],
+              "fast": "boolean",
+              "id": "string",
+              "name": "string"
+            }
+          ]
+        },
+        "programs": {
+          "map": "string"
+        },
+        "shell": "string"
+      }
+    },
     "network.list": {
       "params": {},
       "result": {
@@ -480,6 +574,66 @@
             }
           ]
         }
+      }
+    },
+    "project.clone": {
+      "params": {
+        "path": "string",
+        "source": "string"
+      },
+      "result": {
+        "project": {
+          "id": "string",
+          "name": "string",
+          "path": "string",
+          "worktrees": [
+            {
+              "branch": {
+                "nullable": "string"
+              },
+              "main": "boolean",
+              "path": "string",
+              "title": "string"
+            }
+          ]
+        }
+      }
+    },
+    "project.init": {
+      "params": {
+        "branch": "string",
+        "existing": "boolean",
+        "path": "string"
+      },
+      "result": {
+        "project": {
+          "id": "string",
+          "name": "string",
+          "path": "string",
+          "worktrees": [
+            {
+              "branch": {
+                "nullable": "string"
+              },
+              "main": "boolean",
+              "path": "string",
+              "title": "string"
+            }
+          ]
+        }
+      }
+    },
+    "project.inspect": {
+      "params": {
+        "path": "string"
+      },
+      "result": {
+        "branch": {
+          "nullable": "string"
+        },
+        "count": "number",
+        "root": "string",
+        "worktree": "string"
       }
     },
     "project.list": {
@@ -821,6 +975,7 @@
     },
     "session.create": {
       "params": {
+        "claudeStatusLine?": "boolean",
         "cols": "number",
         "command?": [
           "string"
@@ -1057,6 +1212,29 @@
         "rows": "number"
       },
       "result": {}
+    },
+    "usage.codex": {
+      "params": {},
+      "result": {
+        "primary": {
+          "nullable": {
+            "resetsAt?": "number",
+            "usedPercent": {
+              "nullable": "number"
+            },
+            "windowDurationMins?": "number"
+          }
+        },
+        "secondary": {
+          "nullable": {
+            "resetsAt?": "number",
+            "usedPercent": {
+              "nullable": "number"
+            },
+            "windowDurationMins?": "number"
+          }
+        }
+      }
     },
     "worktree.create": {
       "params": {

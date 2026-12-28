@@ -92,28 +92,29 @@ func taskProgram(name string) []string {
 
 const taskGuide = "요청 범위만 직접 처리하세요. 기존 변경을 보존하고, 요청이 없으면 위임·계획서·무관한 리팩터링·커밋·푸시는 생략하세요. 사용자 결정이 꼭 필요하면 그 부분만 보류하고 답을 추측하지 마세요. 질문을 남기고 답변 없이 안전하게 할 수 있는 나머지 작업과 검사를 계속하세요. 변경에 가장 가까운 검사부터 하고, 실패하거나 영향이 넓을 때만 검증을 확대하세요. 결과와 확인하지 못한 점을 짧게 알려 주세요.\n\n요청\n"
 
-// agentCommand resolves the agent again on restart. The session stores
-// only the public name, so a Windows npm install still needs its real
-// executable even when the original prompt is no longer present.
-func agentCommand(command []string, task *string) ([]string, *protocol.Error) {
+// agentCommand resolves the agent on every start. The session stores only the
+// public name, so a Windows npm install still needs its real executable on a
+// restart, when the original prompt is no longer present, and for options that
+// cmd.exe would garble. The program can be more than one argument, such as
+// node and the script it runs.
+func agentCommand(command []string, task *string) (program, args []string, perr *protocol.Error) {
 	if task == nil {
-		if runtime.GOOS == "windows" && len(command) == 1 && slices.Contains(TaskAgents(), command[0]) {
-			if args := taskProgram(command[0]); args != nil {
-				return args, nil
+		if runtime.GOOS == "windows" && slices.Contains(TaskAgents(), command[0]) {
+			if program := taskProgram(command[0]); program != nil {
+				return program, command[1:], nil
 			}
 		}
-		return command, nil
+		return command[:1], command[1:], nil
 	}
 	prompt := strings.TrimSpace(*task)
 	if len(command) != 1 || !slices.Contains(TaskAgents(), command[0]) || prompt == "" || strings.ContainsRune(prompt, 0) {
-		return nil, protocolError(protocol.ErrInvalidRequest, "expected one available task agent and a non-empty task")
+		return nil, nil, protocolError(protocol.ErrInvalidRequest, "expected one available task agent and a non-empty task")
 	}
-	args := taskProgram(command[0])
-	if args == nil {
-		return nil, protocolError(protocol.ErrSpawnFailed, "%s is unavailable", command[0])
+	if program = taskProgram(command[0]); program == nil {
+		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%s is unavailable", command[0])
 	}
 	if command[0] == "gemini" {
 		args = append(args, "--prompt-interactive")
 	}
-	return append(args, taskGuide+prompt), nil
+	return program, append(args, taskGuide+prompt), nil
 }

@@ -40,6 +40,7 @@ type stored struct {
 	Title      string            `json:"title,omitempty"`
 	ActivityAt string            `json:"activityAt"`
 	Offset     uint64            `json:"offset"`
+	StatusLine bool              `json:"statusLine,omitempty"`
 }
 
 type storedFile struct {
@@ -76,7 +77,7 @@ func (m *Manager) restore(st stored) *Session {
 	s := &Session{
 		mgr:      m,
 		Log:      termlog.New(logOptions),
-		spec:     spec{cwd: st.Cwd, env: st.Env},
+		spec:     spec{cwd: st.Cwd, env: st.Env, statusLine: st.StatusLine},
 		task:     taskOf(st.Title),
 		ended:    make(chan struct{}),
 		reserved: st.Offset + offsetReserve,
@@ -109,7 +110,7 @@ func (s *Session) stored() stored {
 		Command: s.info.Command, Shell: len(s.spec.command) == 0, Env: s.spec.env,
 		Cols: s.info.Cols, Rows: s.info.Rows, ExitCode: s.info.ExitCode,
 		CreatedAt: s.info.CreatedAt, Title: s.info.Title, ActivityAt: s.info.ActivityAt,
-		Offset: s.reserved,
+		Offset: s.reserved, StatusLine: s.spec.statusLine,
 	}
 }
 

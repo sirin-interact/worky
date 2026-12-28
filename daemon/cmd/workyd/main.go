@@ -69,6 +69,7 @@ const usage = `workyd is the daemon that owns the sessions of Worky on this mach
   workyd service restart           end it and start it again, as after an update
   workyd service uninstall         undo the installation
   workyd report                    tell the daemon what an agent is doing, from a hook
+  workyd usage claude              keep an agent's usage limits, from its status line
   workyd version                   print the version
 
 The commands take -config-dir if the daemon was started with it.
@@ -83,6 +84,13 @@ var commands = map[string]func(args []string) error{
 	"token":   func(args []string) error { return printToken(args, os.Stdout) },
 	"service": func(args []string) error { return service(args, os.Stdout) },
 	"report":  func(args []string) error { return report(args, os.Stdin) },
+	"usage": func(args []string) error {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		return importUsage(args, home, os.Stdin, os.Stdout)
+	},
 	"version": func([]string) error { fmt.Println(buildVersion()); return nil },
 	"help":    func([]string) error { help(os.Stdout); return nil },
 	// What the daemon has the user's shell run. See package userenv.
@@ -133,6 +141,7 @@ type options struct {
 	share        string
 	allowOrigins string
 	runSlots     int
+	idleExit     time.Duration
 	// given has the flags that start another daemon the same way, whatever
 	// directory and environment that starts in.
 	given []string
@@ -149,6 +158,7 @@ func newFlags(w io.Writer) (*flag.FlagSet, *options) {
 	flags.StringVar(&o.share, "share", "", "comma-separated network interfaces to listen on as well, such as tailscale; used in place of the choice made in the app")
 	flags.StringVar(&o.allowOrigins, "allow-origin", "", "comma-separated web origins that may connect besides the app, such as a dev server")
 	flags.IntVar(&o.runSlots, "run-slots", 2, "maximum simultaneous active workers and verifiers (1-16)")
+	flags.DurationVar(&o.idleExit, "idle-exit", 0, "end after this long without a client or a session (0: never)")
 	return flags, o
 }
 
@@ -174,6 +184,9 @@ func (o *options) complete(flags *flag.FlagSet) (err error) {
 	}
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	if o.idleExit < 0 {
+		return errors.New("idle-exit must not be negative")
 	}
 	if o.dir, err = configDir(o.dir); err != nil {
 		return err
@@ -375,6 +388,12 @@ func run(ctx context.Context, o *options) error {
 		// These end with the handshake of a WebSocket.
 		ReadTimeout: 10 * time.Second,
 		IdleTimeout: time.Minute,
+	}
+
+	if o.idleExit > 0 {
+		gate := &idleGate{next: srv.Handler, last: time.Now()}
+		srv.Handler = gate
+		go gate.wait(ctx, o.idleExit, func() bool { return len(sessions.List()) > 0 || runs.Busy() }, cancel)
 	}
 
 	errc := make(chan error, 1)

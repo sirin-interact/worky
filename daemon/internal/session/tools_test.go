@@ -1,0 +1,208 @@
+package session
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sirin-interact/worky/daemon/internal/protocol"
+	"github.com/sirin-interact/worky/daemon/internal/termlog"
+)
+
+func TestClaudeSessionSettings(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMP", dir)
+	t.Setenv("TEMP", dir)
+	t.Setenv("TMPDIR", dir)
+	own, _ := os.Executable()
+	command := claudeStatusLine(filepath.Join(dir, "Worky files", "$env", "workyd"))
+	if !strings.HasPrefix(command, "\"") || !strings.Contains(command, "\\$env") || !strings.HasSuffix(command, "\" usage claude") || claudeStatusLine("workyd") != "" {
+		t.Fatal(command)
+	}
+	args, remove, err := claudeArguments("claude", []string{"--model", "default"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(remove)
+	if len(args) != 4 || args[0] != "--settings" || args[2] != "--model" || args[3] != "default" {
+		t.Fatal(args)
+	}
+	data, err := os.ReadFile(args[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings map[string]map[string]string
+	if json.Unmarshal(data, &settings) != nil || len(settings) != 1 || settings["statusLine"]["command"] != claudeStatusLine(own) || settings["statusLine"]["type"] != "command" {
+		t.Fatalf("unexpected Claude session settings")
+	}
+	remove()
+	if _, err := os.Stat(args[1]); !os.IsNotExist(err) {
+		t.Fatal("temporary settings retained")
+	}
+	for _, argv := range [][]string{{"claude", "--settings=x"}, {"claude.exe", "--settings", "custom"}, {"custom"}} {
+		if _, remove, err := claudeArguments(argv[0], argv[1:], true); err == nil {
+			remove()
+			t.Fatal("overwrote custom settings")
+		}
+	}
+}
+
+// Settings given as JSON reach Claude in a file, together with Worky's own.
+func TestClaudeInlineSettings(t *testing.T) {
+	for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(name, t.TempDir())
+	}
+	read := func(args []string) map[string]any {
+		t.Helper()
+		if len(args) < 2 || args[0] != "--settings" {
+			t.Fatalf("no settings file in %q", args)
+		}
+		data, err := os.ReadFile(args[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var settings map[string]any
+		if err := json.Unmarshal(data, &settings); err != nil {
+			t.Fatal(err)
+		}
+		return settings
+	}
+	for _, args := range [][]string{{"--model", "opus", "--settings", `{"fastMode":true}`, "-c"}, {"--model", "opus", `--settings={"fastMode":true}`, "-c"}} {
+		out, remove, err := claudeArguments("claude", args, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settings := read(out); settings["fastMode"] != true || settings["statusLine"] == nil {
+			t.Fatalf("settings are %v", settings)
+		}
+		if got := strings.Join(out[2:], " "); got != "--model opus -c" {
+			t.Fatalf("left over: %q", got)
+		}
+		remove()
+	}
+	out, remove, err := claudeArguments("claude.exe", []string{"--settings", `{"fastMode":true}`}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings := read(out); len(settings) != 1 {
+		t.Fatalf("settings are %v", settings)
+	}
+	remove()
+	// What is no concern of Worky's is passed on as it is.
+	for _, argv := range [][]string{{"claude", "--settings", "my.json"}, {"claude", "--settings"}, {"claude", "--settings", "{broken"}, {"codex", "--settings", "{}"}, {"claude", "-c"}} {
+		out, _, err := claudeArguments(argv[0], argv[1:], false)
+		if err != nil || strings.Join(out, " ") != strings.Join(argv[1:], " ") {
+			t.Fatalf("%q became %q, %v", argv, out, err)
+		}
+	}
+}
+
+func TestCodexModels(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "models.json")
+	write := func(text string) {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"identity":"private","models":[
+		{"slug":"a","display_name":"A","visibility":"list","supported_reasoning_levels":[{"effort":"low"},{"effort":"ultra"}],"service_tiers":[{"id":"priority"}]},
+		{"slug":"hidden","visibility":"hide"},{"slug":"b","visibility":"list"},{"visibility":"list"}]}`)
+	models := codexModels(path)
+	if len(models) != 2 || models[0].Name != "A" || !models[0].Fast || strings.Join(models[0].Efforts, " ") != "low ultra" || models[1].Name != "b" || models[1].Fast || models[1].Efforts == nil {
+		t.Fatalf("%+v", models)
+	}
+	for _, text := range []string{"", "[]", `{"models":3}`} {
+		if write(text); codexModels(path) != nil {
+			t.Fatalf("read models from %q", text)
+		}
+	}
+	if codexModels(path+"x") != nil {
+		t.Fatal("read models from no file")
+	}
+}
+
+func TestCodexLimits(t *testing.T) {
+	var calls bytes.Buffer
+	reply := `{"id":1,"result":{}}
+{"method":"ignored"}
+{"id":2,"result":{"private":"secret","rateLimits":{"name":"secret","primary":{"usedPercent":0,"windowDurationMins":300,"resetsAt":2000000000},"secondary":{"usedPercent":62}}}}`
+	limits, err := codexRPC(&calls, strings.NewReader(reply))
+	if err != nil || *limits.Primary.UsedPercent != 0 || *limits.Secondary.UsedPercent != 62 {
+		t.Fatalf("%+v %v", limits, err)
+	}
+	result, _ := json.Marshal(limits)
+	if bytes.Contains(result, []byte("secret")) || !strings.Contains(calls.String(), "account/rateLimits/read") {
+		t.Fatal("unexpected payload or missing method")
+	}
+	for _, bad := range []string{`{"id":1,"error":{"message":"invalid"}}`, strings.ReplaceAll(reply, "62", "130"), "{}", "broken"} {
+		if _, err := codexRPC(&calls, strings.NewReader(bad)); err == nil {
+			t.Fatal("accepted invalid data")
+		}
+	}
+}
+
+// The settings made for a session go when its program does, and a restart
+// gets its own.
+func TestStatusLineFollowsTheProcess(t *testing.T) {
+	temp, bin := t.TempDir(), t.TempDir()
+	for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(name, temp)
+	}
+	program, script := filepath.Join(bin, "claude"), "#!/bin/sh\nexit 0\n"
+	if runtime.GOOS == "windows" {
+		program, script = program+".cmd", "@exit /b 0\r\n"
+	}
+	if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(termlog.Options{})
+	defer m.Shutdown()
+	s, perr := m.Create(protocol.SessionCreateParams{Cwd: bin, Cols: 80, Rows: 24, Command: []string{program}, ClaudeStatusLine: true})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	for range 2 {
+		s.mu.Lock()
+		run, argv := s.run, s.info.Command
+		s.mu.Unlock()
+		if !strings.Contains(strings.Join(run.cmd.Args, " "), "--settings") || len(argv) != 1 {
+			t.Fatalf("ran %q, listed as %q", run.cmd.Args, argv)
+		}
+		<-run.done
+		if left, _ := filepath.Glob(filepath.Join(temp, "worky-claude-*")); len(left) > 0 {
+			t.Fatalf("left behind: %q", left)
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for s.Info().Status != protocol.StatusExited && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if _, perr := m.Restart(protocol.SessionRestartParams{SessionID: s.Info().ID}); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+}
+
+func TestHostInfoFindsPrograms(t *testing.T) {
+	dir := t.TempDir()
+	name := "claude"
+	if runtime.GOOS == "windows" {
+		name = "Claude.CMD"
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("echo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Something of the right name that cannot be run is not the program.
+	if err := os.Mkdir(filepath.Join(dir, "codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Join(dir, "gone")+string(os.PathListSeparator)+dir)
+	found := HostInfo().Programs
+	if !strings.EqualFold(found["claude"], filepath.Join(dir, name)) || found["codex"] != "" || found["git"] != "" {
+		t.Fatalf("programs: %v", found)
+	}
+}

@@ -284,14 +284,16 @@ func (m *Manager) find(id string) (*project, *protocol.Error) {
 }
 
 // save writes the list of projects to disk. The caller holds m.mu.
-func (m *Manager) saveLocked() {
+func (m *Manager) saveLocked() *protocol.Error {
 	var out storedFile
 	for _, p := range m.projects {
 		out.Projects = append(out.Projects, stored{ID: p.id, Name: p.name, Path: p.path, Titles: p.titles})
 	}
 	if err := statefile.Write(m.file, out); err != nil {
 		slog.Error("saving projects", "err", err)
+		return protocol.Errorf(protocol.ErrIO, "could not persist the project list: %v", err)
 	}
+	return nil
 }
 
 // soon returns what fn does, or false when that takes longer than a drive
@@ -374,7 +376,16 @@ func (m *Manager) Add(path string) (protocol.Project, *protocol.Error) {
 	m.emitMu.Lock()
 	m.mu.Lock()
 	m.projects = append(m.projects, p)
-	m.saveLocked()
+	if failure := m.saveLocked(); failure != nil {
+		m.projects = m.projects[:len(m.projects)-1]
+		m.mu.Unlock()
+		m.emitMu.Unlock()
+		p.refreshMu.Lock()
+		p.removed = true
+		m.syncWatches(p, nil)
+		p.refreshMu.Unlock()
+		return protocol.Project{}, failure
+	}
 	info := m.infoLocked(p)
 	m.mu.Unlock()
 	m.deliver(protocol.EventProjectAdded, protocol.ProjectResult{Project: info})
@@ -396,8 +407,13 @@ func (m *Manager) Rename(id, name string) *protocol.Error {
 	m.mu.Lock()
 	changed := p.name != name
 	if changed {
+		previous := p.name
 		p.name = name
-		m.saveLocked()
+		if failure := m.saveLocked(); failure != nil {
+			p.name = previous
+			m.mu.Unlock()
+			return failure
+		}
 	}
 	m.mu.Unlock()
 	if changed {
@@ -476,7 +492,11 @@ func (m *Manager) Remove(id string) *protocol.Error {
 		if other.id == id {
 			p = other
 			m.projects = slices.Delete(m.projects, i, i+1)
-			m.saveLocked()
+			if failure := m.saveLocked(); failure != nil {
+				m.projects = slices.Insert(m.projects, i, p)
+				m.mu.Unlock()
+				return failure
+			}
 			break
 		}
 	}
