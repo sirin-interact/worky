@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds workyd for every system it runs on, and packs it with the licenses.
+# Builds workyd and workyctl for each supported system and includes their licenses.
 # Usage: release.sh <version> <directory for the files>
 set -eu
 
@@ -18,12 +18,12 @@ targets="windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin
 go mod download
 for target in $targets; do
 	GOOS=${target%/*} GOARCH=${target#*/} go list -deps \
-		-f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' ./cmd/workyd >>"$work/linked"
+		-f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' ./cmd/workyd ./cmd/workyctl >>"$work/linked"
 done
 sort -u "$work/linked" >"$work/modules"
 [ -s "$work/modules" ]
 {
-	echo "workyd contains the following software."
+	echo "workyd and workyctl contain the following software."
 	echo
 	echo "---- Go standard library ($(go env GOVERSION)) ----"
 	echo
@@ -45,12 +45,9 @@ for target in $targets; do
 	os=${target%/*}
 	arch=${target#*/}
 	name=workyd_${version}_${os}_${arch}
-	program=workyd
-	[ "$os" = windows ] && program=workyd.exe
-
 	mkdir "$work/$name"
 	CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
-		-ldflags "-s -w -X main.version=$version" -o "$work/$name/$program" ./cmd/workyd
+		-ldflags "-s -w -X main.version=$version" -o "$work/$name/" ./cmd/workyd ./cmd/workyctl
 	cp ../LICENSE README.md "$work/THIRD_PARTY_LICENSES" "$work/$name/"
 	if [ "$os" = windows ]; then
 		(cd "$work" && zip -qr "$out/$name.zip" "$name")

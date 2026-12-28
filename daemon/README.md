@@ -14,7 +14,7 @@ On Linux and macOS:
 curl -fsSL https://github.com/sirin-interact/worky/releases/latest/download/install.sh | sh
 ```
 
-This puts `workyd` in `~/.local/bin` after checking its checksum. On Windows,
+This puts `workyd` and `workyctl` in `~/.local/bin` after checking the archive. On Windows,
 get the zip file from the
 [releases](https://github.com/sirin-interact/worky/releases) and run
 `workyd.exe -share tailscale` yourself: the service below is for Linux and
@@ -38,6 +38,64 @@ Add the machine in the app with that address and token. What comes after
 The connection is not encrypted by itself. Tailscale encrypts it. Do not share
 an ordinary network with `-share` unless you trust everyone on it.
 
+## Run tasks
+
+For a short request, a client can send `session.create` with a `task` and
+a single agent name from `hello.taskAgents`. This starts one interactive
+session in the chosen directory. It does not need a Git repository.
+
+For work with dependencies, use `workyctl` with a trusted project. Plans
+can run arbitrary commands with the daemon user's permissions. A Git
+worktree separates files but provides no security boundary.
+
+1. Run `workyctl project.list` and copy the project ID into `plan.json`.
+
+   ```json
+   {
+     "projectId": "p_example",
+     "title": "Check the latest commit",
+     "base": "HEAD",
+     "limit": 1,
+     "tasks": [
+       {"id": "check", "name": "Check whitespace", "mode": "check", "verify": ["git", "show", "--check", "HEAD"]}
+     ]
+   }
+   ```
+
+2. Run `workyctl run.create plan.json`. This pins the base commit and returns
+   a run ID and sequence. Use both in `workyctl run.start <runId> <seq>`.
+3. Inspect `workyctl run.get <runId>` and `workyctl run.events <runId>`.
+   Use the latest sequence to cancel a run or to release a finished run.
+   Release removes reservations and leaves the branches and files in place.
+
+The daemon runs up to two workers or verifiers at once by default.
+`workyd -run-slots 1` limits it to one. An `auto` worker can call
+`workyctl ask "Which profile should I use?"` and read the answer on stdout.
+While it waits, independent tasks can use its slot. An answer received
+while the slot is busy is saved. Once capacity is available, the original
+worker continues. Only tasks that depend on that worker wait for its result.
+
+Answer from a separate client with `workyctl decision.resolve answer.json`.
+Copy the IDs and generation from the pending task in `run.get`.
+
+```json
+{
+  "runId": "r_example", "taskId": "build", "attemptId": "a_example",
+  "generation": 1, "decisionId": "d_example", "choice": "small"
+}
+```
+
+Use `workyctl note "Using the small profile"` in the worker to pass a
+summary to later tasks. Workers must commit their changes. The daemon
+verifies the result in a fresh checkout. A task with `approval: true`
+also requires a decision with the verified commit as `artifactId` and
+`approve` or `reject` as the choice.
+
+After a crash, an interrupted attempt is marked `unknown`. Confirm its
+process has stopped before using `attempt.resolveUnknown` and `task.retry`.
+See the [protocol](https://github.com/sirin-interact/worky/blob/master/packages/protocol/README.md#orchestrationv1)
+for the fields, retry rules and examples.
+
 ## Update
 
 Run the installer again, then restart the daemon:
@@ -46,8 +104,8 @@ Run the installer again, then restart the daemon:
 workyd service restart
 ```
 
-This ends the programs in its sessions. The sessions stay listed and can be run
-again.
+This ends the programs in its sessions. Ordinary terminal sessions stay
+listed and can be run again. Managed sessions belong to their run.
 
 ## Lock everyone out
 
@@ -70,7 +128,8 @@ They are in `worky` in the user's config directory: `~/.config` on Linux,
 |---|---|
 | `token` | What a client has to show |
 | `projects.json` | The projects, and the titles of their worktrees |
-| `sessions.json` | The sessions, with their commands, variables and titles |
+| `sessions.json` | Ordinary sessions with their commands, variables and titles |
+| `orchestration/runs.db` | Plans, decisions, verification results, event history and command receipts |
 | `network.json` | The network interfaces picked in the app |
 | `workyd.log` | The log. The part before is in `workyd.log.1` |
 | `workyd.json`, `workyd.lock` | Say that a daemon runs, and where |

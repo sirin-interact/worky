@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs workyd, the Worky daemon, on Linux or macOS:
+# Installs workyd and workyctl on Linux or macOS.
 #
 #   curl -fsSL https://github.com/sirin-interact/worky/releases/latest/download/install.sh | sh
 #
@@ -54,13 +54,17 @@ main() {
 	tar -xzf "$work/$name.tar.gz" -C "$work"
 
 	mkdir -p "$bin"
-	# Moved over the old one, which may be running, rather than written into
-	# it.
-	cp "$work/$name/workyd" "$bin/.workyd.new"
-	chmod 755 "$bin/.workyd.new"
-	mv -f "$bin/.workyd.new" "$bin/workyd"
-
-	echo "workyd $version is in $bin"
+	# Older releases only shipped the daemon. Replace each executable
+	# atomically so a running process can finish with the old file.
+	for program in workyd workyctl; do
+		if [ "$program" = workyctl ] && [ ! -f "$work/$name/$program" ]; then
+			continue
+		fi
+		cp "$work/$name/$program" "$bin/.$program.new"
+		chmod 755 "$bin/.$program.new"
+		mv -f "$bin/.$program.new" "$bin/$program"
+		echo "$program $version is in $bin"
+	done
 	case ":$PATH:" in
 	*":$bin:"*) ;;
 	*) echo "$bin is not in your PATH" ;;
