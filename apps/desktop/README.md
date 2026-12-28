@@ -3,8 +3,11 @@
 ## Windows
 
 The 0.2.0 Windows x64 build needs Git on PATH and the WebView2 runtime.
+Get them from the [releases](https://github.com/sirin-interact/worky/releases).
 Use the current-user installer, or extract the entire portable package and
-open `Worky.exe`. Keep `workyd.exe` next to it. A Korean walkthrough is in
+open `Worky.exe`. They are not signed yet, so Windows asks before it runs one
+it has not seen: choose **More info**, then **Run anyway**. `SHA256SUMS` in the
+release says what the files should be. Keep `workyd.exe` next to it. A Korean walkthrough is in
 [WINDOWS.ko.txt](WINDOWS.ko.txt).
 The app connects to the local daemon on 127.0.0.1 port 7433. A packaged
 build starts its own copy if nothing is listening. The daemon continues to
@@ -115,10 +118,17 @@ The UI-only build is `pnpm --filter @worky/desktop build`.
 
 On Windows x64, `pnpm package:windows` builds an NSIS installer, a portable
 distribution and a matching source archive in `output/desktop`. It writes a
-`SHA256SUMS.txt` file for all three. The portable
+`SHA256SUMS.txt` file for all three, and wants a clean checkout, as the source
+archive is made from the commit. The portable
 archive includes only the executables, licensing and help files, and the
-optional usage helper. The release command does not publish or install the app. Signing
+optional usage helper. Both carry `THIRD_PARTY_LICENSES.txt`, which
+[licenses.mjs](licenses.mjs) collects. Signing
 requires a separately configured signing identity.
+
+To release, set the version in `package.json`, `src-tauri/Cargo.toml` and
+`src-tauri/tauri.conf.json`, and push a tag such as `v0.2.0`. The release
+workflow builds the daemon for every system and the app for Windows, tries the
+installers, and puts everything into a draft release to look at and publish.
 
 To run the Go tests use `go test -count=1 ./...` and `go vet ./...` from
 `daemon/`. The Rust checks also include `cargo test --locked --all-features --lib`.

@@ -31,6 +31,25 @@ file without overwriting each other's changes.
 - **Check the result.** Go through the changed files, open them in the built-in editor or preview documents, pictures and data beside the session.
 - **Finish the change.** Compare, stage and commit, then fetch, fast-forward or push from the Git panel.
 
+## Install
+
+On Windows, get the installer from the
+[releases](https://github.com/sirin-interact/worky/releases). It is not signed
+yet, so Windows asks before it runs. Git has to be installed. The app brings
+the daemon for this computer along.
+
+On another machine you want to reach, with Linux or macOS, install the daemon:
+
+```sh
+curl -fsSL https://github.com/sirin-interact/worky/releases/latest/download/install.sh | sh
+workyd service install -share tailscale
+```
+
+`workyd status` and `workyd token` print the address and the token to enter in
+the app. The [daemon's page](./daemon/README.md) has the details, also for a
+Windows machine. For Linux and macOS, the app has to be built from the source
+so far.
+
 ## Run locally
 
 You'll need Git, Go 1.26+, stable Rust, Node.js 22+, pnpm 9+ and the
@@ -67,8 +86,7 @@ go run ./cmd/workyd -share tailscale -allow-origin http://localhost:1420
 
 `go run ./cmd/workyd status` and `token` print the address and the token to
 enter in the app. The token gives full access to the machine, so keep it to
-yourself. [The daemon's page](./daemon/README.md) says how to install it once
-there is a release.
+yourself.
 
 ## How it works
 

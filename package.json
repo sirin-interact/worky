@@ -5,7 +5,7 @@
   "packageManager": "pnpm@9.12.0",
   "scripts": {
     "dev": "pnpm --filter @worky/desktop tauri dev",
-    "build": "node apps/desktop/prepare-daemon.mjs && pnpm --filter @worky/desktop tauri build --features bundled-daemon --config src-tauri/tauri.workyd.json",
+    "build": "node apps/desktop/prepare-daemon.mjs && node apps/desktop/licenses.mjs && pnpm --filter @worky/desktop tauri build --features bundled-daemon --config src-tauri/tauri.workyd.json",
     "build:portable": "pnpm run build --no-bundle",
     "package:windows": "powershell.exe -NoProfile -NonInteractive -File apps/desktop/package-windows.ps1",
     "typecheck": "pnpm -r typecheck",

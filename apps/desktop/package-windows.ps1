@@ -15,6 +15,7 @@ if ($triplet -ne 'x86_64-pc-windows-msvc') {
 
 Push-Location -LiteralPath $root
 try {
+    if (git status --porcelain) { throw 'Commit the changes first: the source archive has only what is committed.' }
     if (-not $ReuseBuild) {
         pnpm run build --bundles nsis
         if ($LASTEXITCODE -ne 0) { throw 'The Tauri bundle failed.' }
@@ -26,6 +27,7 @@ try {
         'Worky.exe' = Join-Path $release 'worky.exe'
         'workyd.exe' = Join-Path $release 'workyd.exe'
         'LICENSE' = Join-Path $root 'LICENSE'
+        'THIRD_PARTY_LICENSES.txt' = Join-Path $PSScriptRoot 'src-tauri/binaries/THIRD_PARTY_LICENSES.txt'
         '사용안내.txt' = Join-Path $PSScriptRoot 'WINDOWS.ko.txt'
         'tools/usage.mjs' = Join-Path $PSScriptRoot 'usage.mjs'
         'tools/src/lib/usage.ts' = Join-Path $PSScriptRoot 'src/lib/usage.ts'
@@ -63,34 +65,15 @@ try {
 
     # Never pack a user's extra files or test profiles from the output directory.
     New-WorkyArchive -Destination $archive -Prefix 'Worky' -Paths $files
+    # The source these programs were built from, whole.
     $sourceArchive = Join-Path $dist "Worky-$version-source.zip"
-    $sourceFiles = [ordered]@{}
-    foreach ($name in @(
-        '.gitignore', '.gitattributes', 'LICENSE', 'README.md', 'CONTRIBUTING.md', 'package.json',
-        'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'daemon/go.mod', 'daemon/go.sum',
-        'packages/protocol/README.md', 'packages/protocol/package.json', 'packages/protocol/tsconfig.json',
-        'packages/protocol/testdata/frames.json', 'apps/desktop/README.md', 'apps/desktop/WINDOWS.ko.txt',
-        'apps/desktop/tsconfig.json', 'apps/desktop/vite.config.ts', 'apps/desktop/package.json',
-        'apps/desktop/index.html', 'apps/desktop/prepare-daemon.mjs', 'apps/desktop/usage.mjs',
-        'apps/desktop/package-windows.ps1', 'apps/desktop/tests/smoke.py', 'apps/desktop/tests/agent_fixtures.py', 'apps/desktop/src-tauri/build.rs',
-        'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/src-tauri/Cargo.lock',
-        'apps/desktop/src-tauri/tauri.conf.json', 'apps/desktop/src-tauri/tauri.workyd.json',
-        'apps/desktop/src-tauri/capabilities/default.json'
-    )) {
-        $sourceFiles[$name] = Join-Path $root $name
-    }
-    foreach ($directory in @('apps/desktop/src', 'apps/desktop/src-tauri/src', 'apps/desktop/src-tauri/icons',
-                              'packages/protocol/src', 'daemon/cmd', 'daemon/internal')) {
-        foreach ($entry in Get-ChildItem -LiteralPath (Join-Path $root $directory) -Recurse -File | Sort-Object FullName) {
-            if ($entry.Extension -notin '.ts', '.tsx', '.css', '.go', '.rs', '.png', '.ico', '.icns', '.svg') { continue }
-            if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw "Unexpected link $entry" }
-            $relative = $entry.FullName.Substring($root.Length + 1).Replace('\', '/')
-            $sourceFiles[$relative] = $entry.FullName
-        }
-    }
-    New-WorkyArchive -Destination $sourceArchive -Prefix "Worky-$version" -Paths $sourceFiles
+    git archive --format=zip "--prefix=Worky-$version/" -o $sourceArchive HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'The source could not be packed.' }
+    # Get-FileHash is missing when this is started from PowerShell 7, whose
+    # modules hide the ones of this version.
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
     $sums = foreach ($file in @($setup, $archive, $sourceArchive)) {
-        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+        $hash = [System.BitConverter]::ToString($sha256.ComputeHash([System.IO.File]::ReadAllBytes($file))).Replace('-', '').ToLowerInvariant()
         $hash + '  ' + [System.IO.Path]::GetFileName($file)
     }
     Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Value $sums -Encoding ASCII
