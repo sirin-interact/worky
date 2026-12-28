@@ -36,8 +36,10 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["Korean", "English"],
-        "displayLanguageSelector": true,
+        "languages": ["English", "Korean"],
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "installerHooks": "installer.nsh",
         "compression": "lzma"
       }
     },

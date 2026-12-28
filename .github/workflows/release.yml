@@ -19,6 +19,7 @@ on:
       - "apps/desktop/package-windows.ps1"
       - "apps/desktop/prepare-daemon.mjs"
       - "apps/desktop/src-tauri/tauri*.json"
+      - "apps/desktop/src-tauri/installer.nsh"
       - ".github/workflows/release.yml"
 
 permissions:
@@ -109,21 +110,42 @@ jobs:
         run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./apps/desktop/package.json').version")"
       - run: pnpm install --frozen-lockfile
       - run: pnpm package:windows
-      # Installs it the way a user would, starts it and has it start workyd.
+      # Opens it the way a user would. It installs the app and starts it, and
+      # the app starts workyd. Doing it again finds workyd in use.
       - name: Try the installer
         run: |
           $setup = (Get-Item output/desktop/Worky-*-x64-setup.exe).FullName
-          Start-Process -Wait $setup -ArgumentList '/S'
+          Add-Type -Name Win -Namespace '' -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
+          function Open($file, $arguments = @('/NCRC')) {
+            $p = Start-Process -PassThru $file -ArgumentList $arguments
+            # Says yes to the first screen, as the Enter key does.
+            foreach ($i in 1..120) {
+              if ($p.WaitForExit(1000)) { break }
+              $p.Refresh()
+              [void][Win]::PostMessage($p.MainWindowHandle, 0x111, [IntPtr]1, [IntPtr]0)
+            }
+            if (-not $p.HasExited) { $p.Kill(); throw "$file did not finish" }
+            if ($p.ExitCode -ne 0) { throw "$file ended with $($p.ExitCode)" }
+          }
+          function Close-App {
+            Get-Process worky -ErrorAction SilentlyContinue | Stop-Process
+            Start-Sleep 1
+          }
+          Open $setup
           $dir = Join-Path $env:LOCALAPPDATA 'Worky'
           foreach ($file in 'worky.exe', 'workyd.exe', 'LICENSE', 'THIRD_PARTY_LICENSES.txt') {
             if (-not (Test-Path (Join-Path $dir $file))) { Get-ChildItem $dir; throw "missing $file" }
           }
-          $app = Start-Process -PassThru (Join-Path $dir 'worky.exe')
           foreach ($i in 1..60) { & (Join-Path $dir 'workyd.exe') status; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 1 }
           if ($LASTEXITCODE -ne 0) { throw 'the app did not start workyd' }
-          if ($app.HasExited) { throw 'the app ended' }
-          Stop-Process -Id $app.Id
-          & (Join-Path $dir 'workyd.exe') stop
+          if (-not (Get-Process worky -ErrorAction SilentlyContinue)) { throw 'the app is not open' }
+          Close-App
+          Open $setup
+          Close-App
+          Open (Join-Path $dir 'uninstall.exe') @('/P', "_?=$dir")
+          foreach ($file in 'worky.exe', 'workyd.exe') {
+            if (Test-Path (Join-Path $dir $file)) { throw "$file is still there" }
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-app
