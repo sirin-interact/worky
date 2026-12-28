@@ -1,5 +1,6 @@
 // JSON messages. See ../README.md for the meaning of each one.
 // The Go side lives in daemon/internal/protocol. Change both together.
+import type { ManagedSession, RunCommands, RunQueries, RunReceipt } from "./runs.ts";
 
 /** Newest protocol version this package speaks. */
 export const PROTOCOL_VERSION = 1;
@@ -55,6 +56,7 @@ export type Activity = "busy" | "idle";
 export type SessionState = "working" | "waiting" | "done";
 
 export interface Session {
+  managed?: ManagedSession;
   id: string;
   name: string;
   cwd: string;
@@ -316,6 +318,11 @@ export interface HelloParams {
 }
 
 export interface HelloResult {
+  /** Installed agents accepting a direct task through session.create. */
+  taskAgents?: string[];
+  storeId?: string;
+  capabilities?: string[];
+  runSlots?: number;
   /** The version the daemon picked for this connection. */
   protocol: number;
   clientId: string;
@@ -329,6 +336,8 @@ export interface SessionCreateParams {
   rows: number;
   /** Argument vector. Omit to run the user's default shell. */
   command?: string[];
+  /** Only with command: [one of hello.taskAgents]. Sent once to the interactive agent. */
+  task?: string;
   env?: Record<string, string>;
   name?: string;
 }
@@ -362,7 +371,7 @@ export interface TerminalResizeParams {
 type Empty = Record<string, never>;
 
 /** Every method, with its params and result. */
-export interface Methods {
+export interface Methods extends RunCommands, RunQueries {
   hello: { params: HelloParams; result: HelloResult };
   "daemon.stop": { params: Empty; result: Empty };
   "session.list": { params: Empty; result: { sessions: Session[] } };
@@ -411,6 +420,7 @@ export type Method = keyof Methods;
 
 /** Every event, with its data. */
 export interface Events {
+  "run.changed": RunReceipt;
   "session.created": { session: Session };
   "session.updated": { session: Session };
   "session.closed": { sessionId: string };

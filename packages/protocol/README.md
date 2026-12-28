@@ -1,7 +1,8 @@
 # Worky protocol
 
 Protocol version 1. It covers the connection, sessions, the terminal stream,
-projects, worktrees, files, search and git.
+projects, worktrees, files, search, git and optional
+[orchestration](#orchestrationv1).
 
 The TypeScript types are in `src/`. The Go types are in
 `daemon/internal/protocol`. They are written by hand, so change both together.
@@ -34,6 +35,98 @@ reached over loopback or a network that is already trusted. See Other machines.
 
 The daemon checks the `Origin` header and refuses a connection from a web page
 that is not the Worky app.
+
+## orchestration.v1
+
+The optional extension is advertised by `hello` in `capabilities` together
+with a stable `storeId` and numeric `runSlots`. A client must check for the
+capability before using the methods below. Legacy clients receive ordinary
+session events. Orchestration hints require an explicit subscription.
+See [TypeScript](src/runs.ts) and [Go](../../daemon/internal/protocol/runs.go)
+for the complete JSON shapes.
+
+| Query | Parameters and result |
+| --- | --- |
+| `run.subscribe` | Empty request and result. Enables coalesced `run.changed` hints with `{runId, seq}` on this connection. |
+| `run.list` | Optional `projectId` and `before` cursor. Returns up to 50 summaries in `runs`, newest first by creation, and optional `next` for the next page. |
+| `run.get` | `runId` returns the whole plan, current tasks, attempts and committed `seq`. |
+| `run.events` | `runId` and `afterSeq` return up to 64 consecutive events in ascending order and the current high-water `seq`. Start at zero. Use the last returned event's sequence as the next cursor. |
+| `attempt.get` | `runId` and `attemptId` return the latest recorded details of that attempt, including previous generations. |
+| `command.get` | `commandId` returns the receipt of a committed mutation. |
+
+Subscribe before listing. Refresh after reconnect and periodically to cover
+lost hints. A hint can precede the corresponding response. The authoritative
+snapshot and sequence are in `run.get`. Refresh on a gap or conflict.
+
+Mutations carry `storeId` and a fresh `commandId` (up to 128 bytes) and
+return `{runId, seq}`. Persist the whole request before sending. Replay the
+same typed parameters and method against the same store if the response is
+lost. A committed receipt wins over a stale version. Reusing the key with a
+different request is a conflict. Failed preconditions have no receipt.
+The WebSocket request ID is only local to a connection.
+
+```json
+{
+  "id": 9,
+  "method": "run.create",
+  "params": {
+    "storeId": "store_example",
+    "commandId": "example-create",
+    "plan": {
+      "projectId": "p_example",
+      "title": "Git check",
+      "base": "HEAD",
+      "limit": 1,
+      "tasks": [
+        { "id": "check", "name": "Check", "mode": "check", "verify": ["git", "status", "--short"], "approval": true }
+      ]
+    }
+  }
+}
+```
+
+- `run.create` saves a draft with a fixed base SHA. Plans have 1–16 tasks,
+  fit in 64 KiB of canonical JSON and set a positive `limit` up to `runSlots`.
+  Each task declares a non-interactive `verify` argument vector. The optional
+  `verifyTimeoutSeconds` is 1–86400 or zero for 1800 seconds.
+  `manual` and `auto` tasks also supply a worker `command` vector.
+  `dependsOn` supplies a code parent, or at least two ordered parents for
+  `merge`. `after` only gates execution. `check` verifies its input directly.
+  All edges require a passed parent. `paths` warns about overlap and
+  `outputs` requires files in the resulting commit.
+- `run.start`, `run.cancel` and `run.release` require `runId` and
+  `expectedSeq`. Release is final, requires a finished run with no occupied
+  slots, and removes reservations without deleting files or history.
+- Task mutations address `runId`, `taskId`, `attemptId` and `generation`.
+  `attempt.report` submits a manual or resolved merge result with an optional
+  `message`. `attempt.ask` declares that the worker is waiting for the
+  decision in `message`. The live attempt keeps its session and checkout but
+  gives up its execution slot. A user registering a question manually must
+  first ensure the interactive program is waiting.
+  `attempt.resolveUnknown` requires a `message` documenting termination.
+  `task.retry` queues a failed task for a new, isolated attempt.
+- `decision.resolve` adds `decisionId` and `choice`. Questions take free text.
+  If no slot is available, the stored answer puts the task in `resume_ready`
+  until both limits permit it to resume. A `resumed` event records the return
+  to `running` on the original attempt. Only then may the waiting worker
+  receive the answer. Manual questions never inject text into a PTY.
+  Approval also requires `artifactId` equal to the verified commit SHA and
+  a choice of `approve` or `reject`. Messages and choices are limited to
+  1024 JSON-encoded bytes each, excluding enclosing quotes.
+
+Managed sessions include `managed: {runId, taskId, attemptId, verifier}`.
+Use `run.cancel` to stop active managed sessions. User input frames to
+verifiers are ignored. Removing reserved worktrees or projects returns
+`in_use` until release. Unconfirmed launches or exits hold their slots
+across restart. The owner must verify termination before resolving them.
+
+Workers on a loopback-capable listener also receive an ephemeral
+`WORKY_WORKER_URL` and `WORKY_WORKER_TOKEN` for local `POST /v1/worker`.
+The endpoint accepts a bearer grant, no browser origin, and a single JSON
+object with `kind` (`ask` or `note`) and `message`. It returns a plain-text
+answer or `ok`. The grant identifies a running attempt and is never a
+daemon login. Worktrees do not isolate untrusted code running as the same
+OS account.
 
 ## JSON messages
 
@@ -217,7 +310,7 @@ character as that worktree's entry in its project has it. It is `null` when
 | Method | Params | Result |
 |---|---|---|
 | `session.list` | none | `{ sessions }` |
-| `session.create` | `{ cwd, cols, rows, command?, env?, name? }` | `{ session }` |
+| `session.create` | `{ cwd, cols, rows, command?, task?, env?, name? }` | `{ session }` |
 | `session.rename` | `{ sessionId, name }` | `{}` |
 | `session.restart` | `{ sessionId, command? }` | `{ session }` |
 | `session.close` | `{ sessionId }` | `{}` |
@@ -228,6 +321,14 @@ character as that worktree's entry in its project has it. It is `null` when
   is added to the environment a terminal would have that the daemon's user
   opened at that moment. `cols` and `rows` are the starting size. A new session
   has no size owner.
+- For a direct task, send a non-empty `task` string and set `command` to
+  exactly one name advertised in `hello.taskAgents`. Omit this feature if
+  that field is absent. The daemon adds focused work instructions and passes
+  the prompt as one argument to the interactive CLI. The session's `command`
+  retains just the agent name. Process arguments, terminal output and the
+  agent's own history may still contain the prompt. A direct task is an
+  ordinary session with no automatic retry, isolated checkout or run record.
+  Restarting launches the agent without resending the prompt.
 - `session.restart` runs an exited session's command again, with the same
   directory and environment, or runs `command` in its place from then on. It
   is an `invalid_request` while the process is running. Clients stay attached:
@@ -237,6 +338,8 @@ character as that worktree's entry in its project has it. It is `null` when
   loses its terminal, as when a terminal's window is closed, and is killed
   when it is still there 2 seconds later. The answer comes when it is gone, or
   after 8 seconds if the system does not let go of it.
+- A managed session cannot be restarted. Closing it while it runs returns
+  `in_use`. Use `run.cancel` to stop the run or `task.retry` after a failure.
 
 Every connected client receives session events. There is nothing to subscribe
 to.

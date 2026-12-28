@@ -1,0 +1,34 @@
+{
+  "run.create": {
+    "storeId": "store_first",
+    "commandId": "save-draft",
+    "plan": {
+      "projectId": "p_example",
+      "title": "승인 흐름",
+      "base": "main",
+      "limit": 1,
+      "tasks": [
+        {
+          "id": "verify",
+          "name": "검증",
+          "mode": "check",
+          "verify": ["git", "status", "--short"],
+          "verifyTimeoutSeconds": 90,
+          "approval": true
+        }
+      ]
+    }
+  },
+  "decision.resolve": {
+    "storeId": "store_first",
+    "commandId": "approve-result",
+    "runId": "r_example",
+    "taskId": "verify",
+    "attemptId": "a_example",
+    "generation": 2,
+    "decisionId": "d_example",
+    "artifactId": "a32db27ae132e01400af63499ce6bb39021eaee7",
+    "choice": "approve"
+  },
+  "run.changed": { "runId": "r_example", "seq": 17 }
+}

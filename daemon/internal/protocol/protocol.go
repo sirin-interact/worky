@@ -187,17 +187,18 @@ const (
 
 // Session is one process running in a PTY.
 type Session struct {
-	ID        string        `json:"id"`
-	Name      string        `json:"name"`
-	Cwd       string        `json:"cwd"`
-	Command   []string      `json:"command"`
-	Status    SessionStatus `json:"status"`
-	ExitCode  *int          `json:"exitCode"`
-	Cols      int           `json:"cols"`
-	Rows      int           `json:"rows"`
-	SizeOwner *string       `json:"sizeOwner"`
-	Worktree  *string       `json:"worktree"`
-	CreatedAt string        `json:"createdAt"`
+	Managed   *ManagedSession `json:"managed,omitempty"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Cwd       string          `json:"cwd"`
+	Command   []string        `json:"command"`
+	Status    SessionStatus   `json:"status"`
+	ExitCode  *int            `json:"exitCode"`
+	Cols      int             `json:"cols"`
+	Rows      int             `json:"rows"`
+	SizeOwner *string         `json:"sizeOwner"`
+	Worktree  *string         `json:"worktree"`
+	CreatedAt string          `json:"createdAt"`
 	// Title is the window title the program last set, or "".
 	Title    string   `json:"title"`
 	Activity Activity `json:"activity"`
@@ -246,10 +247,14 @@ type HelloParams struct {
 }
 
 type HelloResult struct {
-	Protocol int     `json:"protocol"`
-	ClientID string  `json:"clientId"`
-	Daemon   Program `json:"daemon"`
-	Host     Host    `json:"host"`
+	TaskAgents   []string `json:"taskAgents,omitempty"`
+	RunSlots     int      `json:"runSlots,omitempty"`
+	StoreID      string   `json:"storeId,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
+	Protocol     int      `json:"protocol"`
+	ClientID     string   `json:"clientId"`
+	Daemon       Program  `json:"daemon"`
+	Host         Host     `json:"host"`
 }
 
 type SessionListResult struct {
@@ -261,6 +266,7 @@ type SessionCreateParams struct {
 	Cols    int               `json:"cols"`
 	Rows    int               `json:"rows"`
 	Command []string          `json:"command,omitempty"`
+	Task    *string           `json:"task,omitempty"`
 	Env     map[string]string `json:"env,omitempty"`
 	Name    string            `json:"name,omitempty"`
 }
