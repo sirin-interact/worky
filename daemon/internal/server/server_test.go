@@ -56,7 +56,8 @@ func TestEveryMethodIsHandled(t *testing.T) {
 	if err := json.Unmarshal(data, &contract); err != nil || len(contract.Methods) == 0 {
 		t.Fatalf("%d methods, %v", len(contract.Methods), err)
 	}
-	c := connect(t, startDaemon(t))
+	// The contract includes the optional run methods.
+	c := connect(t, serveTestDaemon(t, t.TempDir(), runOptions(t)))
 	for method := range contract.Methods {
 		// Without params, none of them does anything.
 		if perr := c.call(method, nil, nil); perr != nil && perr.Code == protocol.ErrUnknownMethod {

@@ -242,6 +242,10 @@ func (l *Log) Tail(n int) []byte {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	n = min(n, int(l.head-l.start))
+	if n <= 0 {
+		// A silent verifier never allocates the ring.
+		return nil
+	}
 	at := int((l.head - uint64(n)) % uint64(len(l.buf)))
 	buf := make([]byte, n)
 	k := copy(buf, l.buf[at:])

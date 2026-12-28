@@ -10,15 +10,20 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/termlog"
 )
 
-func TestWorkerEndpointRejectsUnscopedRequests(t *testing.T) {
+func runOptions(t *testing.T) Options {
+	t.Helper()
 	opts := testOptions(t, termlog.Options{})
 	m, err := orchestration.Open(t.TempDir(), opts.Projects, opts.Sessions, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.Close()
+	t.Cleanup(func() { m.Close() })
 	opts.Runs = m
-	handler := New(opts)
+	return opts
+}
+
+func TestWorkerEndpointRejectsUnscopedRequests(t *testing.T) {
+	handler := New(runOptions(t))
 	const body = `{"kind":"ask","message":"ready?"}`
 	for _, tc := range []struct {
 		name, addr, origin, auth, body string

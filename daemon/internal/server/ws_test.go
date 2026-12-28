@@ -50,7 +50,12 @@ func startDaemonWith(t *testing.T, logOptions termlog.Options) *testDaemon {
 	t.Helper()
 	// Made first, so it is removed after the sessions running in it are gone.
 	workDir := t.TempDir()
-	srv := httptest.NewServer(New(testOptions(t, logOptions)))
+	return serveTestDaemon(t, workDir, testOptions(t, logOptions))
+}
+
+func serveTestDaemon(t *testing.T, workDir string, opts Options) *testDaemon {
+	t.Helper()
+	srv := httptest.NewServer(New(opts))
 	t.Cleanup(srv.Close)
 	return &testDaemon{url: "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/ws", workDir: workDir}
 }
