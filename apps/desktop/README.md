@@ -4,7 +4,9 @@
 
 The 0.2.0 Windows x64 build needs Git on PATH and the WebView2 runtime.
 Get them from the [releases](https://github.com/sirin-interact/worky/releases).
-Use the current-user installer, or extract the entire portable package and
+Open the installer and choose Install. It installs the app for the current user
+and starts it. `/S` installs without a window, and `/D=D:\Apps\Worky`, as the
+last argument, into another folder. Or extract the entire portable package and
 open `Worky.exe`. They are not signed yet, so Windows asks before it runs one
 it has not seen: choose **More info**, then **Run anyway**. `SHA256SUMS` in the
 release says what the files should be. Keep `workyd.exe` next to it. A Korean walkthrough is in
@@ -16,8 +18,11 @@ It does not install an OS startup service. With no clients and no retained
 sessions, a service started by this package exits after about a minute.
 Standalone servers stay up by default.
 
-When upgrading, save work, close sessions and exit previous versions of
-workyd before opening the new package. A running server remains in control
+To update, close the app and open the new installer. It asks nothing then. A
+workyd without running sessions is replaced at once. One with sessions keeps
+them. Open the installer again when they have ended to bring it up to date.
+For the portable package, end workyd yourself first.
+A running server remains in control
 of its sessions. Older servers keep their original feature set. A new client
 never terminates another daemon to claim the port.
 
@@ -157,14 +162,16 @@ Set `WORKY_BROWSER` to an installed Chromium executable to skip the browser
 download. Set `WORKY_TEST_DAEMON` to an existing workyd executable to
 test a distribution instead of building the daemon from source.
 
-## Optional usage data
+## Usage data
 
-The bottom of the task list can show how much of their limits the agents have
-used. It reads small JSON snapshots from the selected device's home folder at
+The bottom of the task list shows how much of their limits the installed agents
+have used. It reads small JSON snapshots from the selected device's home folder at
 `~/.worky/usage/{claude,codex,gemini}.json` every minute and when the window
-becomes visible. An agent without a current reading is not shown.
+becomes visible. Claude Code and Codex show a dash until there is a reading,
+Gemini only appears with one.
 
-**Settings → Agents** has a switch for each agent, all off at first.
+**Settings → Agents** has a switch for each agent, all on at first. The app
+looks for installed agents by itself, also while it is open.
 
 For Codex, the daemon asks the installed, signed-in CLI every five minutes
 while the app is active. It starts the CLI's app server over stdio and
@@ -174,7 +181,9 @@ For Claude Code, new sessions started from Worky's menus on this device get a
 status line through a temporary
 [session setting](https://code.claude.com/docs/en/cli-reference). Worky removes
 the temporary file after the process exits. The original CLI configuration is
-left intact. A custom wrapper or a settings file of your own takes precedence.
+left intact. A status line of your own shows as before and Worky only gets a
+copy of its input. A custom wrapper, a settings file named on the command line
+or a status line in the project's own settings takes precedence.
 The command `"path/to/workyd" usage claude` can be copied there for other
 sessions. It reads stdin, stores the supported limits and prints a summary.
 
