@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/workyd"],
+    "resources": {
+      "../WINDOWS.ko.txt": "사용안내.txt",
+      "../../../LICENSE": "LICENSE"
+    }
+  }
+}
