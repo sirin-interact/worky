@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
@@ -90,7 +91,19 @@ func taskProgram(name string) []string {
 	return nil
 }
 
-const taskGuide = "요청 범위만 직접 처리하세요. 기존 변경을 보존하고, 요청이 없으면 위임·계획서·무관한 리팩터링·커밋·푸시는 생략하세요. 사용자 결정이 꼭 필요하면 그 부분만 보류하고 답을 추측하지 마세요. 질문을 남기고 답변 없이 안전하게 할 수 있는 나머지 작업과 검사를 계속하세요. 변경에 가장 가까운 검사부터 하고, 실패하거나 영향이 넓을 때만 검증을 확대하세요. 결과와 확인하지 못한 점을 짧게 알려 주세요.\n\n요청\n"
+// The guide in front of a direct task. It speaks the language of the request,
+// as agents tend to answer in the language they are spoken to.
+const (
+	taskGuideEnglish = "Do only what is asked, yourself. Keep changes that are already there. Without being asked, do not delegate, write plans, refactor what is unrelated, commit or push. When only the user can decide something, hold back that part and do not guess the answer. Leave the question, and go on with the work and checks that are safe without it. Start with the checks closest to the change, and widen them only when they fail or much is affected. Say briefly what came out and what you could not confirm.\n\nRequest\n"
+	taskGuideKorean  = "요청 범위만 직접 처리하세요. 기존 변경을 보존하고, 요청이 없으면 위임·계획서·무관한 리팩터링·커밋·푸시는 생략하세요. 사용자 결정이 꼭 필요하면 그 부분만 보류하고 답을 추측하지 마세요. 질문을 남기고 답변 없이 안전하게 할 수 있는 나머지 작업과 검사를 계속하세요. 변경에 가장 가까운 검사부터 하고, 실패하거나 영향이 넓을 때만 검증을 확대하세요. 결과와 확인하지 못한 점을 짧게 알려 주세요.\n\n요청\n"
+)
+
+func taskGuide(prompt string) string {
+	if strings.ContainsFunc(prompt, func(r rune) bool { return unicode.Is(unicode.Hangul, r) }) {
+		return taskGuideKorean
+	}
+	return taskGuideEnglish
+}
 
 // agentCommand resolves the agent on every start. The session stores only the
 // public name, so a Windows npm install still needs its real executable on a
@@ -116,5 +129,5 @@ func agentCommand(command []string, task *string) (program, args []string, perr 
 	if command[0] == "gemini" {
 		args = append(args, "--prompt-interactive")
 	}
-	return program, append(args, taskGuide+prompt), nil
+	return program, append(args, taskGuide(prompt)+prompt), nil
 }
