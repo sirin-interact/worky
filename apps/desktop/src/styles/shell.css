@@ -34,7 +34,8 @@
 .resize-handle:focus-visible { outline: none; }
 
 /* ---- Tasks ---- */
-.side { position: relative; display: flex; flex-direction: column; flex: none; min-width: 0; }
+.side { position: relative; display: flex; flex-direction: column; flex: none; min-width: 0; border-right: 1px solid var(--edge); }
+.side + * { padding-left: 8px; }
 .side > .bar { padding: 0 10px; }
 .side-find { display: flex; align-items: center; gap: 4px; flex: none; padding: 0 10px 8px; }
 .side-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 10px; scrollbar-gutter: stable; margin-right: 0; }

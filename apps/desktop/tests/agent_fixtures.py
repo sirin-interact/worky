@@ -42,10 +42,10 @@ def main():
         settings = json.loads(Path(sys.argv[at + 1]).read_text(encoding="utf-8"))
         command = shlex.split(settings["statusLine"]["command"])
         assert Path(command[0]).samefile(os.environ["WORKY_TEST_DAEMON"])
-        assert command[1:] == ["usage", "claude"]
+        assert command[1:] == ["usage", "claude", ">/dev/null"]
         payload = {"private": "unused-fixture", "rate_limits": {
             "five_hour": {"used_percentage": 42}, "seven_day": {"used_percentage": 12}}}
-        subprocess.run(command, input=json.dumps(payload), check=True, text=True)
+        subprocess.run(command[:3], input=json.dumps(payload), check=True, text=True, stdout=subprocess.DEVNULL)
         rest = sys.argv[2:at] + sys.argv[at + 2:]
         (folder / "claude-ok.new").write_text(json.dumps({"settings": settings, "rest": rest}), encoding="utf-8")
         (folder / "claude-ok.new").replace(folder / "claude-ok")

@@ -13,7 +13,7 @@ import { RequestError } from "../lib/daemon.ts";
 import { agentOf, isShell } from "../lib/agents.ts";
 import { terminals } from "../lib/docViews.ts";
 import { t } from "../lib/i18n.ts";
-import { overrides, prefs } from "../lib/preferences.ts";
+import { prefs, showsUsage } from "../lib/preferences.ts";
 import { geminiQuota } from "../lib/usage.ts";
 import { recordGemini } from "../lib/usageFeed.ts";
 import { clientOf, markSeen, theme, type Host } from "../lib/store.ts";
@@ -146,7 +146,7 @@ export function TerminalView({ host, session }: Props) {
     let replayEnd = Infinity;
     let previousQuota = "";
     const inspectQuota = (live: boolean) => {
-      if (disposed || document.hidden || overrides(host.config.id).geminiLive !== "on") return;
+      if (disposed || document.hidden || !showsUsage(host.config.id, "gemini")) return;
       const buffer = term.buffer.active;
       if (buffer.viewportY !== buffer.baseY) return;
       const visible: string[] = [];

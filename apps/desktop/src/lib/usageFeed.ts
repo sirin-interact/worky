@@ -2,13 +2,19 @@ import { signal } from "@preact/signals";
 import { RequestError } from "./daemon.ts";
 import { t } from "./i18n.ts";
 import { join } from "./paths.ts";
-import { overrides } from "./preferences.ts";
+import { detected } from "./launch.ts";
+import { showsUsage } from "./preferences.ts";
 import { clientOf, hostOf, supports, type Host } from "./store.ts";
 import { readLimits, type LimitWindow, type Provider } from "./usage.ts";
 import { fromBase64 } from "./util.ts";
 import { messageFor } from "./validation.ts";
 
 export const providers: Provider[] = ["claude", "codex", "gemini"];
+/** When the usage of an agent shows up. Codex tells it right away. */
+export const HINT: Partial<Record<Provider, () => string>> = {
+  claude: () => t("Once Claude has run in Worky", "Worky에서 Claude를 쓰면 표시"),
+  gemini: () => t("Read from /stats in a Gemini tab", "Gemini 탭의 /stats 화면에서 읽음"),
+};
 const usagePath = (host: Host, provider: string) => join(host.home, ".worky/usage/" + provider + ".json", host.os);
 interface Reading {
   rows: LimitWindow[];
@@ -18,11 +24,11 @@ interface Reading {
 }
 export const readings = signal<Record<string, Partial<Record<Provider, Reading>>>>({});
 
-// Only the normalized percentage and reset time of an explicitly enabled
-// Gemini tab live in memory. No terminal content reaches storage or the host.
+// Only the normalized percentage and reset time of a Gemini tab live in
+// memory. No terminal content reaches storage or the host.
 export function recordGemini(host: Host, percent: number, minutes: number) {
   const id = host.config.id;
-  if (overrides(id).geminiLive !== "on" || !host.ready || hostOf(id)?.clientId !== host.clientId) return;
+  if (!showsUsage(id, "gemini") || !host.ready || hostOf(id)?.clientId !== host.clientId) return;
   const at = Date.now();
   const row = { percent, label: "Gemini", resetsAt: at + 60000 * minutes };
   const entry: Reading = { source: "screen", at, rows: [row] };
@@ -35,9 +41,7 @@ async function snapshot(host: Host, provider: Provider): Promise<Reading> {
     const result = await clientOf(host.config.id).request("fs.read", { path: usagePath(host, provider), length: 32768 });
     if (result.size > 32768) throw Error(t("The usage file is over 32 KB.", "사용량 파일이 32KB를 넘습니다."));
     const data = JSON.parse(new TextDecoder().decode(fromBase64(result.data)));
-    const rows = readLimits(data);
-    return { ...base, rows, at: typeof data?.updatedAt === "number" ? data.updatedAt : undefined,
-      error: !rows.length ? t("No current limits in the usage file.", "사용량 파일에 유효한 한도가 없습니다.") : undefined };
+    return { ...base, rows: readLimits(data), at: typeof data?.updatedAt === "number" ? data.updatedAt : undefined };
   } catch (err) {
     if (err instanceof RequestError && err.code === "not_found") return base;
     return { ...base, error: err instanceof SyntaxError ? t("The usage file isn't valid JSON.", "사용량 파일이 올바른 JSON이 아닙니다.") : messageFor(err) };
@@ -55,7 +59,7 @@ export async function refreshUsage(host: Host, mode: "poll" | "refresh" | "codex
     return refreshUsage(host, mode);
   }
   const run = async () => {
-    const always = overrides(id).codexLive === "on";
+    const always = showsUsage(id, "codex") && detected(host, "codex");
     const previous = readings.peek()[id]?.codex;
     const result = await Promise.all(providers.map(async (provider): Promise<[Provider, Reading]> => {
       if (provider !== "codex") return [provider, await snapshot(host, provider)];
@@ -80,7 +84,7 @@ export async function refreshUsage(host: Host, mode: "poll" | "refresh" | "codex
     if (hostOf(id)?.clientId !== host.clientId) return;
     const next = Object.fromEntries(result);
     const live = readings.peek()[id]?.gemini;
-    if (live?.source === "screen" && overrides(id).geminiLive === "on" &&
+    if (live?.source === "screen" && showsUsage(id, "gemini") &&
         (live.rows[0]?.resetsAt ?? 0) > Date.now() && (live.at ?? 0) > (next.gemini?.at ?? 0)) {
       next.gemini = live;
     }

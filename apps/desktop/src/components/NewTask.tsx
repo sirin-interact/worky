@@ -40,7 +40,7 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
   const [empty, setEmpty] = useState(false);
   const usable = (id: string) => !!host && installed(host, id);
   const [wanted, setAgent] = useState(prefs.peek().launcher);
-  const agent = usable(wanted) ? wanted : "shell";
+  const agent = [wanted, ...LAUNCHERS.map((l) => l.id)].find((id) => usable(id)) ?? "shell";
   const [options, setOptions] = useState<Options>(() => (host ? optionsFor(host, agent) : {}));
   const [typing, setTyping] = useState(false);
   const [lowered, setLowered] = useState<{ from: string; to: string }>();

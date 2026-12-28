@@ -20,7 +20,7 @@ import { arrange, neighbor, placeTab, type Pane, type PaneLayout } from "./layou
 import { baseName, samePath } from "./paths.ts";
 import { load, save } from "./util.ts";
 import { canIntegrateClaude } from "./usage.ts";
-import { agentCommand, forgetProfile, launcherCommand, optionsFor, overrides, prefs, settings } from "./preferences.ts";
+import { agentCommand, forgetProfile, launcherCommand, optionsFor, prefs, settings, showsUsage } from "./preferences.ts";
 import { endpoint, messageFor } from "./validation.ts";
 import { changed, reconnected, watchDir, type Listener } from "./watch.ts";
 
@@ -226,8 +226,22 @@ export async function readPrograms(hostId: string): Promise<void> {
   const client = clientOf(hostId);
   if (!client.hello?.capabilities?.includes("host.info")) return;
   const info = await client.request("host.info");
-  if (client === clients.get(hostId)) patchHost(hostId, { info });
+  if (client === clients.get(hostId) && JSON.stringify(info) !== JSON.stringify(hostOf(hostId)?.info)) patchHost(hostId, { info });
 }
+
+// Agents get installed while the app is open, often in one of its own
+// terminals. Several reasons to look again within a second count as one.
+const looking = new Map<string, number>();
+function lookAgain(hostId: string): void {
+  if (looking.has(hostId) || !hostOf(hostId)?.ready) return;
+  looking.set(hostId, window.setTimeout(() => {
+    looking.delete(hostId);
+    if (hostOf(hostId)?.ready) void readPrograms(hostId).catch(() => {});
+  }, 1000));
+}
+const lookEverywhere = () => { if (!document.hidden) hosts.peek().forEach((h) => lookAgain(h.config.id)); };
+window.addEventListener("focus", lookEverywhere);
+window.setInterval(lookEverywhere, 60000);
 
 async function loadHost(hostId: string): Promise<void> {
   const client = clientOf(hostId);
@@ -324,6 +338,7 @@ export function onQuiet(fn: (hostId: string, session: Session) => void): () => v
   quietListeners.add(fn);
   return () => quietListeners.delete(fn);
 }
+onQuiet((hostId, session) => { if (isShell(session)) lookAgain(hostId); });
 
 const lastOpen = load<Record<string, number>>("lastOpen", {});
 
@@ -781,7 +796,7 @@ export function nextWaiting(): void {
 export function startLauncher(
   ws: Workspace, id: string, target: Pane | "dock" = "main", command = agentCommand(ws.host, id, optionsFor(ws.host, id)),
 ) {
-  const statusLine = id === "claude" && overrides(ws.hostId).claudeLive === "on" &&
+  const statusLine = id === "claude" && showsUsage(ws.hostId, "claude") &&
     !!ws.host.info?.claudeStatusLine && canIntegrateClaude(command);
   return startSession(ws, command, target, statusLine);
 }

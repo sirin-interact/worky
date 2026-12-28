@@ -350,17 +350,26 @@ def check(page, root, env, remote):
         page.keyboard.press("Control+,")
         nav.nth(4).click()
 
+    # What an agent has used shows without being asked for, as far as it is known.
+    expect(page.locator(".quota.codex")).to_contain_text("37%")
+    expect(page.locator(".quota.claude")).to_contain_text("—")
     agents()
-    for provider, label in [("claude", "Claude Code"), ("codex", "Codex CLI"), ("gemini", "Gemini CLI")]:
+    for label in ("Claude Code", "Codex CLI", "Gemini CLI"):
         row = page.locator(".agent-entry > button").filter(has_text=label)
         # Check the detected path before launching any external process.
         assert Path(row.locator("small").inner_text()).resolve().parent == fixtures
         row.click()
-        page.get_by_role("switch", name=f"{label} 사용량 표시").click()
-        if provider == "codex":
-            expect(row).to_contain_text("37%")
+        expect(page.get_by_role("switch", name=f"{label} 사용량 표시")).to_be_checked()
+    # An agent that is removed or installed meanwhile is noticed.
+    program = next(fixtures.glob("gemini*"))
+    away = root / program.name
+    program.rename(away)
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    expect(row).not_to_contain_text("agent-fixtures")
+    away.rename(program)
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    expect(row).to_contain_text("agent-fixtures")
     page.keyboard.press("Escape")
-    expect(page.locator(".quota.codex")).to_contain_text("37%")
 
     click("새 탭")
     menu("옵션 바꿔서 열기…")

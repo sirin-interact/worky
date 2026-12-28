@@ -48,6 +48,16 @@ export function launcherCommand(hostId: string, id: string): string[] | undefine
   return custom ? splitCommand(custom) : id === "shell" ? undefined : [id];
 }
 
+/** Whether to show how much of an agent's limits is used. Only what the user
+ * turned off is kept. */
+export function showsUsage(hostId: string, provider: string): boolean {
+  return overrides(hostId)[provider + "Live"] !== "off";
+}
+
+export function setShowsUsage(hostId: string, provider: string, on: boolean) {
+  configure(hostId, provider + "Live", on ? "" : "off");
+}
+
 /** What each agent was last started with, by host and agent. */
 const launches = signal<Record<string, Record<string, Options>>>(load("launchOptions", {}));
 launches.subscribe((value) => save("launchOptions", value));

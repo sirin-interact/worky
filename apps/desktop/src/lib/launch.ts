@@ -3,10 +3,14 @@ import { abilities, describeOptions } from "./options.ts";
 import { optionsFor, overrides } from "./preferences.ts";
 import type { Host } from "./store.ts";
 
+/** Whether an agent is on the device, as far as the device has told. */
+export function detected(host: Host, id: string) {
+  return !!(overrides(host.config.id)[id] || host.info?.programs[id]);
+}
+
 export function installed(host: Host, id: string) {
   if (host.state !== "open") return false;
-  if (overrides(host.config.id)[id] || id === "shell" || !host.info) return true;
-  return !!host.info.programs[id];
+  return id === "shell" || !host.info || detected(host, id);
 }
 
 /** What starting an agent here will use: its last options, or the shell's name. */
