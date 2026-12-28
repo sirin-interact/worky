@@ -268,6 +268,15 @@ func (m *Manager) reserve(owner string, trees ...string) {
 // Remove guards project removal (empty path) and removal/rename of reserved
 // roots or their ancestors. External programs still have normal OS access.
 func (m *Manager) Remove(projectID, path string, remove func() *protocol.Error) *protocol.Error {
+	// Without an open run there is nothing to guard, and one removal on a drive
+	// that does not answer must not hold up all the others. A run created in
+	// the meantime finds its project gone when it starts.
+	m.mu.Lock()
+	idle := len(m.runs) == 0
+	m.mu.Unlock()
+	if idle {
+		return remove()
+	}
 	m.resources.Lock()
 	defer m.resources.Unlock()
 	m.mu.Lock()

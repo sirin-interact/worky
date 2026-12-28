@@ -297,3 +297,24 @@ func TestBusyOnlyWhileSomethingRunsByItself(t *testing.T) {
 		t.Fatal("busy after dispatch has ended")
 	}
 }
+
+func TestRemovalsPassEachOtherWithoutRuns(t *testing.T) {
+	m := &Manager{runs: map[string]*protocol.Run{}, reserved: map[string]string{}}
+	stuck, other := make(chan struct{}), make(chan struct{})
+	started := make(chan struct{})
+	go m.Remove("", "/dead/drive", func() *protocol.Error { close(started); <-stuck; return nil })
+	<-started
+	go m.Remove("", "/here", func() *protocol.Error { close(other); return nil })
+	select {
+	case <-other:
+	case <-time.After(10 * time.Second):
+		t.Error("one removal waited for another")
+	}
+	close(stuck)
+
+	m.runs["r_1"] = &protocol.Run{RunSummary: protocol.RunSummary{ID: "r_1", ProjectID: "p_1"}}
+	perr := m.Remove("p_1", "", func() *protocol.Error { t.Error("removed a project with a run"); return nil })
+	if perr == nil || perr.Code != protocol.ErrInUse {
+		t.Fatalf("removal of a project in use: %v", perr)
+	}
+}
