@@ -28,7 +28,8 @@ file without overwriting each other's changes.
 - **Use your usual CLI.** Run any coding agent that works in a terminal.
 - **See who needs input.** The session list puts work that needs your attention first, across local and remote machines.
 - **Pick up where you left off.** Reconnect to a running terminal and keep its output, including wide characters in Korean, Japanese and Chinese.
-- **Check the result.** Open files in the built-in editor or preview Markdown alongside the session.
+- **Check the result.** Go through the changed files, open them in the built-in editor or preview documents, pictures and data beside the session.
+- **Finish the change.** Compare, stage and commit, then fetch, fast-forward or push from the Git panel.
 
 ## Run locally
 
@@ -81,6 +82,10 @@ uses the same protocol for local and remote sessions.
 | [Desktop app](./apps/desktop) | Tauri and TypeScript UI for sessions, terminals and files |
 | [Daemon](./daemon) | Git worktrees, process lifecycle and terminal output |
 | [Protocol](./packages/protocol) | Messages exchanged between the app and the daemon |
+
+The [desktop guide](./apps/desktop/README.md) covers building the installer and
+the portable package, shortcuts and usage indicators. A
+[Korean quick start](./apps/desktop/WINDOWS.ko.txt) comes with the package.
 
 ## Contributing
 

@@ -1,0 +1,202 @@
+# Worky desktop
+
+## Windows
+
+The 0.2.0 Windows x64 build needs Git on PATH and the WebView2 runtime.
+Use the current-user installer, or extract the entire portable package and
+open `Worky.exe`. Keep `workyd.exe` next to it. A Korean walkthrough is in
+[WINDOWS.ko.txt](WINDOWS.ko.txt).
+The app connects to the local daemon on 127.0.0.1 port 7433. A packaged
+build starts its own copy if nothing is listening. The daemon continues to
+run after the window closes to keep terminals and agent processes alive.
+It does not install an OS startup service. With no clients and no retained
+sessions, a service started by this package exits after about a minute.
+Standalone servers stay up by default.
+
+When upgrading, save work, close sessions and exit previous versions of
+workyd before opening the new package. A running server remains in control
+of its sessions. Older servers keep their original feature set. A new client
+never terminates another daemon to claim the port.
+
+The app speaks English and Korean. It starts in the system's language, and
+**Settings → General** switches it. The names below are the English ones.
+
+A **project** is a Git repository. A **task** is one of its worktrees with
+whatever runs in it.
+
+1. Choose **Add project** to browse the selected device, create a repository,
+   initialize a folder or clone from HTTPS, SSH or an absolute path on the
+   device. Git handles authentication. Embedded passwords are rejected. A
+   directory inside a linked worktree opens that worktree.
+2. Use **+** on a project to create a task: a branch, and an agent or a shell
+   to start in it. An agent can be given a model, an effort and a mode, as far
+   as its CLI takes them. What is not picked is not passed, so the CLI's own
+   settings decide, permissions included. The line at the bottom is the
+   command that will run, and can be edited. The options are kept for the
+   next time. Agents have to be installed and signed in on that device.
+3. The list on the left shows what each task is about and whether its agent
+   works, waits for you or is done. A task is named after what its agent does
+   until you rename it.
+4. Pick files on the right. Drag tabs to order them. **Split to the right** in
+   the tab bar puts one beside the others. Double-click a divider to reset it.
+5. Files that are more than their text have a preview: Markdown, SVG, HTML,
+   CSV and TSV, JSON, Jupyter notebooks, pictures, PDF, video, sound and
+   fonts. The icons under the file switch between preview, source and both
+   side by side. Pages are shown without running their scripts.
+6. **Changes** on the right lists what Git says is different. A click opens
+   the review, which goes through the files one by one: stage, discard or
+   open. F7 and Shift+F7 move between them. Discarding asks first and cannot
+   be undone. Only staged files are committed.
+7. The button beside the branch pushes or pulls the commits that are due. The
+   branch name opens a dialog to add a remote, fetch, fast-forward or push. A
+   pull needs a clean worktree and refuses a merge commit or rebase. A push
+   goes to one branch of the same name. Use the terminal for merges, other
+   refspecs or interactive authentication.
+
+The last task, open tabs, window bounds, panel sizes and theme are remembered
+locally. Save edits before quitting. Worky asks before discarding unsaved
+edits. When a program changes a file you are editing, the two versions can be
+compared before one is kept. The editor opens UTF-8 text up to 4 MiB,
+preserves UTF-8 BOM and CRLF, and uploads large saves in chunks. Automatic
+saving is off by default. If a file disappears while you edit, restoring it
+uses an exclusive create to protect any replacement.
+
+### Other devices
+
+**Settings → Devices** connects to a daemon on another machine by address and
+token. The token grants machine-level file and terminal access. Traffic is
+encrypted over Tailscale, over WSS through a TLS proxy or through an SSH
+tunnel. The dialog says so when an address is none of these. Remembered tokens
+are stored in the OS credential store, associated with the saved device and
+its exact address. Removing a device removes its saved credential and leaves
+its files and processes intact.
+
+The same page chooses which of this computer's networks others may reach it
+on. None is chosen at first. There is no relay server: a device connects over
+a network it already has.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+Shift+N | New task |
+| Ctrl+O | Add project |
+| Ctrl+K | Find a task |
+| Ctrl+Shift+J | Next task that needs input |
+| Ctrl+T / Ctrl+W | New tab, close tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next or previous tab |
+| Ctrl+` / Ctrl+Shift+` | Terminal below, a new one there |
+| Ctrl+P | Find a file by name |
+| Ctrl+Shift+F | Search in files |
+| Ctrl+F | Find in the file |
+| Ctrl+S / Ctrl+Shift+S | Save, save all |
+| Ctrl+Shift+G | Changes |
+| F7 / Shift+F7 | Next or previous changed file |
+| Ctrl+Enter | Commit from the message field |
+| Ctrl+B / Ctrl+Alt+B | Toggle the left or right panel |
+| Ctrl+, | Settings |
+
+Shells retain their usual editing shortcuts. When a terminal is focused, only
+the ones for the panels, the terminal below and the next task work.
+
+## Local development
+
+Run `pnpm install --frozen-lockfile` in the repository root. Start
+`go run ./cmd/workyd -allow-origin http://localhost:1420` in `daemon/`,
+then run `pnpm dev` at the root in a second terminal. The dev build connects
+to an existing daemon. If a packaged daemon is already using the default
+port, run the dev daemon with a separate `-addr 127.0.0.1:PORT` and
+`-config-dir DIR`. Set `WORKY_PORT` and `WORKY_CONFIG_DIR` for the desktop
+process to match.
+
+Run `pnpm typecheck` and `pnpm test` at the root. For the Rust shell run
+`cargo fmt --check` and `cargo clippy --all-targets --all-features -- -D warnings`
+in `src-tauri/`. The root `pnpm build:portable` compiles Go for the local
+machine and packages the Rust app with the matching sidecar.
+The UI-only build is `pnpm --filter @worky/desktop build`.
+
+On Windows x64, `pnpm package:windows` builds an NSIS installer, a portable
+distribution and a matching source archive in `output/desktop`. It writes a
+`SHA256SUMS.txt` file for all three. The portable
+archive includes only the executables, licensing and help files, and the
+optional usage helper. The release command does not publish or install the app. Signing
+requires a separately configured signing identity.
+
+To run the Go tests use `go test -count=1 ./...` and `go vet ./...` from
+`daemon/`. The Rust checks also include `cargo test --locked --all-features --lib`.
+
+### Desktop integration test
+
+The optional [smoke test](tests/smoke.py) serves the production frontend
+on loopback, starts two real workyd processes with temporary homes, and
+runs a headless Chromium session. It exercises all settings pages in both
+languages and at two window sizes, remote authentication, Git init and clone,
+tasks, previews, file saves, conflict handling, reviewing and discarding
+changes, a commit and a complete fetch, pull and push cycle against a
+disposable bare repository on disk. The test supplies local CLI fixtures for
+agent options, Codex RPC, the Claude status line and Gemini terminal output.
+It uses no agent accounts or external Git services.
+
+From the repository root, with Python 3.11+ and Playwright available, run
+
+```sh
+pnpm --filter @worky/desktop build
+python -m playwright install chromium
+python apps/desktop/tests/smoke.py
+```
+
+Set `WORKY_BROWSER` to an installed Chromium executable to skip the browser
+download. Set `WORKY_TEST_DAEMON` to an existing workyd executable to
+test a distribution instead of building the daemon from source.
+
+## Optional usage data
+
+The bottom of the task list can show how much of their limits the agents have
+used. It reads small JSON snapshots from the selected device's home folder at
+`~/.worky/usage/{claude,codex,gemini}.json` every minute and when the window
+becomes visible. An agent without a current reading is not shown.
+
+**Settings → Agents** has a switch for each agent, all off at first.
+
+For Codex, the daemon asks the installed, signed-in CLI every five minutes
+while the app is active. It starts the CLI's app server over stdio and
+forwards only usage windows.
+
+For Claude Code, new sessions started from Worky's menus on this device get a
+status line through a temporary
+[session setting](https://code.claude.com/docs/en/cli-reference). Worky removes
+the temporary file after the process exits. The original CLI configuration is
+left intact. A custom wrapper or a settings file of your own takes precedence.
+The command `"path/to/workyd" usage claude` can be copied there for other
+sessions. It reads stdin, stores the supported limits and prints a summary.
+
+For Gemini, Worky recognizes a used percentage and reset interval shown
+together on the visible Gemini CLI screen, for example after a
+[model stats request](https://geminicli.com/docs/reference/commands/#stats).
+It ignores context percentages, partial readings and terminal scrollback.
+Only the normalized usage and reset time are kept, in memory.
+
+The optional Node helper requires Node.js 22.18+ and runs on the host whose
+usage you want to show. Run it from the repository or use an absolute
+path to the helper. It writes only usage windows and an update timestamp.
+
+- **Codex** — Run `node apps/desktop/usage.mjs codex` to request a snapshot
+  from the signed-in CLI through
+  [account/rateLimits/read](https://developers.openai.com/codex/app-server/).
+  Pass `--stdin` to import a JSON response instead.
+- **Claude** — Use `node "/absolute/path/to/apps/desktop/usage.mjs" claude`
+  as a [Claude Code status line command](https://code.claude.com/docs/en/statusline)
+  or supply the status-line JSON on stdin. Only the `rate_limits` fields
+  are needed. The helper prints a short summary.
+- **Gemini** — Supply the JSON format below to
+  `node apps/desktop/usage.mjs gemini` on stdin. Worky does not retrieve
+  Gemini account data.
+
+Any exporter can write the same format directly. Each snapshot can contain
+one or two windows. `usedPercent` is a number from 0 to 100. The optional
+`resetsAt` is a Unix timestamp in seconds or milliseconds. Expired windows
+are hidden. The following example shows the shape of the data.
+
+```json
+{ "windows": [{ "usedPercent": 12, "label": "5h" }, { "usedPercent": 34, "label": "주간" }] }
+```
+
+Worky does not edit existing CLI configuration files or open agents' private session logs.
