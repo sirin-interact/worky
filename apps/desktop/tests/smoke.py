@@ -1,0 +1,531 @@
+"""Exercise the built UI with real local servers and disposable Git worktrees.
+
+Run after pnpm --filter @worky/desktop build. Requires Python 3.11+ and
+Playwright with Chromium. WORKY_BROWSER can specify a browser executable.
+WORKY_TEST_DAEMON can point at the workyd binary from a package.
+"""
+import base64
+import contextlib
+import functools
+import http.server
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+import wave
+import zlib
+from pathlib import Path
+from urllib.parse import urlencode
+
+from playwright.sync_api import expect, sync_playwright
+
+import agent_fixtures
+
+DESKTOP = Path(__file__).resolve().parents[1]
+REPO = DESKTOP.parents[1]
+
+
+class Static(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        # The URL of the test web client contains an ephemeral local token.
+        pass
+
+
+@contextlib.contextmanager
+def frontend():
+    handler = functools.partial(Static, directory=str(DESKTOP / "dist"))
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@contextlib.contextmanager
+def daemon(binary, origin, config, env):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        addr = f"127.0.0.1:{probe.getsockname()[1]}"
+    proc = subprocess.Popen(
+        [binary, "-addr", addr, "-config-dir", config, "-allow-origin", origin],
+        cwd=config.parent, env=env, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and proc.poll() is None:
+            with socket.socket() as probe:
+                if not probe.connect_ex(("127.0.0.1", int(addr.split(":")[1]))):
+                    break
+            time.sleep(0.1)
+        else:
+            raise RuntimeError("workyd did not start")
+        yield addr, (config / "token").read_text().strip()
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=15)
+
+
+def check(page, root, env, remote):
+    source = root / "source"
+    checkout = root / "한글 작업"
+    source.mkdir()
+
+    def git(directory, *args):
+        return subprocess.check_output(
+            ["git", "-C", directory, *args], env=env, encoding="utf-8"
+        ).strip()
+
+    git(source, "init", "-q", "-b", "main")
+    (source / "README.md").write_text("# Worky\n\n## Tests\n", encoding="utf-8")
+    (source / "one.ts").write_bytes(b"// first\r\n")
+    original = b"\xef\xbb\xbf" + ("// 한글 파일" * 48 + "\r\n").encode() * 960
+    assert len(original) > 512 * 1024
+    (source / "big.txt").write_bytes(original)
+    git(source, "add", ".")
+    git(source, "commit", "-q", "-m", "Initial")
+
+    bare = root / "검증용 원격.git"
+    git(root, "init", "--bare", "-q", "-b", "main", str(bare))
+    git(source, "remote", "add", "origin", str(bare))
+    git(source, "push", "-q", "-u", "origin", "main")
+
+    def button(name):
+        return page.get_by_role("button", name=name, exact=True)
+
+    def click(name):
+        button(name).first.click()
+
+    def menu(name):
+        page.get_by_role("menu").get_by_role("menuitem", name=name, exact=True).click()
+
+    def submit():
+        page.locator(".dialog button[type=submit]").click()
+        page.locator(".dialog").wait_for(state="hidden")
+
+    def sync():
+        """Opens the dialog behind the branch name."""
+        click("변경 사항") if page.locator(".branch-line").count() == 0 else None
+        page.locator(".branch-line button").first.click()
+
+    def sync_action(expected):
+        page.locator(".dialog button[type=submit]").click()
+        expect(page.locator(".sync-note")).to_contain_text(expected)
+
+    def files():
+        if page.locator("#file-query").count() == 0:
+            click("파일")
+
+    def pick(name):
+        files()
+        page.locator(f'.node[title="{name}"]').click()
+
+    def edit(name, text):
+        pick(name)
+        page.locator(".cm-content").click()
+        page.keyboard.press("Control+End")
+        page.keyboard.insert_text(text)
+        page.locator(".tab.front .tab-close.dirty").wait_for()
+
+    def notice(text):
+        expect(page.locator(".notice")).to_contain_text(text)
+
+    page.locator(".home-row:not([disabled])").first.wait_for()
+    page.keyboard.press("Control+,")
+    nav = page.locator(".side nav .row")
+    expect(nav).to_have_count(8)
+    for language, title in [("English", "General"), ("한국어", "일반")]:
+        button(language).click()
+        expect(page.locator(".settings h1")).to_have_text(title)
+        for width, height in [(720, 480), (1366, 840)]:
+            page.set_viewport_size({"width": width, "height": height})
+            for index in range(8):
+                nav.nth(index).click()
+                assert page.locator(".settings .sheet").evaluate(
+                    "el => el.scrollWidth <= el.clientWidth + 1"
+                ), (language, width, index)
+        nav.first.click()
+    nav.nth(5).click()
+    expect(page.get_by_role("heading", name="다른 기기에서 접속 허용")).to_be_visible()
+    share = page.get_by_role("switch", name="Tailscale 접속 허용")
+    expect(share).to_have_attribute("aria-checked", "false")
+    share.click()
+    expect(share).to_have_attribute("aria-checked", "true")
+    expect(page.get_by_role("switch", name="Wi-Fi 접속 허용")).to_have_attribute("aria-checked", "false")
+    click("주소 복사")
+    assert page.evaluate("navigator.clipboard.readText()") == "100.64.0.12:7433"
+    share.click()
+    expect(button("주소 복사")).to_have_count(0)
+    click("기기 추가")
+    address, token = remote
+    page.get_by_label("이름", exact=True).fill("QA")
+    page.get_by_label("주소", exact=True).fill(address)
+    field = page.get_by_label("토큰", exact=True)
+    field.fill("wrong")
+    page.locator(".dialog button[type=submit]").click()
+    expect(page.locator(".dialog .strip.bad")).to_contain_text("토큰")
+    field.fill(token)
+    submit()
+    devices = page.locator(".setting").first.locator(".setting-row")
+    expect(devices.last).to_contain_text("QA")
+    expect(devices.last).to_contain_text("연결됨")
+    assert token not in page.evaluate("JSON.stringify(localStorage)")
+    click("QA 메뉴")
+    menu("삭제")
+    submit()
+    expect(devices).to_have_count(1)
+    page.keyboard.press("Escape")
+    print("Settings in both languages, authentication and device removal passed")
+
+    page.keyboard.press("Control+o")
+    page.get_by_role("tab", name="새 저장소").click()
+    page.get_by_label("폴더 이름", exact=True).fill("새 프로젝트")
+    submit()
+    assert (root / "새 프로젝트" / ".git").is_dir()
+    sync()
+    page.get_by_label("주소", exact=True).fill(str(bare))
+    sync_action("원격을 추가")
+    assert Path(git(root / "새 프로젝트", "remote", "get-url", "origin")).samefile(bare)
+    page.keyboard.press("Escape")
+    page.locator(".side-foot").get_by_role("button", name="프로젝트 추가").click()
+    page.get_by_role("tab", name="저장소 복제").click()
+    page.get_by_label("저장소 주소", exact=True).fill(str(bare))
+    page.get_by_label("폴더 이름", exact=True).fill(checkout.name)
+    submit()
+    pick("README.md")
+    expect(page.locator(".md-body h1")).to_have_text("Worky")
+    page.keyboard.press("Control+Shift+n")
+    sizes = set()
+    for agent in ("Claude Code", "Codex CLI", "Gemini CLI", "터미널"):
+        click(agent)
+        box = page.locator(".dialog").bounding_box()
+        sizes.add((round(box["width"]), round(box["height"])))
+    assert len(sizes) == 1, sizes
+    page.get_by_label("브랜치", exact=True).fill("feat/smoke")
+    submit()
+    task = page.locator(".task[aria-current]")
+    expect(task).to_contain_text("feat/smoke")
+    assert "feat/smoke" in git(checkout, "worktree", "list", "--porcelain")
+    page.locator(".xterm-screen").first.wait_for()
+    task.click(button="right")
+    menu("이름 바꾸기")
+    page.get_by_label("이름", exact=True).fill("연기 시험")
+    submit()
+    expect(task).to_contain_text("연기 시험")
+    task.click(button="right")
+    menu("작업 삭제")
+    submit()
+    expect(page.locator(".task", has_text="연기 시험")).to_have_count(0)
+    assert "feat/smoke" not in git(checkout, "worktree", "list", "--porcelain")
+    page.locator(".project", has=button(f"{checkout.name} 새 작업")).locator(".task").first.click()
+    page.locator(".md-body h1").wait_for()
+    print("Initialization, local clone, Markdown and tasks passed")
+
+    (source / "README.md").write_text("# Worky remote\n", encoding="utf-8")
+    git(source, "commit", "-am", "Remote update", "-q")
+    git(source, "push", "-q", "origin", "main")
+    sync()
+    sync_action("가져왔습니다")
+    expect(page.locator(".sync-log")).to_contain_text("Remote update")
+    assert git(checkout, "rev-parse", "HEAD") != git(bare, "rev-parse", "main")
+    page.get_by_role("tab", name="풀").click()
+    sync_action("풀했습니다")
+    assert git(checkout, "rev-parse", "HEAD") == git(bare, "rev-parse", "main")
+    page.keyboard.press("Escape")
+    expect(page.locator(".md-body h1")).to_have_text("Worky remote")
+    print("Remote setup, fetch and fast-forward with a live document passed")
+
+    edit("big.txt", "끝")
+    edit("one.ts", "// local")
+    sync()
+    page.get_by_role("tab", name="풀").click()
+    expect(page.locator(".sync-note")).to_contain_text("저장하지 않은")
+    expect(page.locator(".dialog button[type=submit]")).to_be_disabled()
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+Shift+s")
+    expect(page.locator(".tab-close.dirty")).to_have_count(0)
+    assert (checkout / "big.txt").read_bytes() == original + "끝".encode()
+    assert (checkout / "one.ts").read_bytes() == b"// first\r\n// local"
+    edit("one.ts", " change")
+    page.keyboard.press("Control+w")
+    submit()
+    assert (checkout / "one.ts").read_bytes().endswith(b"// local change")
+
+    (checkout / "scrap.txt").write_text("scrap\n", encoding="utf-8")
+    click("변경 사항")
+    page.locator('.change-main[title="scrap.txt"]').hover()
+    click("scrap.txt 파일 삭제")
+    submit()
+    expect(page.locator('.change-main[title="scrap.txt"]')).to_have_count(0)
+    assert not (checkout / "scrap.txt").exists()
+    page.locator('.change-main[title="one.ts"]').click()
+    expect(page.locator(".diff-row.added")).to_contain_text("local change")
+    page.locator(".review-foot").get_by_role("button", name="스테이징").click()
+    expect(page.locator(".change .name").first).to_have_text("one.ts")
+    page.wait_for_function("document.querySelector('.list section .heading')?.textContent.startsWith('스테이징됨')")
+    assert git(checkout, "diff", "--cached", "--name-only") == "one.ts"
+    page.get_by_label("커밋 메시지", exact=True).fill("Scoped commit")
+    page.locator(".commit button").click()
+    notice("커밋을 완료했습니다")
+    assert git(checkout, "log", "-1", "--pretty=%s") == "Scoped commit"
+    click("커밋 1개 푸시")
+    notice("푸시했습니다")
+    assert git(checkout, "rev-parse", "HEAD") == git(bare, "rev-parse", "main")
+    print("Unsaved files, discarding, reviewing, committing and pushing passed")
+
+    edit("one.ts", "// pending")
+    external = b"// external edit\r\n"
+    (checkout / "one.ts").write_bytes(external)
+    page.locator(".file-strip").wait_for()
+    click("비교")
+    expect(page.locator(".diff-row.removed").first).to_contain_text("external edit")
+    expect(page.locator(".diff-row.added").last).to_contain_text("pending")
+    page.keyboard.press("Control+w")
+    page.locator(".dialog button[type=submit]").click()
+    page.locator(".dialog .strip.bad").wait_for()
+    click("저장 안 함")
+    assert (checkout / "one.ts").read_bytes() == external
+    print("UTF-8, CRLF, large save and conflict recovery passed")
+
+    samples(checkout)
+    (checkout / "clip.webm").write_bytes(base64.b64decode(page.evaluate(CLIP)))
+    click("새로 고침") if button("새로 고침").count() else None
+    files()
+    for name, seen in [("shape.svg", ".picture img"), ("dot.png", ".picture img"), ("cells.csv", ".table-body .table-row"),
+                       ("study.ipynb", ".cell .code"), ("tone.wav", ".media audio"), ("face.woff2", ".font p")]:
+        page.locator(f'.node[title="{name}"]').click()
+        page.locator(seen).first.wait_for()
+        if seen.endswith("img"):
+            page.wait_for_function("document.querySelector('.picture img')?.naturalWidth > 0")
+        page.keyboard.press("Control+w")
+    page.locator('.node[title="study.ipynb"]').click()
+    here = page.url
+    with page.expect_popup() as popup:
+        page.locator(".notebook a").click()
+    popup.value.close()
+    assert page.url == here, "a link took the app's window away"
+    page.locator('.node[title="clip.webm"]').click()
+    page.wait_for_function("document.querySelector('.media video')?.videoWidth === 64")
+    assert page.evaluate("document.querySelector('.media video').play().then(() => true)")
+    page.locator('.node[title="paper.pdf"]').click()
+    # A browser without a PDF viewer gets a note instead.
+    shown = "iframe.page[src^='blob:']" if page.evaluate("navigator.pdfViewerEnabled") else ".viewer-problem"
+    page.locator(shown).wait_for()
+    page.locator('.node[title="cells.csv"]').click()
+    # A quoted comma stays in its cell, and only the rows in sight are drawn.
+    expect(page.locator(".table-body .table-row").first).to_contain_text("a, b")
+    assert page.locator(".table-body .table-row").count() < 200
+    page.locator('.node[title="data.json"]').click()
+    page.locator(".cm-content").wait_for()
+    click("미리보기")
+    expect(page.locator(".json")).to_contain_text("workspace")
+    page.locator('.node[title="page.html"]').click()
+    page.locator(".cm-content").wait_for()
+    click("미리보기")
+    frame = page.frame_locator("iframe.page")
+    expect(frame.locator("h1")).to_have_text("Page")
+    # The page brought its style, and its script did not run.
+    assert frame.locator("h1").evaluate("el => getComputedStyle(el).color") == "rgb(1, 2, 3)"
+    assert not page.evaluate("window.ran")
+    print("Previews of documents, pictures, tables, data, notebooks, video, sound, fonts, PDF and pages passed")
+
+    fixtures = root / "agent-fixtures"
+
+    def wait_for_file(name):
+        for _ in range(180):
+            if (fixtures / name).is_file():
+                return
+            page.wait_for_timeout(100)
+        raise AssertionError("Agent fixture did not respond: " + name)
+
+    def agents():
+        page.keyboard.press("Control+,")
+        nav.nth(4).click()
+
+    agents()
+    for provider, label in [("claude", "Claude Code"), ("codex", "Codex CLI"), ("gemini", "Gemini CLI")]:
+        row = page.locator(".agent-entry > button").filter(has_text=label)
+        # Check the detected path before launching any external process.
+        assert Path(row.locator("small").inner_text()).resolve().parent == fixtures
+        row.click()
+        page.get_by_role("switch", name=f"{label} 사용량 표시").click()
+        if provider == "codex":
+            expect(row).to_contain_text("37%")
+    page.keyboard.press("Escape")
+    expect(page.locator(".quota.codex")).to_contain_text("37%")
+
+    click("새 탭")
+    menu("옵션 바꿔서 열기…")
+    click("Claude Code")
+    page.get_by_role("button", name="모델: 기본 모델").click()
+    page.get_by_role("menuitemradio", name="Opus").click()
+    page.get_by_role("radio", name="high", exact=True).click()
+    click("Fast")
+    submit()
+    wait_for_file("claude-ok")
+    arguments = json.loads((fixtures / "claude-ok").read_text(encoding="utf-8"))
+    assert arguments["rest"] == ["--model", "opus", "--effort", "high"], arguments
+    assert arguments["settings"]["fastMode"] is True, arguments
+    page.locator(".strip.in-sheet").wait_for()
+    (fixtures / "claude-ok").unlink()
+    click("다시 실행")
+    wait_for_file("claude-ok")
+    click("새 탭")
+    expect(page.get_by_role("menuitem", name="Claude Code")).to_contain_text("Opus · high · fast")
+    page.keyboard.press("Escape")
+    agents()
+    expect(page.locator(".agent-entry").first).to_contain_text("42%")
+    expect(page.locator(".agent-entry").first).to_contain_text("12%")
+    page.keyboard.press("Escape")
+    data = (root / ".worky/usage/claude.json").read_text(encoding="utf-8")
+    assert "unused-fixture" not in data
+    assert not (root / ".claude/settings.json").exists()
+    click("새 탭")
+    page.get_by_role("menuitem", name="Gemini CLI").click()
+    wait_for_file("gemini-ready")
+    page.locator(".xterm-screen").first.wait_for()
+    page.wait_for_timeout(650)
+    expect(page.locator(".quota.gemini")).to_have_count(0)
+    (fixtures / "gemini-continue").touch()
+    expect(page.locator(".quota.gemini")).to_contain_text("29%")
+    expect(page.locator(".quota.codex")).to_contain_text("37%")
+    expect(page.locator(".quota.claude")).to_contain_text("42%")
+    assert not (root / ".worky/usage/gemini.json").exists()
+    assert not list(fixtures.glob("worky-claude-*.json"))
+    assert "unused-fixture" not in page.evaluate("JSON.stringify(localStorage)")
+    print("Agent options, restarting, status-line handoff, screen limits and usage isolation passed")
+
+
+# Records a changing canvas, as the text of a WebM file. A recorder that has
+# just started can take a while until it has its first picture.
+CLIP = """async () => {
+  const canvas = Object.assign(document.createElement("canvas"), { width: 64, height: 48 });
+  const paint = canvas.getContext("2d");
+  const recorder = new MediaRecorder(canvas.captureStream(20), { mimeType: "video/webm" });
+  const parts = [];
+  recorder.ondataavailable = (event) => parts.push(event.data);
+  const stopped = new Promise((resolve) => { recorder.onstop = resolve; });
+  recorder.start(100);
+  const size = () => parts.reduce((sum, part) => sum + part.size, 0);
+  for (let i = 0; i < 200 && size() < 1500; i++) {
+    paint.fillStyle = `hsl(${i * 30} 70% 60%)`;
+    paint.fillRect(0, 0, 64, 48);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  recorder.stop();
+  await stopped;
+  const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
+  return btoa(String.fromCharCode(...bytes));
+}"""
+
+
+def fake_networks(page):
+    """Answers for the daemon where it is asked about networks. Listening on a
+    real one could open the test to others, and makes Windows ask the user."""
+    shared = set()
+
+    def answer(message):
+        def network(name, tailscale, address):
+            return {"id": name, "name": name, "tailscale": tailscale, "addresses": [address] if address else [],
+                    "shared": name in shared, "fixed": False, "error": ""}
+        return json.dumps({"id": message["id"], "result": {"port": 7433, "interfaces": [
+            network("Tailscale", True, "100.64.0.12"), network("Wi-Fi", False, "192.0.2.7"), network("Ethernet", False, "")]}})
+
+    def route(ws):
+        server = ws.connect_to_server()
+
+        def on_message(message):
+            if isinstance(message, str) and '"network.' in message:
+                asked = json.loads(message)
+                if asked["method"] == "network.share":
+                    shared.clear()
+                    shared.update(asked["params"]["interfaces"])
+                ws.send(answer(asked))
+            else:
+                server.send(message)
+
+        ws.on_message(on_message)
+
+    page.route_web_socket("**/v1/ws", route)
+
+
+def samples(folder):
+    """One small file for each kind of preview."""
+    rows = b"".join(b"\0" + b"\x40\x80\xc0" * 8 for _ in range(8))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    (folder / "dot.png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0))
+                                     + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    (folder / "shape.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></svg>', encoding="utf-8")
+    (folder / "cells.csv").write_text("이름,값\n" + '"a, b",1\n' * 3000, encoding="utf-8")
+    (folder / "data.json").write_text('{"kind": "workspace", "items": [1, 2]}', encoding="utf-8")
+    (folder / "page.css").write_text("h1 { color: rgb(1, 2, 3) }", encoding="utf-8")
+    (folder / "page.html").write_text('<link rel="stylesheet" href="page.css"><h1>Page</h1><script>top.ran = true</script>', encoding="utf-8")
+    (folder / "study.ipynb").write_text(json.dumps({"cells": [
+        {"cell_type": "markdown", "source": "[link](https://worky.invalid/)"},
+        {"cell_type": "code", "source": "1 + 1", "execution_count": 1, "outputs": []}]}), encoding="utf-8")
+    (folder / "paper.pdf").write_bytes(b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+                                       b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+                                       b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 72 72]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF")
+    with wave.open(str(folder / "tone.wav"), "wb") as sound:
+        sound.setnchannels(1)
+        sound.setsampwidth(2)
+        sound.setframerate(8000)
+        sound.writeframes(b"\0\0" * 800)
+    shutil.copy(DESKTOP / "src/fonts/worky-mono.woff2", folder / "face.woff2")
+
+
+def main():
+    if not (DESKTOP / "dist" / "index.html").is_file():
+        raise SystemExit("Build the frontend first.")
+    with tempfile.TemporaryDirectory(prefix="worky-smoke-") as tmp:
+        root = Path(tmp).resolve()
+        binary = os.environ.get("WORKY_TEST_DAEMON")
+        if binary:
+            binary = Path(binary).resolve(strict=True)
+        else:
+            binary = root / ("workyd.exe" if os.name == "nt" else "workyd")
+            subprocess.run(["go", "build", "-o", binary, "./cmd/workyd"],
+                           cwd=REPO / "daemon", check=True)
+        # Never read or update developer Git settings, credentials or projects.
+        git_config = root / ".gitconfig"
+        git_config.write_text("[user]\n name = Worky Test\n email = test@example.invalid\n"
+                              "[core]\n autocrlf = false\n", encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(HOME=str(root), USERPROFILE=str(root), GIT_CONFIG_NOSYSTEM="1",
+                   GIT_CONFIG_GLOBAL=str(git_config))
+        browser_exe = os.environ.get("WORKY_BROWSER") or (
+            shutil.which("google-chrome") or shutil.which("chromium")
+        )
+        agent_fixtures.install(root, env, binary)
+        with frontend() as origin, daemon(binary, origin, root / "local", env) as local, \
+                daemon(binary, origin, root / "remote", env) as remote, sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=browser_exe)
+            try:
+                page = browser.new_page(locale="ko-KR")
+                page.set_default_timeout(45000)
+                expect.set_options(timeout=30000)
+                errors = []
+                page.on("pageerror", lambda exc: errors.append(exc))
+                page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
+                fake_networks(page)
+                query = urlencode({"daemon": f"ws://{local[0]}/v1/ws", "token": local[1]})
+                page.goto(origin + "/?" + query)
+                check(page, root, env, remote)
+                assert not errors, errors
+            finally:
+                browser.close()
+
+
+if __name__ == "__main__":
+    main()
