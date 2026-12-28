@@ -98,7 +98,11 @@ func (c *capped) Write(p []byte) (int, error) {
 
 // git runs git in dir and returns what it printed.
 func git(limit time.Duration, dir string, args ...string) (string, error) {
-	out, _, err := gitRun{limit: limit}.run(dir, args...)
+	return gitContext(context.Background(), limit, dir, args...)
+}
+
+func gitContext(parent context.Context, limit time.Duration, dir string, args ...string) (string, error) {
+	out, _, err := gitRun{limit: limit}.runContext(parent, dir, args...)
 	return out, err
 }
 
@@ -114,7 +118,11 @@ type gitRun struct {
 // run runs git in dir and returns what it printed. git is stopped when that
 // is more than r.max, and cut is then true.
 func (r gitRun) run(dir string, args ...string) (out string, cut bool, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), r.limit)
+	return r.runContext(context.Background(), dir, args...)
+}
+
+func (r gitRun) runContext(parent context.Context, dir string, args ...string) (out string, cut bool, err error) {
+	ctx, cancel := context.WithTimeout(parent, r.limit)
 	defer cancel()
 
 	// git goes to the directory itself. When the drive it is on does not

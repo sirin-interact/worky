@@ -342,6 +342,7 @@ func TestCloseSession(t *testing.T) {
 func TestCreateErrors(t *testing.T) {
 	m, _ := newManager(t)
 	argv, env := ptytest.Command(ptytest.Echo)
+	task, empty, bad := "change a label", "  \n", "a\x00b"
 
 	tests := []struct {
 		name   string
@@ -351,6 +352,11 @@ func TestCreateErrors(t *testing.T) {
 		{"missing cwd", protocol.SessionCreateParams{Cwd: "/no/such/dir/anywhere", Cols: 80, Rows: 24, Command: argv, Env: env}, protocol.ErrInvalidRequest},
 		{"zero size", protocol.SessionCreateParams{Cwd: workDir, Cols: 0, Rows: 24, Command: argv, Env: env}, protocol.ErrInvalidRequest},
 		{"unknown command", protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{"worky-no-such-command"}}, protocol.ErrSpawnFailed},
+		{"task in default shell", protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Task: &task}, protocol.ErrInvalidRequest},
+		{"task in explicit shell", protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{"sh"}, Task: &task}, protocol.ErrInvalidRequest},
+		{"task with extra flags", protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{"codex", "-m"}, Task: &task}, protocol.ErrInvalidRequest},
+		{"empty task", protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{"codex"}, Task: &empty}, protocol.ErrInvalidRequest},
+		{"invalid task", protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{"codex"}, Task: &bad}, protocol.ErrInvalidRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

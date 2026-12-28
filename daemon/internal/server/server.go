@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/auth"
+	"github.com/sirin-interact/worky/daemon/internal/orchestration"
 	"github.com/sirin-interact/worky/daemon/internal/project"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/session"
@@ -29,6 +30,8 @@ var appOrigins = []string{
 
 // Options configures the server.
 type Options struct {
+	// Runs is optional for hosts that only serve terminal sessions.
+	Runs *orchestration.Manager
 	// Token is what a client must present.
 	Token string
 	// Version is the daemon's build version.
@@ -86,6 +89,9 @@ func New(o Options) http.Handler {
 	// This one is for the programs in the sessions, which are given a key for
 	// it and never see the token.
 	mux.HandleFunc("POST /v1/report/{key}", s.report)
+	if o.Runs != nil {
+		mux.HandleFunc("POST /v1/worker", s.worker)
+	}
 	return mux
 }
 

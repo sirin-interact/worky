@@ -48,8 +48,10 @@ type conn struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	remote   string // where the client is, for the log
-	clientID string
+	remote    string // where the client is, for the log
+	clientID  string
+	runListen atomic.Bool
+	runHints  map[string]int64 // latest seq while a hint is queued, under mu
 
 	control chan outgoing // JSON messages waiting to be sent
 	wake    chan struct{} // signals that a channel may have a frame to send
@@ -117,6 +119,10 @@ func (c *conn) serve() {
 	}
 	defer c.srv.Sessions.Subscribe(forward)()
 	defer c.srv.Projects.Subscribe(forward)()
+	if c.srv.Runs != nil {
+		c.runHints = make(map[string]int64)
+		defer c.srv.Runs.Subscribe(c.runChanged)()
+	}
 	defer c.detachAll()
 	defer c.unwatchAll()
 
@@ -181,10 +187,16 @@ func (c *conn) handshake() bool {
 	c.clientID = session.NewClientID()
 	hostname, _ := os.Hostname()
 	result := protocol.HelloResult{
-		Protocol: version,
-		ClientID: c.clientID,
-		Daemon:   protocol.Program{Name: "workyd", Version: c.srv.Version},
-		Host:     protocol.Host{Hostname: hostname, OS: protocol.HostOS(runtime.GOOS)},
+		Protocol:   version,
+		ClientID:   c.clientID,
+		Daemon:     protocol.Program{Name: "workyd", Version: c.srv.Version},
+		Host:       protocol.Host{Hostname: hostname, OS: protocol.HostOS(runtime.GOOS)},
+		TaskAgents: session.TaskAgents(),
+	}
+	if runs := c.srv.Runs; runs != nil {
+		result.Capabilities = []string{protocol.OrchestrationV1}
+		result.StoreID = runs.StoreID()
+		result.RunSlots = runs.Capacity()
 	}
 	err = c.ws.Write(ctx, websocket.MessageText, mustMarshal(protocol.Response{ID: req.ID, Result: mustMarshal(result)}))
 	return err == nil
@@ -264,6 +276,11 @@ func (c *conn) handleFrame(data []byte) bool {
 	c.mu.Unlock()
 
 	if accept && (frame.Type == protocol.FrameInput || frame.Type == protocol.FrameReply) {
+		if frame.Type == protocol.FrameInput {
+			if owner := ch.sess.Info().Managed; owner != nil && owner.Verifier {
+				return true
+			}
+		}
 		ch.sess.Input(frame.Payload)
 	}
 	return true
@@ -294,6 +311,12 @@ func (c *conn) dispatch(req protocol.Request) (result any, then func(), perr *pr
 	}
 
 	switch req.Method {
+	case protocol.MethodRunSubscribe:
+		if c.srv.Runs == nil {
+			return nil, nil, protocol.Errorf(protocol.ErrUnknownMethod, "run support unavailable")
+		}
+		c.runListen.Store(true)
+		return empty{}, nil, nil
 	case protocol.MethodSessionList:
 		return protocol.SessionListResult{Sessions: sessions.List()}, nil, nil
 

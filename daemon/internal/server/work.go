@@ -89,6 +89,17 @@ func do[P any](req protocol.Request, fn func(P) *protocol.Error) work {
 // one that dispatch answers in order.
 func (c *conn) background(req protocol.Request) work {
 	projects, sessions := c.srv.Projects, c.srv.Sessions
+	if runs := c.srv.Runs; runs != nil {
+		switch req.Method {
+		case protocol.MethodRunGet, protocol.MethodRunList, protocol.MethodRunEvents, protocol.MethodCommandGet, protocol.MethodAttemptGet:
+			return answer(req, func(q protocol.RunQuery) (any, *protocol.Error) { return runs.Query(req.Method, q) })
+		case protocol.MethodRunCreate, protocol.MethodRunStart, protocol.MethodRunCancel, protocol.MethodRunRelease,
+			protocol.MethodTaskRetry, protocol.MethodDecisionResolve, protocol.MethodAttemptReport, protocol.MethodAttemptAsk, protocol.MethodAttemptResolveUnknown:
+			return answer(req, func(p protocol.RunCommand) (protocol.RunReceipt, *protocol.Error) {
+				return runs.Command(req.Method, c.clientID, p)
+			})
+		}
+	}
 
 	switch req.Method {
 	case protocol.MethodDaemonStop:
@@ -124,7 +135,7 @@ func (c *conn) background(req protocol.Request) work {
 		})
 	case protocol.MethodProjectRemove:
 		return do(req, func(p protocol.ProjectIDParams) *protocol.Error {
-			return projects.Remove(p.ProjectID)
+			return c.guardRemoval(p.ProjectID, "", func() *protocol.Error { return projects.Remove(p.ProjectID) })
 		})
 
 	case protocol.MethodWorktreeCreate:
@@ -149,7 +160,7 @@ func (c *conn) background(req protocol.Request) work {
 			if sessions.InWorktree(worktree.Path, func(cwd string) bool { return project.Within(worktree.Path, cwd) }) {
 				return protocol.Errorf(protocol.ErrInUse, "close the sessions in %q first", worktree.Path)
 			}
-			return projects.RemoveWorktree(p)
+			return c.guardRemoval(p.ProjectID, worktree.Path, func() *protocol.Error { return projects.RemoveWorktree(p) })
 		})
 
 	case protocol.MethodFsRoots:
@@ -171,9 +182,13 @@ func (c *conn) background(req protocol.Request) work {
 	case protocol.MethodFsMkdir:
 		return do(req, func(p protocol.FsPathParams) *protocol.Error { return files.Mkdir(p.Path) })
 	case protocol.MethodFsRename:
-		return c.touches(do(req, func(p protocol.FsRenameParams) *protocol.Error { return files.Rename(p.From, p.To) }))
+		return c.touches(do(req, func(p protocol.FsRenameParams) *protocol.Error {
+			return c.guardRemoval("", p.From, func() *protocol.Error { return files.Rename(p.From, p.To) })
+		}))
 	case protocol.MethodFsRemove:
-		return c.touches(do(req, func(p protocol.FsRemoveParams) *protocol.Error { return files.Remove(p.Path, p.Recursive) }))
+		return c.touches(do(req, func(p protocol.FsRemoveParams) *protocol.Error {
+			return c.guardRemoval("", p.Path, func() *protocol.Error { return files.Remove(p.Path, p.Recursive) })
+		}))
 
 	case protocol.MethodFsSearch:
 		// A search ends with the connection that asked for it.

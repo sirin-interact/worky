@@ -1,0 +1,74 @@
+package session
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/sirin-interact/worky/daemon/internal/protocol"
+)
+
+// Check the daemon's PATH once. Discovery never starts an agent.
+var TaskAgents = sync.OnceValue(func() []string {
+	var names []string
+	for _, name := range []string{"codex", "claude", "gemini"} {
+		if taskProgram(name) != nil {
+			names = append(names, name)
+		}
+	}
+	return names
+})
+
+// Never pass free text through cmd.exe. Some Windows npm installs expose
+// only a .cmd shim, so launch the known entry point next to it directly.
+func taskProgram(name string) []string {
+	path, err := exec.LookPath(name)
+	if err != nil || !filepath.IsAbs(path) {
+		return nil
+	}
+	if runtime.GOOS != "windows" || strings.EqualFold(filepath.Ext(path), ".exe") {
+		return []string{path}
+	}
+	root := filepath.Join(filepath.Dir(path), "node_modules")
+	if name == "claude" {
+		bin := filepath.Join(root, "@anthropic-ai", "claude-code", "bin", "claude.exe")
+		if file, err := os.Stat(bin); err == nil && file.Mode().IsRegular() {
+			return []string{bin}
+		}
+	}
+	entry := map[string]string{
+		"codex":  "@openai/codex/bin/codex.js",
+		"claude": "@anthropic-ai/claude-code/cli.js",
+		"gemini": "@google/gemini-cli/dist/index.js",
+	}
+	js := filepath.Join(root, entry[name])
+	node, err := exec.LookPath("node.exe")
+	if err != nil || !filepath.IsAbs(node) {
+		return nil
+	}
+	if file, err := os.Stat(js); err != nil || !file.Mode().IsRegular() {
+		return nil
+	}
+	return []string{node, js}
+}
+
+const taskGuide = "요청 범위만 직접 처리하세요. 기존 변경을 보존하고, 요청이 없으면 위임·계획서·무관한 리팩터링·커밋·푸시는 생략하세요. 사용자 결정이 꼭 필요하면 그 부분만 보류하고 답을 추측하지 마세요. 질문을 남기고 답변 없이 안전하게 할 수 있는 나머지 작업과 검사를 계속하세요. 변경에 가장 가까운 검사부터 하고, 실패하거나 영향이 넓을 때만 검증을 확대하세요. 결과와 확인하지 못한 점을 짧게 알려 주세요.\n\n요청\n"
+
+func taskCommand(command []string, task string) ([]string, *protocol.Error) {
+	task = strings.TrimSpace(task)
+	if len(command) != 1 || !slices.Contains(TaskAgents(), command[0]) || task == "" || strings.ContainsRune(task, 0) {
+		return nil, protocolError(protocol.ErrInvalidRequest, "expected one available task agent and a non-empty task")
+	}
+	args := taskProgram(command[0])
+	if args == nil {
+		return nil, protocolError(protocol.ErrSpawnFailed, "%s is unavailable", command[0])
+	}
+	if command[0] == "gemini" {
+		args = append(args, "--prompt-interactive")
+	}
+	return append(args, taskGuide+task), nil
+}

@@ -134,6 +134,11 @@ func (m *Manager) save() {
 	}
 	out := storedFile{Sessions: []stored{}}
 	for _, s := range m.all() {
+		// The scheduler owns recovery. Worker environments contain one-use
+		// credentials and must never become restartable terminal sessions.
+		if s.Info().Managed != nil {
+			continue
+		}
 		out.Sessions = append(out.Sessions, s.stored())
 	}
 	if err := statefile.Write(m.file, out); err != nil {

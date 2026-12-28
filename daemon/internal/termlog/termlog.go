@@ -237,6 +237,18 @@ func (l *Log) Head() uint64 {
 	return l.head
 }
 
+// Tail copies the last n bytes still in the ring without altering replay.
+func (l *Log) Tail(n int) []byte {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n = min(n, int(l.head-l.start))
+	at := int((l.head - uint64(n)) % uint64(len(l.buf)))
+	buf := make([]byte, n)
+	k := copy(buf, l.buf[at:])
+	copy(buf[k:], l.buf)
+	return buf
+}
+
 // sizeAt returns the terminal size in effect at offset.
 func (l *Log) sizeAt(offset uint64) (cols, rows uint16) {
 	cols, rows = l.baseCols, l.baseRows

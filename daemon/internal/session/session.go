@@ -343,6 +343,31 @@ type spec struct {
 
 // Create starts a process in a new PTY.
 func (m *Manager) Create(p protocol.SessionCreateParams) (*Session, *protocol.Error) {
+	return m.create(p, newID("s_"), nil)
+}
+
+// CreateManaged receives the launch ID already committed by the scheduler.
+// Ordinary session.create callers cannot supply this ID or set ownership.
+func (m *Manager) CreateManaged(p protocol.SessionCreateParams, id string, owner protocol.ManagedSession) (*Session, *protocol.Error) {
+	return m.create(p, id, &owner)
+}
+
+func managedEnv() []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(key) {
+		case "HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMP", "TMPDIR", "TEMP",
+			"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "TERM", "TZ",
+			"SYSTEMROOT", "WINDIR", "PATHEXT", "COMSPEC", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES",
+			"USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "PSMODULEPATH", "PROCESSOR_ARCHITECTURE":
+			env = append(env, entry)
+		}
+	}
+	return env
+}
+
+func (m *Manager) create(p protocol.SessionCreateParams, id string, owner *protocol.ManagedSession) (*Session, *protocol.Error) {
 	if !validSize(p.Cols, p.Rows) {
 		return nil, protocolError(protocol.ErrInvalidRequest, "size %dx%d is out of range", p.Cols, p.Rows)
 	}
@@ -350,8 +375,11 @@ func (m *Manager) Create(p protocol.SessionCreateParams) (*Session, *protocol.Er
 	if !filepath.IsAbs(p.Cwd) {
 		return nil, protocolError(protocol.ErrInvalidRequest, "cwd %q is not an absolute path", p.Cwd)
 	}
+	if owner != nil && p.Task != nil {
+		return nil, protocolError(protocol.ErrInvalidRequest, "a managed session cannot start a direct task")
+	}
 	sp := spec{cwd: filepath.Clean(p.Cwd), command: p.Command, env: p.Env, key: newID("")}
-	run, argv, perr := m.launch(sp, p.Cols, p.Rows)
+	run, argv, perr := m.launch(sp, p.Cols, p.Rows, p.Task, owner != nil)
 	if perr != nil {
 		return nil, perr
 	}
@@ -361,6 +389,17 @@ func (m *Manager) Create(p protocol.SessionCreateParams) (*Session, *protocol.Er
 		name = strings.TrimSuffix(filepath.Base(argv[0]), filepath.Ext(argv[0]))
 	}
 	logOptions := m.logOptions
+	// Run sessions can accumulate until the user closes them. Verifiers
+	// have a short persistent tail in the attempt as well as this replay.
+	if owner != nil {
+		limit := 2 << 20
+		if owner.Verifier {
+			limit = 512 << 10
+		}
+		if logOptions.Capacity <= 0 || logOptions.Capacity > limit {
+			logOptions.Capacity = limit
+		}
+	}
 	logOptions.Cols, logOptions.Rows, logOptions.Start = uint16(p.Cols), uint16(p.Rows), 0
 
 	// Held until the session is listed, so a change to the worktrees in the
@@ -375,7 +414,8 @@ func (m *Manager) Create(p protocol.SessionCreateParams) (*Session, *protocol.Er
 		ended:    make(chan struct{}),
 		reserved: offsetReserve,
 		info: protocol.Session{
-			ID:        newID("s_"),
+			ID:        id,
+			Managed:   owner,
 			Name:      name,
 			Cwd:       sp.cwd,
 			Cols:      p.Cols,
@@ -424,6 +464,10 @@ func (m *Manager) Restart(p protocol.SessionRestartParams) (*Session, *protocol.
 	defer s.restartMu.Unlock()
 
 	s.mu.Lock()
+	if s.info.Managed != nil {
+		s.mu.Unlock()
+		return nil, protocolError(protocol.ErrInUse, "use task.retry to start another attempt")
+	}
 	status, sp, cols, rows := s.info.Status, s.spec, s.info.Cols, s.info.Rows
 	s.mu.Unlock()
 	if status != protocol.StatusExited {
@@ -433,7 +477,7 @@ func (m *Manager) Restart(p protocol.SessionRestartParams) (*Session, *protocol.
 		sp.command = p.Command
 	}
 	sp.key = newID("")
-	run, argv, perr := m.launch(sp, cols, rows)
+	run, argv, perr := m.launch(sp, cols, rows, nil, false)
 	if perr != nil {
 		return nil, perr
 	}
@@ -463,9 +507,9 @@ func (m *Manager) Restart(p protocol.SessionRestartParams) (*Session, *protocol.
 	return s, nil
 }
 
-// launch starts a process in a new PTY. Nothing reads its output yet. argv is
-// the command it runs.
-func (m *Manager) launch(sp spec, cols, rows int) (run *process, argv []string, perr *protocol.Error) {
+// launch starts a process in a new PTY. argv is the public command. A direct
+// task belongs only to this launch and is never replayed on restart.
+func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (run *process, argv []string, perr *protocol.Error) {
 	if info, err := os.Stat(sp.cwd); err != nil || !info.IsDir() {
 		return nil, nil, protocolError(protocol.ErrInvalidRequest, "cwd %q is not a directory", sp.cwd)
 	}
@@ -479,10 +523,17 @@ func (m *Manager) launch(sp spec, cols, rows int) (run *process, argv []string, 
 	if len(argv) == 0 {
 		argv = defaultShell()
 	}
-	path, err := exec.LookPath(commandPath(argv[0], sp.cwd))
+	launch := argv
+	if task != nil {
+		launch, perr = taskCommand(argv, *task)
+		if perr != nil {
+			return nil, nil, perr
+		}
+	}
+	path, err := exec.LookPath(commandPath(launch[0], sp.cwd))
 	if errors.Is(err, exec.ErrNotFound) && env != nil {
 		env.Update()
-		path, err = exec.LookPath(commandPath(argv[0], sp.cwd))
+		path, err = exec.LookPath(commandPath(launch[0], sp.cwd))
 	}
 	if err != nil {
 		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
@@ -493,9 +544,13 @@ func (m *Manager) launch(sp spec, cols, rows int) (run *process, argv []string, 
 		return nil, nil, protocolError(protocol.ErrInternal, "open pty: %v", err)
 	}
 
-	cmd := exec.Command(path, argv[1:]...)
+	cmd := exec.Command(path, launch[1:]...)
 	cmd.Dir = sp.cwd
-	cmd.Env = buildEnv(os.Environ(), sp.env, m.reportEnv(sp.key))
+	if managed {
+		cmd.Env = buildEnv(managedEnv(), sp.env)
+	} else {
+		cmd.Env = buildEnv(os.Environ(), sp.env, m.reportEnv(sp.key))
+	}
 	cmd.SysProcAttr = sysProcAttr()
 	run = &process{
 		pty:    pty,
@@ -547,6 +602,12 @@ func commandPath(name, cwd string) string {
 // Close ends a session and forgets it. It returns once the program is gone,
 // which can take a few seconds.
 func (m *Manager) Close(id string) *protocol.Error {
+	// Ownership never changes and a managed session cannot restart.
+	if s, ok := m.Get(id); ok {
+		if info := s.Info(); info.Managed != nil && info.Status == protocol.StatusRunning {
+			return protocolError(protocol.ErrInUse, "cancel run %s to stop this session", info.Managed.RunID)
+		}
+	}
 	m.mu.Lock()
 	s, ok := m.sessions[id]
 	if ok {
@@ -605,16 +666,17 @@ func (r *process) wroteAt() time.Time { return begun.Add(time.Duration(r.lastRea
 
 // process is one run of a session's command, in a PTY of its own.
 type process struct {
-	pty    xpty.Pty
-	output chan []byte   // what was read from the PTY, closed at its end
-	over   chan struct{} // closed when nobody waits for output any more
-	cmd    *exec.Cmd
-	ctx    context.Context
-	cancel context.CancelFunc
-	input  chan []byte
-	hold   time.Duration // see SetHold
-	exited chan struct{} // closed when the process is gone
-	done   chan struct{} // closed when its output is logged as well
+	pty     xpty.Pty
+	output  chan []byte   // what was read from the PTY, closed at its end
+	over    chan struct{} // closed when nobody waits for output any more
+	cmd     *exec.Cmd
+	ctx     context.Context
+	cancel  context.CancelFunc
+	input   chan []byte
+	hold    time.Duration // see SetHold
+	exited  chan struct{} // closed when the process is gone
+	done    chan struct{} // closed when its output is logged as well
+	endOnce sync.Once     // cancellation can race daemon shutdown
 
 	// held is set when the terminal was still in use after the process was
 	// gone. It is not to be read before done.
@@ -722,6 +784,49 @@ func (s *Session) Closed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.closed
+}
+
+// A managed session has just one process for the lifetime of the attempt.
+func (s *Session) process() *process {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.run
+}
+
+// Done closes after the process exits and the last PTY bytes are logged.
+func (s *Session) Done() <-chan struct{} {
+	if r := s.process(); r != nil {
+		return r.done
+	}
+	return nil
+}
+
+func (s *Session) PID() int {
+	if r := s.process(); r != nil {
+		return r.cmd.Process.Pid
+	}
+	return 0
+}
+
+func (s *Session) ExitCode() *int {
+	if r := s.process(); r != nil {
+		select {
+		case <-r.done:
+			if state := r.cmd.ProcessState; state != nil {
+				code := state.ExitCode()
+				return &code
+			}
+		default:
+		}
+	}
+	return nil
+}
+
+// Stop terminates the process without discarding its session or log.
+func (s *Session) Stop() {
+	if r := s.process(); r != nil {
+		r.end()
+	}
 }
 
 // read passes on what the PTY gives. A read cannot be broken off while
@@ -885,6 +990,10 @@ func (r *process) resize(session string, cols, rows int) {
 // window does, and kills it when it does not leave. The same goes for those
 // it runs in its group, which can be what holds on to the terminal.
 func (r *process) end() {
+	r.endOnce.Do(r.terminate)
+}
+
+func (r *process) terminate() {
 	over := false
 	select {
 	case <-r.exited:

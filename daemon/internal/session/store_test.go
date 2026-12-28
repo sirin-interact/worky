@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,6 +34,45 @@ func waitStatus(t *testing.T, s *Session, want protocol.SessionStatus) protocol.
 		time.Sleep(5 * time.Millisecond)
 	}
 	return s.Info()
+}
+
+func TestManagedSessionIsOwnedByItsRun(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "sessions.json")
+	m := openManager(t, file)
+	cmd, env := ptytest.Command(ptytest.Echo)
+	env["WORKY_WORKER_TOKEN"] = "temporary-worker-credential"
+	s, err := m.CreateManaged(protocol.SessionCreateParams{
+		Cwd: dir, Cols: 80, Rows: 24, Command: cmd, Env: env,
+	}, "s_managed", protocol.ManagedSession{RunID: "run", TaskID: "task", AttemptID: "attempt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	follow(t, s).waitFor("ready")
+	if err := m.Close("s_managed"); err == nil || err.Code != protocol.ErrInUse {
+		t.Fatalf("closed a running worker: %v", err)
+	}
+	checkFile := func() {
+		t.Helper()
+		m.save()
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data, []byte("s_managed")) || bytes.Contains(data, []byte(env["WORKY_WORKER_TOKEN"])) {
+			t.Fatal("managed session or its grant was saved for restart")
+		}
+	}
+	checkFile()
+	s.Input([]byte("exit\r"))
+	waitStatus(t, s, protocol.StatusExited)
+	checkFile()
+	if _, err := m.Restart(protocol.SessionRestartParams{SessionID: "s_managed"}); err == nil || err.Code != protocol.ErrInUse {
+		t.Fatalf("restarted a managed session: %v", err)
+	}
+	if err := m.Close("s_managed"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestRestart(t *testing.T) {

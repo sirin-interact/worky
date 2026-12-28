@@ -26,6 +26,7 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/auth"
 	"github.com/sirin-interact/worky/daemon/internal/lockfile"
 	"github.com/sirin-interact/worky/daemon/internal/logfile"
+	"github.com/sirin-interact/worky/daemon/internal/orchestration"
 	"github.com/sirin-interact/worky/daemon/internal/project"
 	"github.com/sirin-interact/worky/daemon/internal/server"
 	"github.com/sirin-interact/worky/daemon/internal/session"
@@ -131,6 +132,7 @@ type options struct {
 	tokenFile    string
 	share        string
 	allowOrigins string
+	runSlots     int
 	// given has the flags that start another daemon the same way, whatever
 	// directory and environment that starts in.
 	given []string
@@ -146,6 +148,7 @@ func newFlags(w io.Writer) (*flag.FlagSet, *options) {
 	flags.StringVar(&o.tokenFile, "token-file", "", "path to the token file (default: token in the config directory)")
 	flags.StringVar(&o.share, "share", "", "comma-separated network interfaces to listen on as well, such as tailscale; used in place of the choice made in the app")
 	flags.StringVar(&o.allowOrigins, "allow-origin", "", "comma-separated web origins that may connect besides the app, such as a dev server")
+	flags.IntVar(&o.runSlots, "run-slots", 2, "maximum simultaneous active workers and verifiers (1-16)")
 	return flags, o
 }
 
@@ -166,6 +169,9 @@ func parseOptions(args []string, w io.Writer) (*options, error) {
 
 // complete fills in what the flags leave open.
 func (o *options) complete(flags *flag.FlagSet) (err error) {
+	if o.runSlots < 1 || o.runSlots > 16 {
+		return fmt.Errorf("-run-slots must be between 1 and 16")
+	}
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
@@ -333,6 +339,12 @@ func run(ctx context.Context, o *options) error {
 	if executable, err := os.Executable(); err == nil {
 		sessions.SetReporting("http://"+localAddr(ln.Addr())+"/v1/report/", executable)
 	}
+	runs, err := orchestration.Open(dir, projects, sessions, o.runSlots)
+	if err != nil {
+		return fmt.Errorf("open run store: %w", err)
+	}
+	defer runs.Close()
+	runs.BindWorkerAPI(ln.Addr())
 
 	bound, err := netip.ParseAddrPort(ln.Addr().String())
 	if err != nil {
@@ -350,6 +362,7 @@ func run(ctx context.Context, o *options) error {
 
 	srv := &http.Server{
 		Handler: server.New(server.Options{
+			Runs:           runs,
 			Token:          token,
 			Version:        version,
 			Sessions:       sessions,
@@ -365,6 +378,7 @@ func run(ctx context.Context, o *options) error {
 	}
 
 	errc := make(chan error, 1)
+	runs.Start()
 	go func() { errc <- srv.Serve(ln) }()
 	slog.Info("workyd listening", "addr", ln.Addr().String(), "version", version, "token_file", o.tokenFile, "log_file", logPath)
 	sharer.Start(srv.Serve)
@@ -377,6 +391,7 @@ func run(ctx context.Context, o *options) error {
 
 	sharer.Close()
 	slog.Info("workyd is stopping")
+	runs.Stop()
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelShutdown()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
