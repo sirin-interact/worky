@@ -42,11 +42,12 @@ On another machine you want to reach, with Linux or macOS, install the daemon:
 
 ```sh
 curl -fsSL https://github.com/sirin-interact/worky/releases/latest/download/install.sh | sh
-workyd service install -share tailscale
+workyd service install
+workyd link
 ```
 
-`workyd status` and `workyd token` print the address and the token to enter in
-the app. The [daemon's page](./daemon/README.md) has the details, also for a
+`workyd link` prints a link and a QR code of it. Paste the link in the app, under
+**Settings → Devices → Add device**. The [daemon's page](./daemon/README.md) has the details, also for a
 Windows machine. For Linux and macOS, the app has to be built from the source
 so far.
 
@@ -76,24 +77,27 @@ pnpm dev
 
 ### Use another machine
 
-Worky has no relay server. Machines reach each other over a private network you
-already have, such as [Tailscale](https://tailscale.com). On the other machine,
-in `daemon/`:
+Worky has no relay server. Machines reach each other over a network they are both
+in: the one at home, or one you already have such as
+[Tailscale](https://tailscale.com). On the other machine, in `daemon/`:
 
 ```sh
-go run ./cmd/workyd -share tailscale -allow-origin http://localhost:1420
+go run ./cmd/workyd          # in one terminal
+go run ./cmd/workyd link     # in another
 ```
 
-`go run ./cmd/workyd status` and `token` print the address and the token to
-enter in the app. The token gives full access to the machine, so keep it to
-yourself.
+Paste the link it prints under **Settings → Devices → Add device**. It lets one
+device in and is good for ten minutes. Whoever uses it gets full access to that
+machine, so keep it to yourself. The connection is encrypted between the two
+daemons.
 
 ## How it works
 
 Each machine runs a small Go daemon called `workyd`. It owns the worktrees
 and terminal sessions, so agents can keep running while the desktop app is
-disconnected. The app connects to one or more daemons over WebSocket and
-uses the same protocol for local and remote sessions.
+disconnected. The app connects to the one on its own machine over WebSocket.
+That one connects to those of your other machines, and the app uses the same
+protocol for local and remote sessions.
 
 | Component | Responsibility |
 | --- | --- |

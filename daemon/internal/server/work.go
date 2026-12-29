@@ -39,6 +39,9 @@ func (c *conn) start(id uint64, method string, run work) {
 			c.waiting.Add(-1)
 			return
 		}
+		if c.ctx.Err() != nil {
+			return // nobody waits for it, and who asked may not ask any more
+		}
 		result, then, perr := guarded(method, run)
 		// The slot is kept until the response is on the wire, so a client
 		// that does not read cannot make responses pile up.
@@ -108,6 +111,9 @@ func (c *conn) background(req protocol.Request) work {
 	if work := c.teamWork(req); work != nil {
 		return work
 	}
+	if work := c.deviceWork(req); work != nil {
+		return work
+	}
 
 	switch req.Method {
 	case protocol.MethodDaemonStop:
@@ -120,13 +126,6 @@ func (c *conn) background(req protocol.Request) work {
 		// The program gets a moment to finish. It counts as a change to the
 		// worktree, for what it did last.
 		return c.touches(do(req, func(p protocol.SessionIDParams) *protocol.Error { return sessions.Close(p.SessionID) }))
-
-	case protocol.MethodNetworkList:
-		return answer(req, func(empty) (protocol.NetworkResult, *protocol.Error) { return c.srv.Sharer.Status() })
-	case protocol.MethodNetworkShare:
-		return answer(req, func(p protocol.NetworkShareParams) (protocol.NetworkResult, *protocol.Error) {
-			return c.srv.Sharer.Set(p.Interfaces)
-		})
 
 	case protocol.MethodHostInfo:
 		return answer(req, func(empty) (protocol.HostInfo, *protocol.Error) { return sessions.HostInfo(), nil })

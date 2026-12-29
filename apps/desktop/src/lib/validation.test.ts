@@ -2,23 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parent, tilde } from "./paths.ts";
 import { setLang } from "./i18n.ts";
-import { absolutePath, branchError, endpoint, nameError, pathInput, privateRoute, repoName, repositorySource, sourceValid } from "./validation.ts";
+import { absolutePath, branchError, nameError, pathInput, repoName, repositorySource, sourceValid } from "./validation.ts";
 
 setLang("ko");
-
-test("an address says whether others on the way could read what is sent", () => {
-  for (const safe of ["wss://example.com", "100.79.0.5:7433", "127.0.0.1:7433", "localhost:1", "[::1]:7433", "[fd7a:115c:a1e0::5]:7433", "box.tail1234.ts.net:7433"]) {
-    assert.ok(privateRoute(endpoint(safe)), safe);
-  }
-  for (const open of ["192.168.0.7:7433", "100.128.0.1:7433", "100.63.0.1:1", "dev-box:7433", "example.com"]) assert.ok(!privateRoute(endpoint(open)), open);
-});
-
-test("remote connections cannot contain credentials or an unexpected transport", () => {
-  assert.equal(endpoint("dev:7433"), "ws://dev:7433/v1/ws");
-  assert.equal(endpoint("wss://example.com/proxy/"), "wss://example.com/proxy/v1/ws");
-  assert.equal(endpoint("[::1]:7433"), "ws://[::1]:7433/v1/ws");
-  for (const bad of ["", "http://dev", "ws://user:password@box", "dev:bad", "dev?a=b", "a b"]) assert.throws(() => endpoint(bad));
-});
 
 test("clone and sync resolve local Git sources on the selected host only", () => {
   assert.equal(repositorySource('"D:/dev/새 프로젝트"', "windows", "D:\\home"), "D:\\dev\\새 프로젝트");

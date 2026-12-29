@@ -2,7 +2,8 @@
 
 Protocol version 1. It covers the connection, sessions, the terminal stream,
 projects, worktrees, files, search, git and optional
-[orchestration](#orchestrationv1), [accounts](#accounts) and [teams](#teams).
+[orchestration](#orchestrationv1), [accounts](#accounts), [teams](#teams) and
+[devices](#devices).
 
 The TypeScript types are in `src/`. The Go types are in
 `daemon/internal/protocol`. They are written by hand, so change both together.
@@ -30,8 +31,9 @@ Limits: a JSON message is at most 1 MiB. A binary frame payload is at most
 ### Security
 
 The token gives full access to the machine: a client can start any command as
-the daemon's user. The connection is not encrypted, so a daemon must only be
-reached over loopback or a network that is already trusted. See Other machines.
+the daemon's user. The connection is not encrypted, so a client uses it over
+loopback. Other machines are reached through the daemon on this one, which
+encrypts what goes between them. See [Devices](#devices).
 
 The daemon checks the `Origin` header and refuses a connection from a web page
 that is not the Worky app.
@@ -230,23 +232,23 @@ Error codes:
 
 | Code | Meaning |
 |---|---|
-| `unauthorized` | Missing or wrong token |
+| `unauthorized` | Missing or wrong token, or not a member of the team |
 | `unsupported_protocol` | The client and the daemon share no protocol version |
 | `invalid_request` | Malformed message or bad parameters |
 | `unknown_method` | The method does not exist |
-| `not_found` | The session, channel, project, worktree, watch, network interface, file or directory does not exist |
+| `not_found` | The session, channel, project, worktree, watch, device, file or directory does not exist |
 | `spawn_failed` | The session's command could not be started |
 | `already_exists` | Something is already at that path |
 | `not_empty` | The directory is not empty |
-| `permission_denied` | The daemon's user may not do that to the file |
+| `permission_denied` | The daemon's user may not do that to the file, or the device does not let this one in, or only an app on the daemon's own machine may ask for it |
 | `conflict` | The file is not at the version the client expected |
 | `io_error` | The operating system failed the file operation |
 | `not_a_repository` | The path is not in a git repository |
 | `git_failed` | git refused, or is not installed. The message is what git said |
 | `in_use` | The worktree still has sessions |
 | `busy` | Too many of the client's requests are waiting. It should wait for some answers and ask again |
-| `unavailable` | The computer that keeps a team's list is not connected, or cannot read it |
-| `limit_reached` | A team's list, a text in it or the number of teams is as large as it may be |
+| `unavailable` | The device does not answer. Or the computer that keeps a team's list is not connected, or cannot read it |
+| `limit_reached` | A team's list, a text in it or the number of teams or devices is as large as it may be |
 | `internal` | Anything else |
 
 ## Handshake
@@ -658,54 +660,6 @@ which.
 
 The same file can be spelled in more than one way, so a client compares two
 paths as strings only where this document says they match.
-
-## Other machines
-
-The daemon listens on loopback. To be reached from another machine it also
-listens on network interfaces its user picks, at the same port. This is meant
-for a private network the user already has, such as Tailscale, which finds the
-way between the machines and encrypts what goes over it. There is no relay.
-
-| Method | Params | Result |
-|---|---|---|
-| `network.list` | none | `{ port, interfaces }` |
-| `network.share` | `{ interfaces }` | `{ port, interfaces }` |
-
-```json
-{
-  "port": 7433,
-  "interfaces": [
-    { "id": "tailscale", "name": "Tailscale", "tailscale": true, "addresses": ["100.79.0.5"], "shared": true, "fixed": false, "error": "" },
-    { "id": "Ethernet", "name": "Ethernet", "tailscale": false, "addresses": ["192.168.0.7"], "shared": false, "fixed": false, "error": "" }
-  ]
-}
-```
-
-- `network.list` gives the interfaces that are up and have an address to share.
-  Public addresses are left out and cannot be shared. A private address can
-  still be reached from the internet when a router or a cloud provider forwards
-  to it.
-- `network.share` takes the ids of all interfaces to share. An empty list ends
-  the sharing. The choice is kept over a restart, unless the daemon was started
-  with `-share`.
-- `id` is `tailscale` for Tailscale's interface, whose name depends on the
-  system. Otherwise it is the interface's name, or on macOS, where a VPN's name
-  changes, one that holds its address. Clients take it as it is.
-- `fixed` is true for an interface the daemon was started to listen on with
-  `-addr`. It is `shared` whatever the choice. A daemon started to listen on
-  all of them answers `network.share` with `invalid_request`.
-- A shared interface may be down. It then has no `addresses`, and the daemon
-  listens again a few seconds after it is back.
-- `error` says why the daemon could not listen on a shared interface. It keeps
-  trying.
-- Connections that came in over an interface end a second after it is no longer
-  shared.
-
-A client on the other machine connects to `ws://<address>:<port>/v1/ws` with
-the daemon's token. An IPv6 address goes in brackets. On an interface that is
-not a VPN's, such as Ethernet or Wi-Fi, the token and everything else can be
-read by others on that network, so an app warns before it shares one. The
-machine's own firewall may have to let the port through.
 
 ## Projects
 
@@ -1240,10 +1194,87 @@ over by itself: two hosts would be two lists.
 ### Between the daemons
 
 What the daemons say to each other is not part of this protocol. They use TLS
-1.3 with a key for each daemon, on a port of its own that serves nothing but
-lists. A way to a host is written as `tcp://address:port`. A daemon ignores the
+1.3 with a key for each daemon, on the port that [devices](#devices) use as well.
+A way to a host is written as `tcp://address:port`. A daemon ignores the
 kinds it does not know. A relay can become another kind: it would pass on the
 encrypted bytes and could neither read a list nor pass for a host.
+
+## Devices
+
+A device is another computer of the same user. The app talks to its own daemon
+only, and that one connects to the daemons of the others. A daemon that offers
+this has the methods below in the `capabilities` of `hello`, but only for a client
+on its own machine. To any other they answer `permission_denied`: a device that
+was let in can neither let in others nor get to the ones this daemon knows.
+
+There are two lists. `known` has the devices this daemon connects to. `allowed`
+has those that may connect to it, and then have everything the token gives.
+
+```json
+{
+  "known": [
+    { "id": "0Yk…", "name": "Studio", "os": "windows", "addedAt": "2030-01-01T09:00:00Z", "seenAt": "2030-01-02T09:00:00Z", "connected": true }
+  ],
+  "allowed": [],
+  "linkUntil": ""
+}
+```
+
+`id` is the fingerprint of the key of the device's daemon. `connected` says that
+there is a connection at the moment, and `seenAt` about when there last was one.
+`os` is missing when the device has not said it. `linkUntil` is when the link that
+is good at the moment ends, or `""`.
+
+| Method | Params | Result |
+|---|---|---|
+| `device.list` | none | both lists |
+| `device.link` | none | `{ link, expiresAt, qr }` |
+| `device.unlink` | `{ link }` | `{}` |
+| `device.connect` | `{ link }` | `{ device }` |
+| `device.rename` | `{ deviceId, side, name }` | `{}` |
+| `device.remove` | `{ deviceId, side }` | `{}` |
+
+- `device.link` makes a link that lets one device in, once, within ten minutes.
+  The one before ends with it. `expiresAt` is what `linkUntil` says for as long as
+  this link is the good one. `qr` is the link as a QR code: a text for each row,
+  with `1` for a dark module and `0` for a light one. It needs a margin of four
+  light modules. A link has at most 300 characters.
+- `device.unlink` ends that link, and no other.
+- `device.connect` uses a link of another device, which is on the list `known`
+  from then on. Using the link of one that is there already lets this one in
+  again, and says where that device is now.
+- `side` is `known` or `allowed`. A name is for this machine only.
+- `device.remove` ends the connections with the device at once. On the side
+  `allowed` it also ends the link that is open.
+
+| Event | Data |
+|---|---|
+| `device.changed` | both lists, as in `device.list` |
+| `device.joined` | `{ device }`, when a device has used the link. It comes before the `device.changed` in which the link is gone |
+
+What went wrong with a link or a device can be told by the code of the error:
+
+| Code | Meaning |
+|---|---|
+| `invalid_request` | It is no link to a device, or the link of this very one |
+| `permission_denied` | The link was used, or has ended, or the device does not let this one in any more. The `message` says which |
+| `unavailable` | The device does not answer, or another one does at its address |
+| `unsupported_protocol` | The workyd of the device is too old, or the link is from a newer Worky |
+
+### The connection to a device
+
+`GET /v1/devices/<id>/ws` is a WebSocket to a device on the list `known`. It
+takes clients on the daemon's own machine, and checks the origin as `/v1/ws` does.
+The client begins with `hello`, with the token of **its own** daemon. When that is
+right, the daemon connects to the device, and passes on every message as it is,
+both ways, from the `hello` on, without the token. So everything in this document
+goes for the other machine then, and terminal output arrives as the same bytes.
+A client that does not read makes the device wait. Nothing is stored in between.
+
+When the device cannot be reached, the answer to `hello` is one of the errors
+above, and the connection ends. A client tries again after `unavailable`. The
+others do not change by themselves. A connection that is lost later ends with
+the close code `1001`.
 
 ## Optional desktop methods
 

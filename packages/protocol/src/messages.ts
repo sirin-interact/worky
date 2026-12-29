@@ -1,6 +1,7 @@
 // JSON messages. See ../README.md for the meaning of each one.
 // The Go side lives in daemon/internal/protocol. Change both together.
 import type { AccountList, AccountMethods } from "./accounts.ts";
+import type { DeviceEvents, DeviceMethods } from "./devices.ts";
 import type { ManagedSession, RunCommands, RunQueries, RunReceipt } from "./runs.ts";
 import type { Team, TeamMethods } from "./team.ts";
 
@@ -106,27 +107,6 @@ export interface Report {
   conversation?: string;
   /** Whether the last turn ended because the account had reached a limit. */
   limited?: boolean;
-}
-
-/** A network interface other machines could reach the daemon over. */
-export interface NetworkInterface {
-  /** "tailscale" for Tailscale's, on every system. */
-  id: string;
-  name: string;
-  tailscale: boolean;
-  /** Without the port. Empty while the interface is down. */
-  addresses: string[];
-  shared: boolean;
-  /** True when the daemon was started to listen there. It then stays shared. */
-  fixed: boolean;
-  /** Why the daemon does not listen there although it should, or "". */
-  error: string;
-}
-
-export interface NetworkResult {
-  port: number;
-  /** Tailscale's first, then by name. */
-  interfaces: NetworkInterface[];
 }
 
 /** A git repository the daemon has been told about. */
@@ -457,7 +437,7 @@ export interface RateWindow {
 }
 
 /** Every method, with its params and result. */
-export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMethods {
+export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMethods, DeviceMethods {
   "host.info": { params: Empty; result: HostInfo };
   "project.inspect": { params: { path: string }; result: Repository };
   "project.init": { params: { path: string; branch: string; existing: boolean }; result: { project: Project } };
@@ -474,8 +454,6 @@ export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMe
   "terminal.attach": { params: TerminalAttachParams; result: TerminalAttachResult };
   "terminal.detach": { params: { channel: number }; result: Empty };
   "terminal.resize": { params: TerminalResizeParams; result: Empty };
-  "network.list": { params: Empty; result: NetworkResult };
-  "network.share": { params: { interfaces: string[] }; result: NetworkResult };
   "project.list": { params: Empty; result: { projects: Project[] } };
   "project.add": { params: { path: string }; result: { project: Project } };
   "project.rename": { params: { projectId: string; name: string }; result: Empty };
@@ -518,7 +496,7 @@ export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMe
 export type Method = keyof Methods;
 
 /** Every event, with its data. */
-export interface Events {
+export interface Events extends DeviceEvents {
   "run.changed": RunReceipt;
   "account.changed": AccountList;
   "team.changed": { team: Team };

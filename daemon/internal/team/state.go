@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/sirin-interact/worky/daemon/internal/peer"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
@@ -183,7 +184,7 @@ func (s *state) admit(d *protocol.TeamDelta) error {
 	size, items, members := base.size, len(base.items), len(base.members)
 	for i := range d.Items {
 		item := &d.Items[i]
-		item.Title, item.Body, item.Branch = oneLine(item.Title), text(item.Body), oneLine(item.Branch)
+		item.Title, item.Body, item.Branch = peer.OneLine(item.Title), text(item.Body), peer.OneLine(item.Branch)
 		if !known(item.ID) || len([]rune(item.Title)) > maxTitle || len(item.Body) > maxBody || len(item.Branch) > maxBranch || len(item.Notes) > maxNotes {
 			return errTooMuch
 		}
@@ -241,7 +242,7 @@ func (s *state) admit(d *protocol.TeamDelta) error {
 }
 
 // known tells whether something from a host can be an id.
-func known(id string) bool { return id != "" && len(id) <= 64 && id == oneLine(id) }
+func known(id string) bool { return id != "" && len(id) <= 64 && id == peer.OneLine(id) }
 
 // check refuses a command that is malformed, whatever the list has in it.
 func check(c *protocol.TeamCommand) *protocol.Error {
@@ -251,7 +252,7 @@ func check(c *protocol.TeamCommand) *protocol.Error {
 	if c.Kind != protocol.TeamAdd && !idPattern.MatchString(c.ItemID) {
 		return protocol.Errorf(protocol.ErrInvalidRequest, "the command names no item")
 	}
-	c.Title = oneLine(c.Title)
+	c.Title = peer.OneLine(c.Title)
 	c.Body = text(c.Body)
 	c.Text = text(c.Text)
 	switch c.Kind {
@@ -270,7 +271,7 @@ func check(c *protocol.TeamCommand) *protocol.Error {
 			return protocol.Errorf(protocol.ErrLimit, "the text is too long")
 		}
 	case protocol.TeamClaim:
-		if c.Branch != oneLine(c.Branch) || len(c.Branch) > maxBranch {
+		if c.Branch != peer.OneLine(c.Branch) || len(c.Branch) > maxBranch {
 			return protocol.Errorf(protocol.ErrInvalidRequest, "invalid branch name")
 		}
 	case protocol.TeamRelease, protocol.TeamDone, protocol.TeamReopen, protocol.TeamRemove:
@@ -465,16 +466,6 @@ func (s *state) leave(id string, now time.Time) *protocol.TeamDelta {
 
 func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
-// oneLine cleans what is shown in one line: a title or a name.
-func oneLine(s string) string {
-	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return printable(r)
-	}, strings.ToValidUTF8(s, ""))), " ")
-}
-
 // text cleans what can have several lines.
 func text(s string) string {
 	s = strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\r\n", "\n")
@@ -482,27 +473,8 @@ func text(s string) string {
 		if unicode.IsControl(r) && r != '\n' && r != '\t' {
 			return -1
 		}
-		return printable(r)
+		return peer.Printable(r)
 	}, s))
 }
 
-// printable drops the characters that turn the direction of a text around, and
-// the tags that are never drawn. With them a text could show something else
-// than an agent gets to read.
-func printable(r rune) rune {
-	if r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 || r >= 0xe0000 && r <= 0xe007f {
-		return -1
-	}
-	return r
-}
-
-func cleanName(name string) string { return shorten(name, maxName) }
-
-// shorten makes one line of a text, of so many characters at most.
-func shorten(s string, most int) string {
-	s = oneLine(s)
-	if runes := []rune(s); len(runes) > most {
-		s = strings.TrimSpace(string(runes[:most]))
-	}
-	return s
-}
+func cleanName(name string) string { return peer.Shorten(name, maxName) }

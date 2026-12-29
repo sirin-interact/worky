@@ -145,9 +145,10 @@ export class DaemonClient {
         },
         (error: RequestError) => {
           // Trying again with the same token or the same versions changes
-          // nothing, so these two stop the reconnecting.
+          // nothing, and neither does asking a device that lets this one in no
+          // more. So these stop the reconnecting.
           if (this.ws !== ws) return;
-          if (error.code === "unauthorized" || error.code === "unsupported_protocol") {
+          if (["unauthorized", "unsupported_protocol", "permission_denied", "not_found"].includes(error.code)) {
             this.stopped = true;
             this.setState("failed", error.code);
           }

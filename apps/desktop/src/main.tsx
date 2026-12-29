@@ -5,6 +5,7 @@ import "./styles/content.css";
 import "./styles/dialogs.css";
 import "./styles/settings.css";
 import "./styles/team.css";
+import "./styles/devices.css";
 
 import { effect } from "@preact/signals";
 import { render } from "preact";

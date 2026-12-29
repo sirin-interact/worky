@@ -1,31 +1,7 @@
 import type { HostOS } from "@worky/protocol";
 
+import { linkProblem } from "./devices.ts";
 import { josa, t } from "./i18n.ts";
-
-export function endpoint(raw: string): string {
-  const value = raw.trim();
-  if (!value || /[\s\\?#]/.test(value) || /@/.test(value)) throw Error(t("Leave spaces, accounts and tokens out of the address.", "주소에 공백, 계정, 인증 정보를 넣지 마세요."));
-  try {
-    const url = new URL(value.includes("://") ? value : "ws://" + value);
-    if (!["ws:", "wss:"].includes(url.protocol) || !url.hostname || url.port === "0") throw Error();
-    if (url.pathname === "/") url.pathname = "/v1/ws";
-    else if (!url.pathname.endsWith("/v1/ws")) url.pathname = url.pathname.replace(/\/+$/, "") + "/v1/ws";
-    return url.href;
-  } catch {
-    throw Error(t("Check the address. It can start with ws or wss.", "주소를 확인하세요. ws 또는 wss로 시작할 수 있습니다."));
-  }
-}
-
-/** True when what is sent to an address cannot be read on the way: it is encrypted, or never leaves the computer. */
-export function privateRoute(address: string): boolean {
-  const url = new URL(address);
-  if (url.protocol === "wss:") return true;
-  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (host === "localhost" || host === "::1" || /^127\./.test(host)) return true;
-  // Tailscale's addresses, and its names.
-  const [a, b] = host.split(".").map(Number);
-  return (a === 100 && b! >= 64 && b! <= 127) || host.startsWith("fd7a:115c:a1e0:") || host.endsWith(".ts.net");
-}
 
 export function pathInput(input: string, os: HostOS, home = ""): string {
   let text = input.trim().replace(/^"(.*)"$/, "$1");
@@ -122,15 +98,13 @@ export function messageFor(error: unknown): string {
   if (Object.hasOwn(syncErrors, detail)) return syncErrors[detail];
   // From the desktop shell.
   const shellErrors: Record<string, string> = {
-    "invalid device": t("Check the device's address.", "기기 주소를 확인하세요."),
-    "invalid token": t("Check the token.", "토큰을 확인하세요."),
     "credential store unavailable": t("The system's credential store can't be opened.", "시스템의 자격 증명 저장소를 열 수 없습니다."),
     "workyd stopped while starting": t("workyd stopped while it was starting.", "workyd가 시작하다가 종료되었습니다."),
     "workyd does not answer": t("workyd doesn't respond.", "workyd가 응답하지 않습니다."),
   };
   if (Object.hasOwn(shellErrors, detail)) return shellErrors[detail];
-  const teamError = teamProblem(detail);
-  if (teamError) return teamError;
+  const known = teamProblem(detail) || linkProblem(detail);
+  if (known) return known;
   if (detail.includes("clone interrupted")) return t("Cloning was interrupted. Check the network and the folder.", "복제가 중단되었습니다. 네트워크와 대상 폴더를 확인하세요.");
   if (detail.includes("file too large for a preview")) return t("The file is too large to compare.", "파일이 너무 커서 비교할 수 없습니다.");
   if (detail.includes("Claude settings already supplied")) return t("Turn off the usage link to use your own Claude settings file.", "직접 만든 Claude 설정 파일을 쓰려면 사용량 연동을 끄세요.");

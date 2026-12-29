@@ -73,10 +73,10 @@ export function useSettingsHost(target?: { hostId: string } | null): [Host | und
   return [host, available.length > 1 && <div class="setting-select"><HostSelect host={host} available={available} change={set} /></div>];
 }
 
-export function Copy({ text, label, icon = "copy" }: { text: string; label: string; icon?: "copy" | "key-round" }) {
+export function Copy({ text, label }: { text: string; label: string }) {
   const [copied, set] = useState(false);
   return <button type="button" class="btn line s" disabled={!text} onClick={async () => {
     try { await navigator.clipboard.writeText(text); set(true); window.setTimeout(() => set(false), 1800); }
     catch (e) { report(e); }
-  }}><Icon name={copied ? "check" : icon} size={14} />{copied ? t("Copied", "복사됨") : label}</button>;
+  }}><Icon name={copied ? "check" : "copy"} size={14} />{copied ? t("Copied", "복사됨") : label}</button>;
 }

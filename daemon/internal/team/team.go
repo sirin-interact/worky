@@ -14,31 +14,25 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"log/slog"
-	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
+	"github.com/sirin-interact/worky/daemon/internal/peer"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
-	"github.com/sirin-interact/worky/daemon/internal/share"
 	"github.com/sirin-interact/worky/daemon/internal/statefile"
 )
 
 const (
-	metaName     = "team.json"
-	identityName = "identity.json"
+	metaName = "team.json"
 
-	maxTeams    = 16
-	defaultPort = 7434
+	maxTeams = 16
 	// How long joining waits for the host.
-	joinLimit = dialLimit + 5*time.Second
+	joinLimit = peer.DialLimit + 5*time.Second
 )
 
 var (
@@ -54,15 +48,14 @@ type Projects interface {
 
 // Options configures a Manager.
 type Options struct {
-	// Dir has a directory for each team, and this daemon's key.
-	Dir      string
+	// Dir has a directory for each team.
+	Dir string
+	// Port is where members reach the lists kept here. It has this daemon's key.
+	Port     *peer.Port
 	Projects Projects
 	// Origin returns the address of a project's repository, or "". UserName
 	// returns what git calls the user there, or "".
 	Origin, UserName func(path string) string
-	// Share has the network interfaces lists are served on, or "all" for
-	// every one with a private address. Without any it is this machine only.
-	Share []string
 }
 
 // Manager owns the teams this daemon is in.
@@ -72,9 +65,7 @@ type Manager struct {
 	cancel context.CancelFunc
 	work   sync.WaitGroup
 
-	id        atomic.Pointer[identity]
-	strangers map[string]int // by address, under mu
-	whole     chan struct{}
+	whole chan struct{}
 
 	// emitMu is held while an event is sent, so subscribers get events in the
 	// order things happened.
@@ -88,10 +79,6 @@ type Manager struct {
 	teams   []*team
 	subs    map[uint64]func(event string, data any)
 	nextSub uint64
-
-	netMu  sync.Mutex
-	ln     net.Listener
-	sharer *share.Sharer
 }
 
 // meta is what is kept of a team besides its list.
@@ -143,19 +130,12 @@ type team struct {
 // Open returns a Manager with the teams in the options' directory. A daemon
 // that is in none opens no port and starts nothing.
 func Open(o Options) (*Manager, error) {
-	id, err := loadIdentity(filepath.Join(o.Dir, identityName))
-	if err != nil {
-		return nil, err
-	}
-	m := &Manager{
-		Options: o, strangers: make(map[string]int), whole: make(chan struct{}, maxWhole),
-		subs: make(map[uint64]func(string, any)),
-	}
+	m := &Manager{Options: o, whole: make(chan struct{}, maxWhole), subs: make(map[uint64]func(string, any))}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
-	if id == nil {
+	o.Port.Serve(peer.Teams, func(g *peer.Guest) { m.within(func() { m.receive(g) }) })
+	if m.me() == "" {
 		return m, nil
 	}
-	m.id.Store(id)
 	entries, err := os.ReadDir(o.Dir)
 	if err != nil {
 		return nil, err
@@ -186,7 +166,7 @@ func Open(o Options) (*Manager, error) {
 		serving = serving || t.meta.Host
 	}
 	if serving {
-		if err := m.listen(); err != nil {
+		if err := o.Port.Open(peer.Teams); err != nil {
 			slog.Error("the lists kept here are not served", "err", err)
 		}
 	}
@@ -241,14 +221,6 @@ func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true
 	m.mu.Unlock()
-	m.netMu.Lock()
-	if m.sharer != nil {
-		m.sharer.Close()
-	}
-	if m.ln != nil {
-		m.ln.Close()
-	}
-	m.netMu.Unlock()
 	m.setupMu.Lock()
 	defer m.setupMu.Unlock()
 	m.work.Wait()
@@ -271,14 +243,21 @@ func (m *Manager) start(fn func()) {
 	}
 }
 
-func (m *Manager) self() *identity { return m.id.Load() }
-
-func (m *Manager) me() string {
-	if id := m.self(); id != nil {
-		return id.id
+// within runs fn, which started elsewhere, as part of the Manager's own work.
+// It does nothing once the Manager is being closed.
+func (m *Manager) within(fn func()) {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
 	}
-	return ""
+	m.work.Add(1)
+	m.mu.Unlock()
+	defer m.work.Done()
+	fn()
 }
+
+func (m *Manager) me() string { return m.Port.ID() }
 
 func (m *Manager) all() []*team {
 	m.mu.Lock()
@@ -422,18 +401,11 @@ func (m *Manager) Get(p protocol.TeamGetParams) (protocol.TeamDelta, *protocol.E
 
 // identify makes this daemon's key when there is none.
 func (m *Manager) identify() *protocol.Error {
-	if m.self() != nil {
-		return nil
-	}
-	id, err := createIdentity(filepath.Join(m.Dir, identityName), 0)
-	if err != nil {
+	if err := m.Port.Identify(); err != nil {
 		return protocol.Errorf(protocol.ErrIO, "%v", err)
 	}
-	m.id.Store(id)
 	return nil
 }
-
-func newSecret() string { return rand.Text() }
 
 func (m *Manager) userName(given, path string) string {
 	name := cleanName(given)
@@ -481,7 +453,7 @@ func (m *Manager) Create(p protocol.TeamCreateParams) (protocol.TeamResult, *pro
 	if perr := m.identify(); perr != nil {
 		return none, perr
 	}
-	if err := m.listen(); err != nil {
+	if err := m.Port.Open(peer.Teams); err != nil {
 		return none, protocol.Errorf(protocol.ErrIO, "%v", err)
 	}
 
@@ -494,7 +466,7 @@ func (m *Manager) Create(p protocol.TeamCreateParams) (protocol.TeamResult, *pro
 	s.size = sizeOf(&me)
 	return m.add(t, s, meta{
 		ID: t.id, Name: name, Repo: m.origin(path), ProjectID: p.ProjectID, Host: true, As: me.Name,
-		Secret: newSecret(), SecretUntil: now.Add(inviteFor),
+		Secret: peer.NewSecret(), SecretUntil: now.Add(inviteFor),
 	})
 }
 
@@ -525,7 +497,7 @@ func (m *Manager) Invite(p protocol.TeamInviteParams) (protocol.TeamInviteResult
 	if perr != nil {
 		return none, perr
 	}
-	routes := m.routes()
+	routes := m.Port.Routes()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if !t.meta.Host {
@@ -534,7 +506,7 @@ func (m *Manager) Invite(p protocol.TeamInviteParams) (protocol.TeamInviteResult
 	// One that ends today is of little use to someone who reads it tomorrow.
 	if p.Renew || time.Until(t.meta.SecretUntil) < 24*time.Hour {
 		next := t.meta
-		next.Secret, next.SecretUntil = newSecret(), time.Now().Add(inviteFor)
+		next.Secret, next.SecretUntil = peer.NewSecret(), time.Now().Add(inviteFor)
 		if err := t.save(next); err != nil {
 			return none, protocol.Errorf(protocol.ErrIO, "%v", err)
 		}
@@ -634,7 +606,7 @@ func (t *team) moveTo(inv invitation, p protocol.TeamJoinParams) *protocol.Error
 	}
 	t.store.durable = false
 	for _, g := range t.guests {
-		g.cut()
+		g.Cut()
 	}
 	return nil
 }
@@ -769,7 +741,7 @@ func (m *Manager) drop(t *team) *protocol.Error {
 		t.store.close()
 	}
 	for _, g := range t.guests {
-		g.cut()
+		g.Cut()
 	}
 	t.mu.Unlock()
 	m.rest()
@@ -812,7 +784,7 @@ func (m *Manager) Host(p protocol.TeamIDParams) (protocol.TeamResult, *protocol.
 	if perr := refuse(); perr != nil {
 		return none, perr
 	}
-	if err := m.listen(); err != nil {
+	if err := m.Port.Open(peer.Teams); err != nil {
 		return none, protocol.Errorf(protocol.ErrIO, "%v", err)
 	}
 	t.unfollow()
@@ -847,7 +819,7 @@ func (t *team) takeOver() *protocol.Error {
 	}
 	next := t.meta
 	next.Host, next.HostKey, next.Routes, next.JoinSecret, next.HostSeenAt = true, "", nil, "", ""
-	next.Secret, next.SecretUntil = newSecret(), time.Now().Add(inviteFor)
+	next.Secret, next.SecretUntil = peer.NewSecret(), time.Now().Add(inviteFor)
 	if err := t.save(next); err != nil {
 		t.store.durable = false
 		return protocol.Errorf(protocol.ErrIO, "%v", err)
@@ -879,7 +851,7 @@ func (t *team) runPending() {
 	}
 }
 
-// rest closes the port when no list is kept here any more. The caller holds
+// rest gives the port up when no list is kept here any more. The caller holds
 // setupMu, and no team's mu.
 func (m *Manager) rest() {
 	for _, t := range m.all() {
@@ -890,111 +862,5 @@ func (m *Manager) rest() {
 			return
 		}
 	}
-	m.netMu.Lock()
-	defer m.netMu.Unlock()
-	if m.sharer != nil {
-		m.sharer.Close()
-	}
-	if m.ln != nil {
-		m.ln.Close()
-	}
-	m.sharer, m.ln = nil, nil
-}
-
-// listen serves the lists kept here to other machines, and to nobody but
-// members. It is not the port the app
-// uses, and nothing but lists can be reached through it.
-func (m *Manager) listen() error {
-	m.netMu.Lock()
-	defer m.netMu.Unlock()
-	if m.ln != nil {
-		return nil
-	}
-	if m.ctx.Err() != nil {
-		return net.ErrClosed
-	}
-	id := m.self()
-	port := id.port
-	if port == 0 && len(m.Share) > 0 {
-		port = defaultPort
-	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-	if err != nil {
-		slog.Warn("the port for teams is taken; members do not find it by themselves", "port", port, "err", err)
-		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
-			return err
-		}
-	}
-	addr, err := netip.ParseAddrPort(ln.Addr().String())
-	if err != nil {
-		ln.Close()
-		return err
-	}
-	if id.port == 0 {
-		// Links and members count on it from now on.
-		file := filepath.Join(m.Dir, identityName)
-		var saved storedIdentity
-		if err = statefile.Read(file, &saved); err == nil {
-			saved.Port = addr.Port()
-			err = statefile.Write(file, saved)
-		}
-		if err != nil {
-			ln.Close()
-			return err
-		}
-		next := *id
-		next.port = addr.Port()
-		m.id.Store(&next)
-	}
-	if len(m.Share) > 0 {
-		all := slices.Contains(m.Share, "all")
-		if m.sharer, err = share.New(share.Options{All: all, Pick: m.Share, Addr: addr}); err != nil {
-			ln.Close()
-			return err
-		}
-		m.sharer.Start(m.accept)
-	}
-	m.ln = ln
-	m.start(func() { _ = m.accept(ln) })
-	slog.Info("serving team lists", "port", addr.Port())
-	return nil
-}
-
-// routes returns the ways others can reach this daemon.
-func (m *Manager) routes() []string {
-	m.netMu.Lock()
-	ln, sharer := m.ln, m.sharer
-	m.netMu.Unlock()
-	routes := []string{}
-	if ln == nil {
-		return routes
-	}
-	if sharer == nil {
-		return append(routes, "tcp://"+ln.Addr().String())
-	}
-	status, perr := sharer.Status()
-	if perr != nil {
-		return routes
-	}
-	// There is room for some only, and nobody else can reach those that
-	// connect containers and machines within this one.
-	slices.SortStableFunc(status.Interfaces, func(a, b protocol.NetworkInterface) int { return inner(a.Name) - inner(b.Name) })
-	for _, i := range status.Interfaces {
-		if !i.Shared {
-			continue
-		}
-		for _, addr := range i.Addresses {
-			routes = append(routes, "tcp://"+net.JoinHostPort(addr, fmt.Sprint(status.Port)))
-		}
-	}
-	return routes[:min(len(routes), maxRoutes)]
-}
-
-func inner(name string) int {
-	for _, prefix := range []string{"br-", "docker", "veth", "virbr", "vEthernet"} {
-		if strings.HasPrefix(name, prefix) {
-			return 1
-		}
-	}
-	return 0
+	m.Port.Rest(peer.Teams)
 }

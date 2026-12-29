@@ -2,22 +2,17 @@ package team
 
 import (
 	"context"
-	"crypto/tls"
-	"errors"
+	"encoding/json"
 	"log/slog"
-	"net"
 	"slices"
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/guard"
+	"github.com/sirin-interact/worky/daemon/internal/peer"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
 const (
-	// Connections that have not said yet who they are.
-	maxStrangers = 16
-	// So many of them from one address, for others to get in as well.
-	maxFromOne = 6
 	// Whole lists on their way at a time. When a host comes back, all its
 	// members come at once.
 	maxWhole = 2
@@ -60,85 +55,14 @@ func (g *guest) stir() {
 	}
 }
 
-// accept serves members until the listener is closed.
-func (m *Manager) accept(ln net.Listener) error {
-	for {
-		raw, err := ln.Accept()
-		if err != nil {
-			if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
-				continue
-			}
-			return err
-		}
-		if !m.greet(raw) {
-			raw.Close()
-			continue
-		}
-		m.start(func() {
-			guard.Do("a team member's connection", func() { m.receive(raw) })
-		})
-	}
-}
-
-func addressOf(c net.Conn) string {
-	host, _, _ := net.SplitHostPort(c.RemoteAddr().String())
-	return host
-}
-
-// greet counts someone who has not said yet who they are, unless there are too
-// many of them.
-func (m *Manager) greet(c net.Conn) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	from, all := addressOf(c), 0
-	for _, n := range m.strangers {
-		all += n
-	}
-	if all >= maxStrangers || m.strangers[from] >= maxFromOne {
-		return false
-	}
-	m.strangers[from]++
-	return true
-}
-
-func (m *Manager) met(c net.Conn) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	from := addressOf(c)
-	if m.strangers[from]--; m.strangers[from] <= 0 {
-		delete(m.strangers, from)
-	}
-}
-
-// receive finds out who has connected, and serves that member.
-func (m *Manager) receive(raw net.Conn) {
-	known := false
-	let := func() {
-		if !known {
-			known = true
-			m.met(raw)
-		}
-	}
-	defer let()
-	defer raw.Close()
-	defer context.AfterFunc(m.ctx, func() { raw.Close() })()
-
-	id := m.self()
-	if id == nil {
+// receive serves a member that has connected.
+func (m *Manager) receive(from *peer.Guest) {
+	defer context.AfterFunc(m.ctx, from.Cut)()
+	l := &link{from.Link}
+	var hi hello
+	if json.Unmarshal(from.Hello, &hi) != nil {
 		return
 	}
-	conn := tls.Server(raw, id.tlsConfig(""))
-	_ = raw.SetDeadline(time.Now().Add(greeting))
-	if conn.HandshakeContext(m.ctx) != nil {
-		return
-	}
-	_ = raw.SetDeadline(time.Time{})
-	l := newLink(conn)
-	var first said
-	if err := l.readInto(&first, maxGreeting, greeting); err != nil || first.Hello == nil {
-		return
-	}
-	hi := *first.Hello
 	refuse := func(perr *protocol.Error) { _ = l.write(frame{Refused: perr}) }
 	if hi.Version != wireVersion {
 		refuse(protocol.Errorf(protocol.ErrUnsupportedProtocol, "the host speaks version %d", wireVersion))
@@ -150,15 +74,15 @@ func (m *Manager) receive(raw net.Conn) {
 		return
 	}
 	g := &guest{
-		link: l, id: peer(conn), epoch: hi.Epoch, rev: hi.Rev,
+		link: l, id: from.ID, epoch: hi.Epoch, rev: hi.Rev,
 		wake: make(chan struct{}, 1), gone: make(chan struct{}), written: make(chan struct{}, 1),
 	}
 	if perr := t.admit(g, hi); perr != nil {
-		slog.Info("a team member was not let in", "team", t.id, "remote", raw.RemoteAddr().String(), "why", perr.Message)
+		slog.Info("a team member was not let in", "team", t.id, "remote", l.RemoteAddr().String(), "why", perr.Message)
 		refuse(perr)
 		return
 	}
-	let()
+	from.Welcome()
 	t.serve(g)
 }
 
@@ -178,7 +102,7 @@ func (t *team) admit(g *guest, hi hello) *protocol.Error {
 	member := t.store.members[g.id]
 	switch {
 	case member == nil:
-		if hi.Secret == "" || !equal(hi.Secret, t.meta.Secret) || now.After(t.meta.SecretUntil) {
+		if hi.Secret == "" || !peer.Equal(hi.Secret, t.meta.Secret) || now.After(t.meta.SecretUntil) {
 			return protocol.Errorf(protocol.ErrUnauthorized, "not a member, and no valid invitation")
 		}
 		if len(t.store.members) >= maxMembers {
@@ -200,7 +124,7 @@ func (t *team) admit(g *guest, hi hello) *protocol.Error {
 	// A member that comes back over another network leaves a dead connection
 	// behind.
 	if old := t.guests[g.id]; old != nil {
-		old.cut()
+		old.Cut()
 	}
 	t.guests[g.id] = g
 	t.presence++
@@ -309,7 +233,7 @@ func (g *guest) pace(ctx context.Context) {
 func (t *team) listen(g *guest) {
 	for {
 		var f said
-		if g.readInto(&f, maxCommand, silence) != nil {
+		if g.ReadFrame(&f, maxCommand, silence) != nil {
 			return
 		}
 		switch {
@@ -386,7 +310,7 @@ func (t *team) runLocked(c protocol.TeamCommand, by string) *protocol.Error {
 
 // tell sends a member what it does not have, until the connection ends.
 func (t *team) tell(g *guest) {
-	first := frame{Welcome: &welcome{Name: t.meta.Name, Repo: t.repo(), Routes: t.m.routes()}}
+	first := frame{Welcome: &welcome{Name: t.meta.Name, Repo: t.repo(), Routes: t.m.Port.Routes()}}
 	if g.write(first) != nil {
 		return
 	}

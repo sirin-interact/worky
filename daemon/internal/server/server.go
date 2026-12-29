@@ -11,11 +11,11 @@ import (
 
 	"github.com/sirin-interact/worky/daemon/internal/account"
 	"github.com/sirin-interact/worky/daemon/internal/auth"
+	"github.com/sirin-interact/worky/daemon/internal/device"
 	"github.com/sirin-interact/worky/daemon/internal/orchestration"
 	"github.com/sirin-interact/worky/daemon/internal/project"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/session"
-	"github.com/sirin-interact/worky/daemon/internal/share"
 	"github.com/sirin-interact/worky/daemon/internal/team"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
 )
@@ -38,6 +38,9 @@ type Options struct {
 	Accounts *account.Manager
 	// Teams is optional too.
 	Teams *team.Manager
+	// Devices is optional as well. Without it no other device works with this
+	// one.
+	Devices *device.Manager
 	// Token is what a client must present.
 	Token string
 	// Version is the daemon's build version.
@@ -48,8 +51,6 @@ type Options struct {
 	Projects *project.Manager
 	// Watcher watches directories for the clients.
 	Watcher *watch.Watcher
-	// Sharer makes the daemon reachable from other machines.
-	Sharer *share.Sharer
 	// AllowedOrigins lists web origins that may connect besides the app's
 	// own, for example a development server.
 	AllowedOrigins []string
@@ -106,7 +107,10 @@ func New(o Options) http.Handler {
 	if o.Runs != nil {
 		mux.HandleFunc("POST /v1/worker", s.worker)
 	}
-	return mux
+	if o.Devices != nil {
+		mux.HandleFunc("GET /v1/devices/{id}/ws", s.serveDevice)
+	}
+	return onlyProtocol(mux)
 }
 
 func (s *server) report(w http.ResponseWriter, r *http.Request) {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/guard"
+	"github.com/sirin-interact/worky/daemon/internal/peer"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
@@ -133,12 +134,12 @@ func (t *team) session(ctx context.Context, ready func()) *protocol.Error {
 	hi := hello{Version: wireVersion, Team: t.id, Name: t.meta.As, Secret: t.meta.JoinSecret, Epoch: t.store.epoch, Rev: t.store.rev}
 	t.mu.Unlock()
 
-	conn, err := t.m.self().dial(ctx, host, routes)
+	conn, err := t.m.Port.Self().Dial(ctx, host, routes)
 	if err != nil {
 		slog.Debug("a team's host does not answer", "team", t.id, "err", err)
 		return nil
 	}
-	l := newLink(conn)
+	l := &link{conn}
 	defer l.Close()
 	defer context.AfterFunc(ctx, func() { l.Close() })()
 	if l.write(frame{said: said{Hello: &hi}}) != nil {
@@ -216,7 +217,7 @@ func brief(perr *protocol.Error) *protocol.Error {
 	if perr == nil {
 		return nil
 	}
-	return protocol.Errorf(protocol.ErrorCode(shorten(string(perr.Code), 40)), "%s", shorten(perr.Message, 300))
+	return protocol.Errorf(protocol.ErrorCode(peer.Shorten(string(perr.Code), 40)), "%s", peer.Shorten(perr.Message, 300))
 }
 
 // connected notes that the copy is complete and the host takes commands. It
@@ -257,10 +258,10 @@ func (t *team) welcomed(w *welcome) {
 	if name := cleanName(w.Name); name != "" {
 		next.Name = name
 	}
-	if repo := oneLine(w.Repo); len(repo) <= 300 {
+	if repo := peer.OneLine(w.Repo); len(repo) <= 300 {
 		next.Repo = repo
 	}
-	if routes := cleanRoutes(w.Routes); len(routes) > 0 {
+	if routes := peer.CleanRoutes(w.Routes); len(routes) > 0 {
 		next.Routes = routes
 	}
 	if next.JoinSecret == t.meta.JoinSecret && next.Name == t.meta.Name && next.Repo == t.meta.Repo && slices.Equal(next.Routes, t.meta.Routes) {

@@ -96,7 +96,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             local_connection,
             desktop::choose_directory,
-            desktop::host_secret
+            desktop::forget_host_secret
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

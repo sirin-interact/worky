@@ -55,7 +55,7 @@ def daemon(binary, origin, config, env):
         probe.bind(("127.0.0.1", 0))
         addr = f"127.0.0.1:{probe.getsockname()[1]}"
     proc = subprocess.Popen(
-        [binary, "-addr", addr, "-config-dir", config, "-allow-origin", origin],
+        [binary, "-addr", addr, "-config-dir", config, "-allow-origin", origin, "-team-share", "none"],
         cwd=config.parent, env=env, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     try:
@@ -74,7 +74,7 @@ def daemon(binary, origin, config, env):
             proc.wait(timeout=15)
 
 
-def check(page, root, env, remote):
+def check(page, root, env):
     source = root / "source"
     checkout = root / "한글 작업"
     source.mkdir()
@@ -154,36 +154,17 @@ def check(page, root, env, remote):
                 ), (language, width, index)
         nav.first.click()
     nav.nth(5).click()
-    expect(page.get_by_role("heading", name="다른 기기에서 접속 허용")).to_be_visible()
-    share = page.get_by_role("switch", name="Tailscale 접속 허용")
-    expect(share).to_have_attribute("aria-checked", "false")
-    share.click()
-    expect(share).to_have_attribute("aria-checked", "true")
-    expect(page.get_by_role("switch", name="Wi-Fi 접속 허용")).to_have_attribute("aria-checked", "false")
-    click("주소 복사")
-    assert page.evaluate("navigator.clipboard.readText()") == "100.64.0.12:7433"
-    share.click()
-    expect(button("주소 복사")).to_have_count(0)
+    # Connecting devices has a test of its own. Nothing is open to others here.
+    expect(page.get_by_role("heading", name="이 컴퓨터에 들어올 수 있는 기기")).to_be_visible()
+    expect(button("링크 만들기")).to_be_enabled()
+    expect(page.get_by_role("switch")).to_have_count(0)
     click("기기 추가")
-    address, token = remote
-    page.get_by_label("이름", exact=True).fill("QA")
-    page.get_by_label("주소", exact=True).fill(address)
-    field = page.get_by_label("토큰", exact=True)
-    field.fill("wrong")
-    page.locator(".dialog button[type=submit]").click()
-    expect(page.locator(".dialog .strip.bad")).to_contain_text("토큰")
-    field.fill(token)
-    submit()
-    devices = page.locator(".setting").first.locator(".setting-row")
-    expect(devices.last).to_contain_text("QA")
-    expect(devices.last).to_contain_text("연결됨")
-    assert token not in page.evaluate("JSON.stringify(localStorage)")
-    click("QA 메뉴")
-    menu("삭제")
-    submit()
-    expect(devices).to_have_count(1)
+    page.get_by_label("링크", exact=True).fill("192.0.2.7:7433")
+    expect(page.locator(".dialog [role=alert]")).to_have_text("기기 링크가 아닙니다")
     page.keyboard.press("Escape")
-    print("Settings in both languages, authentication and device removal passed")
+    expect(page.locator(".setting").first.locator(".setting-row")).to_have_count(1)
+    page.keyboard.press("Escape")
+    print("Settings in both languages passed")
 
     page.keyboard.press("Control+o")
     page.get_by_role("tab", name="새 저장소").click()
@@ -685,36 +666,6 @@ CLIP = """async () => {
 }"""
 
 
-def fake_networks(page):
-    """Answers for the daemon where it is asked about networks. Listening on a
-    real one could open the test to others, and makes Windows ask the user."""
-    shared = set()
-
-    def answer(message):
-        def network(name, tailscale, address):
-            return {"id": name, "name": name, "tailscale": tailscale, "addresses": [address] if address else [],
-                    "shared": name in shared, "fixed": False, "error": ""}
-        return json.dumps({"id": message["id"], "result": {"port": 7433, "interfaces": [
-            network("Tailscale", True, "100.64.0.12"), network("Wi-Fi", False, "192.0.2.7"), network("Ethernet", False, "")]}})
-
-    def route(ws):
-        server = ws.connect_to_server()
-
-        def on_message(message):
-            if isinstance(message, str) and '"network.' in message:
-                asked = json.loads(message)
-                if asked["method"] == "network.share":
-                    shared.clear()
-                    shared.update(asked["params"]["interfaces"])
-                ws.send(answer(asked))
-            else:
-                server.send(message)
-
-        ws.on_message(on_message)
-
-    page.route_web_socket("**/v1/ws", route)
-
-
 def samples(folder):
     """One small file for each kind of preview."""
     rows = b"".join(b"\0" + b"\x40\x80\xc0" * 8 for _ in range(8))
@@ -768,8 +719,7 @@ def main():
             shutil.which("google-chrome") or shutil.which("chromium")
         )
         agent_fixtures.install(root, env, binary)
-        with frontend() as origin, daemon(binary, origin, root / "local", env) as local, \
-                daemon(binary, origin, root / "remote", env) as remote, sync_playwright() as pw:
+        with frontend() as origin, daemon(binary, origin, root / "local", env) as local, sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=browser_exe)
             try:
                 page = browser.new_page(locale="ko-KR")
@@ -778,11 +728,10 @@ def main():
                 errors = []
                 page.on("pageerror", lambda exc: errors.append(exc))
                 page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
-                fake_networks(page)
                 query = urlencode({"daemon": f"ws://{local[0]}/v1/ws", "token": local[1]})
                 page.goto(origin + "/?" + query)
                 try:
-                    check(page, root, env, remote)
+                    check(page, root, env)
                 except Exception:
                     if folder := os.environ.get("WORKY_SHOTS"):
                         page.screenshot(path=str(Path(folder) / "failure.png"))

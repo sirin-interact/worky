@@ -7,11 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -165,10 +163,6 @@ func status(args []string, w io.Writer) error {
 	if err := l.call(protocol.MethodSessionList, nil, &sessions); err != nil {
 		return err
 	}
-	var network protocol.NetworkResult
-	if err := l.call(protocol.MethodNetworkList, nil, &network); err != nil {
-		return err
-	}
 	live := 0
 	for _, s := range sessions.Sessions {
 		if s.Status == protocol.StatusRunning {
@@ -178,23 +172,8 @@ func status(args []string, w io.Writer) error {
 	fmt.Fprintf(w, "workyd %s is running (process %d)\n", l.hello.Daemon.Version, r.PID)
 	fmt.Fprintf(w, "  sessions  %d running, %d ended\n", live, len(sessions.Sessions)-live)
 	fmt.Fprintf(w, "  address   %s\n", r.Addr)
-	for _, i := range network.Interfaces {
-		if !i.Shared {
-			continue
-		}
-		state := ""
-		switch {
-		case i.Error != "":
-			state = " - " + i.Error
-		case len(i.Addresses) == 0:
-			state = " - it is down"
-		}
-		for _, addr := range i.Addresses {
-			fmt.Fprintf(w, "  shared    %s on %s%s\n", net.JoinHostPort(addr, strconv.Itoa(network.Port)), i.Name, state)
-		}
-		if len(i.Addresses) == 0 {
-			fmt.Fprintf(w, "  shared    %s%s\n", i.Name, state)
-		}
+	if err := statusOfDevices(l, w); err != nil {
+		return err
 	}
 	fmt.Fprintf(w, "  log       %s\n", filepath.Join(dir, logName))
 	return nil

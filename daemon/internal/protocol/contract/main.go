@@ -37,8 +37,6 @@ var methods = map[string][2]any{
 	p.MethodTerminalAttach:        {p.TerminalAttachParams{}, p.TerminalAttachResult{}},
 	p.MethodTerminalDetach:        {p.TerminalDetachParams{}, none{}},
 	p.MethodTerminalResize:        {p.TerminalResizeParams{}, none{}},
-	p.MethodNetworkList:           {none{}, p.NetworkResult{}},
-	p.MethodNetworkShare:          {p.NetworkShareParams{}, p.NetworkResult{}},
 	p.MethodProjectList:           {none{}, p.ProjectListResult{}},
 	p.MethodProjectAdd:            {p.ProjectAddParams{}, p.ProjectResult{}},
 	p.MethodProjectRename:         {p.ProjectRenameParams{}, none{}},
@@ -112,6 +110,12 @@ var methods = map[string][2]any{
 	p.MethodTeamDo:                {p.TeamDoParams{}, p.TeamDoResult{}},
 	p.MethodTeamDiscard:           {p.TeamDiscardParams{}, none{}},
 	p.MethodTeamHost:              {p.TeamIDParams{}, p.TeamResult{}},
+	p.MethodDeviceList:            {none{}, p.DeviceListResult{}},
+	p.MethodDeviceLink:            {none{}, p.DeviceLinkResult{}},
+	p.MethodDeviceUnlink:          {p.DeviceLinkParams{}, none{}},
+	p.MethodDeviceConnect:         {p.DeviceLinkParams{}, p.DeviceResult{}},
+	p.MethodDeviceRename:          {p.DeviceRenameParams{}, none{}},
+	p.MethodDeviceRemove:          {p.DeviceRemoveParams{}, none{}},
 }
 
 // Each run method accepts a subset of the shared command or query envelope.
@@ -163,6 +167,8 @@ var events = map[string]any{
 	p.EventAccountChanged: p.AccountListResult{},
 	p.EventTeamChanged:    p.TeamResult{},
 	p.EventTeamRemoved:    p.TeamIDParams{},
+	p.EventDeviceChanged:  p.DeviceListResult{},
+	p.EventDeviceJoined:   p.DeviceResult{},
 }
 
 // types are the messages that are neither, by their names in TypeScript.

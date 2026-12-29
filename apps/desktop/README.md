@@ -134,17 +134,22 @@ keeps the branches, files and history.
 
 ### Other devices
 
-**Settings → Devices** connects to a daemon on another machine by address and
-token. The token grants machine-level file and terminal access. Traffic is
-encrypted over Tailscale, over WSS through a TLS proxy or through an SSH
-tunnel. The dialog says so when an address is none of these. Remembered tokens
-are stored in the OS credential store, associated with the saved device and
-its exact address. Removing a device removes its saved credential and leaves
-its files and processes intact.
+**Settings → Devices** connects this computer with others. On the one to work on,
+*Create link* shows a link and a QR code of it. A server without a screen prints
+them with `workyd link`. On the one to work from, *Add device* takes the link. It
+is good for one device and ten minutes, and whoever uses it gets the files and
+terminals of that computer.
 
-The same page chooses which of this computer's networks others may reach it
-on. None is chosen at first. There is no relay server: a device connects over
-a network it already has.
+The connection is encrypted between the two daemons, which know each other by
+their keys. There is no relay server: the computers have to be in a network with
+each other. The same page lists the devices that may come in here. *Lock out* cuts
+one off at once. Removing a device leaves its files and processes as they are.
+With the app closed, the daemon stays as long as a device may come in. After the
+computer was started again, the app has to be opened once.
+
+Devices that an earlier version connected to by address and token stay in the list
+and need a link once. Their tokens are deleted from the OS credential store then,
+or when they are removed.
 
 | Shortcut | Action |
 | --- | --- |
@@ -232,9 +237,9 @@ To run the Go tests use `go test -count=1 ./...` and `go vet ./...` from
 ### Desktop integration test
 
 The optional [smoke test](tests/smoke.py) serves the production frontend
-on loopback, starts two real workyd processes with temporary homes, and
+on loopback, starts a real workyd process with a temporary home, and
 runs a headless Chromium session. It exercises all settings pages in both
-languages and at two window sizes, remote authentication, Git init and clone,
+languages and at two window sizes, Git init and clone,
 tasks, previews, file saves, conflict handling, reviewing and discarding
 changes, a commit and a complete fetch, pull and push cycle against a
 disposable bare repository on disk. The test supplies local CLI fixtures for
@@ -255,7 +260,8 @@ test a distribution instead of building the daemon from source.
 
 `python apps/desktop/tests/team.py` does the same for teams, with two daemons
 and two windows. It kills the host, brings it back and then has the other one
-take over.
+take over. `python apps/desktop/tests/device.py` connects two daemons with a link
+and works in a terminal over it.
 
 ## Usage data
 
