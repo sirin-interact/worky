@@ -1368,10 +1368,16 @@ func (s *Session) shape(more int) bool {
 	s.sizeMu.Lock()
 	defer s.sizeMu.Unlock()
 	s.mu.Lock()
-	live := !s.closed && s.info.Status == protocol.StatusRunning
+	closed, live := s.closed, !s.closed && s.info.Status == protocol.StatusRunning
 	id, run, cols, rows := s.info.ID, s.run, s.info.Cols, s.info.Rows+more
 	s.mu.Unlock()
 	if !live || rows < 1 {
+		if more == 0 && !closed {
+			// The program ended while its size was another for a moment. The
+			// log goes back to the session's size, or the next program in it
+			// would be laid out a row short.
+			s.Log.Resize(uint16(cols), uint16(rows))
+		}
 		return false
 	}
 	s.Log.Resize(uint16(cols), uint16(rows))

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClaudeBridge(t *testing.T) {
@@ -78,5 +79,24 @@ func TestClaudeBridge(t *testing.T) {
 	}
 	if importUsage([]string{"claude"}, home, "../x", strings.NewReader(limits), &output) == nil {
 		t.Fatal("an account can be any path")
+	}
+}
+
+// A session that has heard nothing since the window before this one knows only
+// that window, and it is over.
+func TestNewerKeepsTheWindowThatRuns(t *testing.T) {
+	used := func(v float64) *float64 { return &v }
+	now := time.Now().Unix()
+	running := &limit{Used: used(40), Reset: now + 3600}
+	if got := newer(running, &limit{Used: used(90), Reset: now - 60}); got != running {
+		t.Errorf("a window that is over replaced the one that runs: %+v", got)
+	}
+	next := &limit{Used: used(1), Reset: now + 7200}
+	if got := newer(running, next); got != next {
+		t.Errorf("the window after this one was not taken: %+v", got)
+	}
+	over := &limit{Used: used(90), Reset: now - 60}
+	if got := newer(&limit{Used: used(100), Reset: now - 7200}, over); got != over {
+		t.Errorf("the later of two windows that are over was not taken: %+v", got)
 	}
 }

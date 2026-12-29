@@ -28,6 +28,9 @@ func newer(before, now *limit) *limit {
 		}
 	case before.Reset == now.Reset && *before.Used > *now.Used:
 		return before
+	case now.Reset > 0 && now.Reset < before.Reset && now.Reset <= time.Now().Unix():
+		// A session that has had no answer since the window before this one.
+		return before
 	}
 	return now
 }
