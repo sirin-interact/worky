@@ -4,6 +4,7 @@
 
 import { batch, computed, signal } from "@preact/signals";
 import type {
+  Account,
   EventMessage,
   GitStatus,
   HostOS,
@@ -13,6 +14,7 @@ import type {
   Worktree,
 } from "@worky/protocol";
 
+import { accountsChanged, loadAccounts } from "./accounts.ts";
 import { agentOf, isShell, modelOf, statusOf, titleOf, worst, type Status } from "./agents.ts";
 import { DaemonClient, type ConnectionState } from "./daemon.ts";
 import { t } from "./i18n.ts";
@@ -154,7 +156,8 @@ export type Dialog =
   | { kind: "workspace"; project?: string }
   | { kind: "project"; mode?: "open" | "new" | "clone" }
   | { kind: "host"; hostId?: string }
-  | { kind: "rename"; hostId: string; projectId?: string; sessionId?: string; name: string }
+  | { kind: "rename"; hostId: string; projectId?: string; sessionId?: string; accountId?: string; name: string }
+  | { kind: "sign-in"; hostId: string; account: Account; fresh: boolean }
   | { kind: "title"; workspace: WorkspaceRef; name: string }
   | { kind: "file-rename"; workspace: WorkspaceRef; path: string }
   | { kind: "sync"; workspace: WorkspaceRef }
@@ -253,6 +256,7 @@ async function loadHost(hostId: string): Promise<void> {
   const changes = new Map<string, Project | null>();
   projectChanges.set(hostId, changes);
   void readPrograms(hostId).catch(() => {});
+  void loadAccounts(hostId, client).catch(() => {});
   try {
     const [roots, projectList, sessionList] = await Promise.all([
       client.request("fs.roots"), client.request("project.list"), client.request("session.list"),
@@ -299,6 +303,7 @@ function onEvent(hostId: string, message: EventMessage): void {
       if (before?.activity === "busy" && next.activity === "idle") quietListeners.forEach((fn) => fn(hostId, next));
       break;
     }
+    case "account.changed": accountsChanged(hostId, message.data); break;
     case "session.closed":
       closedWhileLoading.get(hostId)?.add(message.data.sessionId);
       sessions.value = {
@@ -776,9 +781,14 @@ function dropTab(ws: Workspace, id: string, remove: () => void): void {
   });
 }
 
-/** Runs an ended session again, in the tab it already has. */
-export function restartSession(hostId: string, sessionId: string): void {
-  clientOf(hostId).request("session.restart", { sessionId }).catch(report);
+/** Runs an ended session again, in the tab it already has. An agent goes on
+ * with its conversation, unless there was nothing said in it. */
+export function restartSession(hostId: string, sessionId: string, resume = false): void {
+  const start = (more = {}) => clientOf(hostId).request("session.restart", { sessionId, ...more });
+  start(resume ? { resume } : {}).catch((error) => {
+    if (!resume || error.code !== "not_found" || !String(error.message).includes("not saved")) throw error;
+    return start();
+  }).catch(report);
 }
 
 /** Opens the next workspace whose agent waits for an answer. */
@@ -794,14 +804,14 @@ export function nextWaiting(): void {
 /** Only launches made from the agent picker can enable CLI integrations.
  * Manual commands, shell sessions and existing --settings are left intact. */
 export function startLauncher(
-  ws: Workspace, id: string, target: Pane | "dock" = "main", command = agentCommand(ws.host, id, optionsFor(ws.host, id)),
+  ws: Workspace, id: string, target: Pane | "dock" = "main", command = agentCommand(ws.host, id, optionsFor(ws.host, id)), account?: string,
 ) {
   const statusLine = id === "claude" && showsUsage(ws.hostId, "claude") &&
     !!ws.host.info?.claudeStatusLine && canIntegrateClaude(command);
-  return startSession(ws, command, target, statusLine);
+  return startSession(ws, command, target, statusLine, account);
 }
 
-export async function startSession(ws: Workspace, command?: string[], target: Pane | "dock" = "main", statusLine = false): Promise<void> {
+export async function startSession(ws: Workspace, command?: string[], target: Pane | "dock" = "main", statusLine = false, account?: string): Promise<void> {
   try {
     const result = await clientOf(ws.hostId).request("session.create", {
       cwd: ws.path,
@@ -809,6 +819,7 @@ export async function startSession(ws: Workspace, command?: string[], target: Pa
       rows: 30,
       command: command ?? launcherCommand(ws.hostId, "shell"),
       ...(statusLine ? { claudeStatusLine: true } : {}),
+      ...(account ? { account } : {}),
     });
     const created = result.session;
     if (!sessions.peek()[ws.hostId]?.some((s) => s.id === created.id)) {

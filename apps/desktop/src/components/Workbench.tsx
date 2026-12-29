@@ -22,6 +22,7 @@ import {
 } from "../lib/store.ts";
 import { nativeWindow, panels, splitRatio, terminalHeight, toggleLeft, toggleRight } from "../lib/ui.ts";
 import { classes, lasting } from "../lib/util.ts";
+import { LimitStrip, SessionAccount } from "./Accounts.tsx";
 import { ResizeHandle } from "./Chrome.tsx";
 import { closeFileTab, FileView } from "./FileView.tsx";
 import { hostName } from "./Form.tsx";
@@ -57,9 +58,9 @@ export async function toggleTerminal(ws: Workspace, create = false) {
   }
 }
 
-function runAgain(ws: Workspace, session: Session): void {
+function runAgain(ws: Workspace, session: Session, resume = false): void {
   terminals.get(session.id)?.prepare();
-  restartSession(ws.hostId, session.id);
+  restartSession(ws.hostId, session.id, resume);
   terminals.get(session.id)?.focus();
 }
 
@@ -229,6 +230,7 @@ function SessionFoot({ ws, session }: { ws: Workspace; session: Session }) {
   return (
     <footer class="foot">
       {state !== "idle" && session.status === "running" && ws.host.ready && <span class="doing"><StateMark status={state} />{DOING[state]()}{age && <span class="num">{age}</span>}</span>}
+      <SessionAccount ws={ws} session={session} />
       <span class="cut" title={session.cwd}>{tilde(session.cwd, ws.host.home, ws.host.os)}</span>
       {borrowed && <span class="cut extra" title={t("Type here to use this window's size.", "여기에 입력하면 이 창의 크기로 바뀝니다.")}>{t("Sized for another window", "다른 창의 크기로 표시 중")}</span>}
       <span class="grow" />
@@ -246,12 +248,12 @@ function SessionStrips({ ws, session }: { ws: Workspace; session: Session }) {
       <span class="grow">{host.state === "connecting" && !host.detail ? t(`Connecting to ${hostName(host)}…`, `${hostName(host)}에 연결하는 중…`) : t(`The connection to ${hostName(host)} was lost`, josa(hostName(host), "과의", "와의") + " 연결이 끊겼습니다")}</span>
       <button type="button" class="btn s" onClick={() => reconnectHost(host.config.id)}>{t("Reconnect", "다시 연결")}</button></div>
   );
-  if (session.status !== "exited") return null;
+  if (session.status !== "exited") return session.limited ? <LimitStrip ws={ws} session={session} /> : null;
   return (
     <div class="strip in-sheet" role="status"><Icon name="circle-stop" size={17} color="var(--muted)" />
       <span class="grow">{t("Session ended", "세션 종료됨")}{session.exitCode !== null && <span class="aside"> · {t(`code ${session.exitCode}`, `코드 ${session.exitCode}`)}</span>}</span>
       <button type="button" class="btn quiet s" onClick={() => void closeSession(ws.hostId, session.id)}>{t("Close tab", "탭 닫기")}</button>
-      {!session.managed && <button type="button" class="btn s restart" onClick={() => runAgain(ws, session)}><Icon name="rotate-cw" size={14} />{t("Run again", "다시 실행")}</button>}</div>
+      {!session.managed && <button type="button" class="btn s restart" onClick={() => runAgain(ws, session, !!session.conversation)}><Icon name="rotate-cw" size={14} />{session.conversation ? t("Continue", "이어서 실행") : t("Run again", "다시 실행")}</button>}</div>
   );
 }
 

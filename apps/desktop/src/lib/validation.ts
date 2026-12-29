@@ -114,6 +114,8 @@ export function messageFor(error: unknown): string {
   if (detail.includes("Claude status line requires")) return t("The usage link needs the claude program itself.", "사용량 연동은 claude 실행 파일에서만 됩니다.");
   if (detail.includes("use the terminal for shell expressions")) return t("This command has characters a .cmd launcher can't take. Run it in a terminal.", ".cmd 실행 파일이 받을 수 없는 문자가 있습니다. 터미널에서 실행하세요.");
   if (detail.includes("Codex CLI not found")) return t("Codex CLI isn't installed on this device.", "이 기기에 Codex CLI가 없습니다.");
+  if (detail.startsWith("no account")) return t("This tab's account was removed. Pick another one below.", "이 탭의 계정이 삭제되었습니다. 아래에서 다른 계정을 고르세요.");
+  if (detail.includes("cannot tell whether")) return t("This command can't be continued. Use Run again in the tab's menu.", "이어서 실행할 수 없는 명령입니다. 탭 메뉴의 다시 실행을 쓰세요.");
   if (detail.includes("could not clone")) return t("Cloning failed. Check the address, the network and Git's credentials on this device.", "복제하지 못했습니다. 주소, 네트워크, 이 기기의 Git 인증을 확인하세요.");
   if (detail.includes("git is not installed")) return t("Git isn't installed on this device.", "이 기기에 Git이 없습니다.");
   if (detail.includes("could not persist")) return t("The project list couldn't be saved. Check the disk space.", "프로젝트 목록을 저장하지 못했습니다. 디스크 공간을 확인하세요.");

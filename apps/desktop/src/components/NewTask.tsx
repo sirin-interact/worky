@@ -15,6 +15,7 @@ import {
 } from "../lib/store.ts";
 import { ago, joinCommand, splitCommand } from "../lib/util.ts";
 import { branchError, messageFor } from "../lib/validation.ts";
+import { AccountPick } from "./Accounts.tsx";
 import { close, Field, Frame, hostDetail, Select, Suggest } from "./Form.tsx";
 import { AgentMark, Icon } from "./Icons.tsx";
 import { openMenu } from "./Menu.tsx";
@@ -45,6 +46,7 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
   const [typing, setTyping] = useState(false);
   const [lowered, setLowered] = useState<{ from: string; to: string }>();
   const [shell, setShell] = useState("");
+  const [account, setAccount] = useState<string>();
   const [edited, setEdited] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -100,6 +102,7 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
   };
   const pickAgent = (id: string) => {
     setAgent(id);
+    setAccount(undefined);
     setOptions(optionsFor(host, id));
     setLowered(undefined);
     setTyping(false);
@@ -114,7 +117,7 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
     if (agent !== "shell") rememberOptions(hostId, agent, options);
     if (task) {
       close();
-      void startLauncher(task, agent, "main", run);
+      void startLauncher(task, agent, "main", run, account);
       return;
     }
     setBusy(true);
@@ -134,7 +137,7 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
       select({ hostId, projectId: repo.id, path: worktree.path });
       close();
       const ws = allWorkspaces.peek().find((w) => w.key === key);
-      if (ws) await startLauncher(ws, agent, "main", run);
+      if (ws) await startLauncher(ws, agent, "main", run, account);
     } catch (e) {
       setError(messageFor(e));
       setBusy(false);
@@ -173,7 +176,7 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
           <Select label={t("Project", "프로젝트")} value={repo.name} disabled={!!workspace} icon={<Icon name="folder-git-2" color="var(--apricot)" />}
             aside={all.some((m) => m.host !== host) ? hostDetail(host) : undefined}
             items={all.map((m) => ({ label: m.project.name, hint: hostDetail(m.host), disabled: !m.host.ready, checked: m === member,
-              onPick: () => { setMemberId(m.host.config.id + "/" + m.project.id); setBase(""); setError(""); setOptions(optionsFor(m.host, agent)); } }))} />
+              onPick: () => { setMemberId(m.host.config.id + "/" + m.project.id); setBase(""); setError(""); setAccount(undefined); setOptions(optionsFor(m.host, agent)); } }))} />
         </Field>
         <Field label={t("Branch", "브랜치")}>
           {workspace ? <div class="box"><Icon name="git-branch" color="var(--mint)" /><span class="cut">{task?.branch}</span></div> :
@@ -184,7 +187,7 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
                   <span class="cut">{t(`From ${base || main}`, `${base || main}에서 분기`)}</span></button>} />}
         </Field>
       </div>
-      <Field label={t("Agent", "에이전트")}>
+      <Field label={t("Agent", "에이전트")} aside={<AccountPick host={host} agent={agent} projectId={repo.id} value={account} change={setAccount} />}>
         <div class="tiles four">{LAUNCHERS.map((l) => (
           <button key={l.id} type="button" class="tile" aria-pressed={agent === l.id} disabled={!usable(l.id)} title={usable(l.id) ? undefined : t("Not installed", "설치되지 않음")}
             onClick={() => pickAgent(l.id)}><AgentMark kind={l.kind} size={15} />{l.label}</button>

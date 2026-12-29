@@ -27,7 +27,7 @@ interface FrameProps {
   disabled?: boolean;
   onSubmit?: () => void;
   /** How large it is, for one that must not follow its contents. */
-  size?: "task" | "project" | "sync";
+  size?: "task" | "project" | "sync" | "sign-in";
   /** Beside the buttons. */
   footer?: ComponentChildren;
   children?: ComponentChildren;

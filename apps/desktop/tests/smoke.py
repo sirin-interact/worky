@@ -412,6 +412,145 @@ def check(page, root, env, remote):
     assert "unused-fixture" not in page.evaluate("JSON.stringify(localStorage)")
     print("Agent options, restarting, status-line handoff, screen limits and usage isolation passed")
 
+    # A second account of Claude: signing in, a project of its own, going on
+    # with a conversation there, and removing it. Nobody's own files change.
+    (fixtures / "claude-talks").touch()
+
+    def shot(name):
+        if folder := os.environ.get("WORKY_SHOTS"):
+            page.wait_for_timeout(400)
+            page.screenshot(path=str(Path(folder) / (name + ".png")))
+
+    def accounts():
+        return page.locator(".setting").filter(has=page.get_by_role("heading", name="계정", exact=True))
+
+    def say(text):
+        page.locator(".group.main .xterm-helper-textarea").focus()
+        page.keyboard.insert_text(text)
+        page.keyboard.press("Enter")
+
+    agents()
+    expect(accounts()).to_contain_text("me@example.com")
+    expect(accounts()).to_contain_text("Max")
+    click("계정 추가")
+    menu("Claude Code")
+    page.locator(".sign-in .xterm-helper-textarea").wait_for(state="attached")
+    page.wait_for_timeout(1500)
+    shot("sign-in")
+    page.locator(".sign-in .xterm-helper-textarea").focus()
+    page.keyboard.press("Enter")
+    expect(page.locator(".dialog .strip.bad")).to_contain_text("로그인하지 못했습니다")
+    click("다시 시도")
+    page.wait_for_timeout(2500)
+    page.locator(".sign-in .xterm-helper-textarea").focus()
+    page.keyboard.insert_text("work@example.com")
+    page.keyboard.press("Enter")
+    page.locator(".dialog").wait_for(state="hidden")
+    expect(accounts()).to_contain_text("work@example.com")
+    accounts().get_by_role("button", name="work@example.com 메뉴").click()
+    menu("이름 바꾸기")
+    page.locator(".dialog input").fill("회사")
+    submit()
+    expect(accounts()).to_contain_text("회사")
+    shot("accounts")
+    page.keyboard.press("Escape")
+
+    def claude_tab():
+        click("새 탭")
+        page.get_by_role("menuitem", name="Claude Code").click()
+
+    account = page.locator(".foot .account")
+    claude_tab()
+    expect(account).to_contain_text("me@example.com")
+    page.wait_for_timeout(3500)
+    say("limit")
+    limit = page.locator(".strip.warn").filter(has_text="사용 한도")
+    expect(limit).to_contain_text("me@example.com")
+    expect(limit).to_contain_text("뒤 초기화")
+    page.wait_for_timeout(2500)
+    shot("limit")
+    limit.get_by_role("button", name="다른 계정으로 이어 가기").click()
+    expect(page.get_by_role("menuitemradio", name="me@example.com")).to_contain_text("100%")
+    shot("move")
+    page.get_by_role("menuitemradio", name="회사").click()
+    expect(account).to_contain_text("회사")
+    expect(limit).to_have_count(0)
+    page.wait_for_timeout(3500)
+    shot("moved")
+
+    # Text that was not sent is asked about, and the answer can be no.
+    page.locator(".group.main .xterm-helper-textarea").focus()
+    page.keyboard.insert_text("half a sentence")
+    page.wait_for_timeout(2500)
+    account.click()
+    page.get_by_role("menuitemradio", name="me@example.com").click()
+    expect(page.locator(".dialog")).to_contain_text("보내지 않은 글을 버릴까요?")
+    shot("unsent")
+    page.locator(".dialog footer").get_by_role("button", name="취소").click()
+    expect(account).to_contain_text("회사")
+    page.keyboard.press("Control+Backspace")
+
+    # The project gets the account from now on, and a new session with it.
+    page.keyboard.press("Control+,")
+    nav.nth(1).click()
+    project = page.locator(".setting-row").filter(has_text="~/한글 작업")
+    project.locator("[title='계정']").click()
+    page.get_by_role("menuitemradio", name="회사").click()
+    expect(project).to_contain_text("회사")
+    shot("project")
+    page.keyboard.press("Escape")
+    click("새 탭")
+    menu("옵션 바꿔서 열기…")
+    page.locator(".dialog .tile").first.click()
+    expect(page.locator(".account-pick")).to_contain_text("회사")
+    shot("options")
+    page.locator(".account-pick").click()
+    page.get_by_role("menuitemradio", name="me@example.com").click()
+    expect(page.locator(".account-pick")).to_contain_text("me@example.com")
+    submit()
+    expect(account).to_contain_text("me@example.com")
+
+    # It is in use, and then it is not.
+    agents()
+    accounts().get_by_role("button", name="회사 메뉴").click()
+    menu("삭제")
+    page.locator(".dialog button[type=submit]").click()
+    notice("이 계정을 쓰는 세션을 먼저 종료하세요")
+    page.keyboard.press("Escape")
+    talks = page.locator(".group.main .tab").filter(has_text="Fix the login redirect")
+    expect(talks).to_have_count(2)
+    # One tab is closed, the other only ends.
+    page.locator(".group.main .tab.front .tab-close").click()
+    page.locator(".dialog button[type=submit]").click()
+    expect(talks).to_have_count(1)
+    talks.locator(".tab-main").click()
+    expect(account).to_contain_text("회사")
+    page.locator(".group.main .xterm-helper-textarea").focus()
+    page.keyboard.press("Enter")
+    say("/exit")
+    button("이어서 실행").wait_for()
+    agents()
+    accounts().get_by_role("button", name="회사 메뉴").click()
+    menu("삭제")
+    page.locator(".dialog button[type=submit]").click()
+    expect(accounts()).not_to_contain_text("회사")
+    page.keyboard.press("Escape")
+    # The tab whose account is gone goes on with another one.
+    expect(account).to_contain_text("삭제된 계정")
+    account.click()
+    page.get_by_role("menuitemradio", name="me@example.com").click()
+    expect(account).to_have_count(0)
+    expect(button("이어서 실행")).to_have_count(0)
+    page.wait_for_timeout(1500)
+    shot("after-removal")
+    talks.locator(".tab-close").click()
+    page.locator(".dialog button[type=submit]").click()
+    expect(talks).to_have_count(0)
+    (fixtures / "claude-talks").unlink()
+    assert not (root / ".claude/fixture-login").exists()
+    assert (root / ".claude/projects/fixture").is_dir(), "the conversation went with the account"
+    print("Signing in, accounts of projects, limits and going on with another account passed")
+
 
 # Records a changing canvas, as the text of a WebM file. A recorder that has
 # just started can take a while until it has its first picture.
@@ -510,7 +649,8 @@ def main():
         git_config = root / ".gitconfig"
         git_config.write_text("[user]\n name = Worky Test\n email = test@example.invalid\n"
                               "[core]\n autocrlf = false\n", encoding="utf-8")
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        # The same goes for their agents, whose directories these variables name.
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "CLAUDE", "ANTHROPIC", "CODEX", "OPENAI"))}
         env.update(HOME=str(root), USERPROFILE=str(root), GIT_CONFIG_NOSYSTEM="1",
                    GIT_CONFIG_GLOBAL=str(git_config))
         browser_exe = os.environ.get("WORKY_BROWSER") or (
@@ -530,7 +670,13 @@ def main():
                 fake_networks(page)
                 query = urlencode({"daemon": f"ws://{local[0]}/v1/ws", "token": local[1]})
                 page.goto(origin + "/?" + query)
-                check(page, root, env, remote)
+                try:
+                    check(page, root, env, remote)
+                except Exception:
+                    if folder := os.environ.get("WORKY_SHOTS"):
+                        page.screenshot(path=str(Path(folder) / "failure.png"))
+                    print("Page errors:", errors)
+                    raise
                 assert not errors, errors
             finally:
                 browser.close()

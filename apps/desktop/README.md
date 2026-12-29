@@ -105,6 +105,22 @@ a network it already has.
 Shells retain their usual editing shortcuts. When a terminal is focused, only
 the ones for the panels, the terminal below and the next task work.
 
+### Accounts
+
+Claude Code and Codex can be signed in to several accounts at a time.
+**Settings → Agents** lists them. **Add account** opens the agent's own sign-in
+in a terminal. Worky keeps the login in a directory of its own for that account
+and does not look at it. Conversations, skills and settings are the same in all
+accounts.
+
+- One account is the default. **Settings → Projects** gives a project another.
+  **Open with options…** picks one for a single tab.
+- With more than one account, the line under a terminal names the one in use. A
+  click there continues the conversation in another account. That is for Claude
+  Code: Codex continues a conversation only in the account that began it.
+- When an account reaches its limit, its tab says so and offers the others with
+  what they have used. Nothing switches by itself.
+
 ## Local development
 
 Run `pnpm install --frozen-lockfile` in the repository root. Start

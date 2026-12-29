@@ -115,6 +115,10 @@
 .term .xterm-viewport { background: transparent !important; }
 .doing { display: flex; align-items: center; gap: 8px; color: var(--soft); }
 .doing .num { color: var(--dim); }
+.account { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 220px; height: 28px; color: var(--muted); }
+.foot > .account { flex: 0 1 auto; }
+button.account { margin: 0 -8px; padding: 0 8px; border-radius: var(--r); }
+button.account:hover { background: var(--hov); color: var(--text); }
 .changed { display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 10px; border-radius: var(--r); color: var(--soft); }
 .changed:hover { background: var(--hov); color: var(--text); }
 .in-sheet { flex: none; margin: 0 10px 10px; }
@@ -130,7 +134,7 @@
   .foot .extra { display: none; }
 }
 @container group (max-width: 430px) {
-  .foot .doing .num, .foot .delta { display: none; }
+  .foot .doing .num, .foot .delta, .foot .account .cut { display: none; }
 }
 
 /* ---- The right panel ---- */
