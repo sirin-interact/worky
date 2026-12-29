@@ -39,6 +39,21 @@ func TestAgentRestartUsesNpmEntryWithoutPrompt(t *testing.T) {
 	if perr != nil || len(program) != 2 || len(args) != 1 || !strings.HasSuffix(args[0], task) {
 		t.Fatalf("launch: %q %q, %v", program, args, perr)
 	}
+	// Antigravity comes as a program of its own. A script by its name is not it.
+	if err := os.WriteFile(filepath.Join(dir, "agy.cmd"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := taskProgram("agy"); got != nil {
+		t.Fatalf("agy from a script: %q", got)
+	}
+	native := filepath.Join(dir, "agy.exe")
+	if err := os.WriteFile(native, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agy, rest, perr := agentCommand([]string{"agy", "--effort", "high"}, &task)
+	if perr != nil || !slices.Equal(agy, []string{native}) || len(rest) != 4 || rest[2] != "--prompt-interactive" || !strings.HasSuffix(rest[3], task) {
+		t.Fatalf("agy: %q %q, %v", agy, rest, perr)
+	}
 	again, args, perr := agentCommand(command, nil)
 	if perr != nil || !slices.Equal(again, program) || len(args) != 0 || !strings.EqualFold(again[0], node) || again[1] != entry {
 		t.Fatalf("restart: %q %q, %v", again, args, perr)

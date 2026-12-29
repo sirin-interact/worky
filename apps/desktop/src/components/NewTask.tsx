@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { LAUNCHERS, shellName } from "../lib/agents.ts";
 import { josa, t } from "../lib/i18n.ts";
-import { installed, startsWith } from "../lib/launch.ts";
+import { installed, offered, startsWith } from "../lib/launch.ts";
 import { abilities, COMMON_EFFORTS, fit, type Options } from "../lib/options.ts";
 import { canRequest } from "../lib/requests.ts";
 import { agentCommand, optionsFor, overrides, prefs, rememberOptions, setPref } from "../lib/preferences.ts";
@@ -42,6 +42,7 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
   const [branches, setBranches] = useState<GitBranch[]>([]);
   const [empty, setEmpty] = useState(false);
   const usable = (id: string) => !!host && installed(host, id);
+  const launchers = offered(host);
   const [wanted, setAgent] = useState(prefs.peek().launcher);
   const agent = [wanted, ...LAUNCHERS.map((l) => l.id)].find((id) => usable(id)) ?? "shell";
   const [options, setOptions] = useState<Options>(() => (host ? optionsFor(host, agent) : {}));
@@ -198,9 +199,9 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
         </Field>
       </div>
       <Field label={t("Agent", "에이전트")} aside={<AccountPick host={host} agent={agent} projectId={repo.id} value={account} change={setAccount} />}>
-        <div class="tiles four">{LAUNCHERS.map((l) => (
+        <div class="tiles" style={{ gridTemplateColumns: `repeat(${launchers.length}, minmax(0, 1fr))` }}>{launchers.map((l) => (
           <button key={l.id} type="button" class="tile" aria-pressed={agent === l.id} disabled={!usable(l.id)} title={usable(l.id) ? undefined : t("Not installed", "설치되지 않음")}
-            onClick={() => pickAgent(l.id)}><AgentMark kind={l.kind} size={15} />{l.label}</button>
+            aria-label={l.label} onClick={() => pickAgent(l.id)}><AgentMark kind={l.kind} size={15} />{launchers.length > 4 ? l.label.replace(/ (Code|CLI)$/, "") : l.label}</button>
         ))}</div>
       </Field>
       <div class="pair">

@@ -15,13 +15,15 @@ def install(root, env, workyd):
                CLAUDE_CONFIG_DIR=str(root / ".claude"), CODEX_HOME=str(root / ".codex"),
                PATH=str(folder) + os.pathsep + env["PATH"],
                TEMP=str(folder), TMP=str(folder), TMPDIR=str(folder))
-    for name in ("claude", "codex", "gemini"):
+    for name in ("claude", "codex", "agy", "gemini"):
         if os.name == "nt":
             # Direct tasks on Windows require a native executable or a known
             # npm entry point. Exercise the same safe argument path as a real CLI.
             entry = folder / "node_modules" / {
                 "codex": "@openai/codex/bin/codex.js",
                 "claude": "@anthropic-ai/claude-code/cli.js",
+                # Antigravity has no such entry point. This one is never run.
+                "agy": "unused/agy.js",
                 "gemini": "@google/gemini-cli/dist/index.js",
             }[name]
             entry.parent.mkdir(parents=True, exist_ok=True)

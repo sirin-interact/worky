@@ -1,9 +1,9 @@
 // What the middle of the window shows while no task is open, or while an open
 // task has nothing running.
 
-import { agentOf, LAUNCHERS, type Status } from "../lib/agents.ts";
+import { agentOf, type Status } from "../lib/agents.ts";
 import { many, t } from "../lib/i18n.ts";
-import { installed, startsWith } from "../lib/launch.ts";
+import { installed, offered, startsWith } from "../lib/launch.ts";
 import { openSettings } from "../lib/preferences.ts";
 import {
   allWorkspaces, connectionDetail, counts, dialog, hosts, now, reconnectHost, select, showTab, startLauncher, type Workspace,
@@ -74,7 +74,7 @@ export function TaskStart({ ws }: { ws: Workspace }) {
       <section>
         <QuickTask key={ws.key} ws={ws} />
         <h2>{t("Start", "시작하기")}</h2>
-        {LAUNCHERS.map((l) => {
+        {offered(ws.host).map((l) => {
           const ok = installed(ws.host, l.id);
           return (
             <button key={l.id} type="button" class="home-row" disabled={!ws.host.ready}

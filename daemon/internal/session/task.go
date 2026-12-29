@@ -13,12 +13,13 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
-var builtInAgents = []string{"codex", "claude", "gemini"}
+// agy is the Antigravity CLI, which took the place of Gemini CLI for most.
+var builtInAgents = []string{"codex", "claude", "agy", "gemini"}
 
 // TaskAgents checks the daemon's PATH, without launching any agent. That takes
 // a few milliseconds, so an agent installed meanwhile is found.
 func TaskAgents() []string {
-	// Resolve the three names concurrently and preserve their display order.
+	// Resolve the names concurrently and preserve their display order.
 	agents := slices.Clone(builtInAgents)
 	var wg sync.WaitGroup
 	for i, name := range agents {
@@ -82,6 +83,9 @@ func taskProgram(name string) []string {
 		"claude": "@anthropic-ai/claude-code/cli.js",
 		"gemini": "@google/gemini-cli/dist/index.js",
 	}
+	if entry[name] == "" {
+		return nil // agy is a native program and comes with no shim
+	}
 	js := filepath.Join(root, entry[name])
 	if file, err := os.Stat(js); err != nil || !file.Mode().IsRegular() {
 		return nil
@@ -128,13 +132,17 @@ func taskOptions(command []string) bool {
 			return false
 		}
 		switch command[0] + " " + flag {
-		case "codex -m", "claude --model", "gemini --model":
+		case "codex -m", "claude --model", "agy --model", "gemini --model":
 		case "codex -c":
 			if v != "service_tier=fast" {
 				effort, ok := strings.CutPrefix(v, "model_reasoning_effort=")
 				if !ok || !validEffort(effort) {
 					return false
 				}
+			}
+		case "agy --effort":
+			if !slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, v) {
+				return false
 			}
 		case "claude --effort":
 			if !validEffort(v) && v != "ultracode" {
@@ -177,7 +185,7 @@ func agentCommand(command []string, task *string) (program, args []string, perr 
 		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%s is unavailable", command[0])
 	}
 	args = slices.Clone(command[1:])
-	if command[0] == "gemini" {
+	if command[0] == "gemini" || command[0] == "agy" {
 		args = append(args, "--prompt-interactive")
 	}
 	return program, append(args, taskGuide(prompt)+prompt), nil

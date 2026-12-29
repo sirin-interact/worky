@@ -6,12 +6,12 @@ import type { Session } from "@worky/protocol";
 import { lazy, Suspense } from "preact/compat";
 import { useEffect, useRef, useState } from "preact/hooks";
 
-import { isShell, labelOf, LAUNCHERS, STATUS_LABEL, statusOf, type Status } from "../lib/agents.ts";
+import { isShell, labelOf, STATUS_LABEL, statusOf, type Status } from "../lib/agents.ts";
 import { totals, sides } from "../lib/changes.ts";
 import { docKey, docs, saveAll, saveDoc, unsavedKeys } from "../lib/docs.ts";
 import { terminals } from "../lib/docViews.ts";
 import { josa, many, t } from "../lib/i18n.ts";
-import { installed, startsWith } from "../lib/launch.ts";
+import { installed, offered, startsWith } from "../lib/launch.ts";
 import type { Pane } from "../lib/layout.ts";
 import { baseName, tilde } from "../lib/paths.ts";
 import { openSettings } from "../lib/preferences.ts";
@@ -66,7 +66,7 @@ function runAgain(ws: Workspace, session: Session, resume = false): void {
 
 function launchItems(ws: Workspace, target: Pane): (MenuItem | null)[] {
   return [
-    ...LAUNCHERS.map((launcher) => {
+    ...offered(ws.host).map((launcher) => {
       const ready = installed(ws.host, launcher.id);
       return {
         label: launcher.label, icon: <AgentMark kind={launcher.kind} size={15} />,

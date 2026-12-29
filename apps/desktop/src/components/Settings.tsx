@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 
 import { LAUNCHERS, shellName } from "../lib/agents.ts";
+import { offered } from "../lib/launch.ts";
 import { projectAccounts } from "../lib/accountActions.ts";
 import { LANGS, lang, many, setLang, t } from "../lib/i18n.ts";
 import { forgetProject } from "../lib/operations.ts";
@@ -78,7 +79,7 @@ function ProjectSettings() {
     </Section>
     <Section title={t("Tasks", "작업")}>
       <Choice field="sort" title={t("Order", "목록 정렬")} choices={[["original", t("As added", "추가한 순서")], ["name", t("Name", "이름")], ["attention", t("Needs input first", "입력 대기 먼저")]]} />
-      <Choice field="launcher" title={t("Start new tasks with", "새 작업의 기본 에이전트")} choices={LAUNCHERS.map((l) => [l.id, l.label] as const)} />
+      <Choice field="launcher" title={t("Start new tasks with", "새 작업의 기본 에이전트")} choices={LAUNCHERS.filter((l) => hosts.value.some((h) => offered(h).includes(l))).map((l) => [l.id, l.label] as const)} />
     </Section>
   </>;
 }

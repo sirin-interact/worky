@@ -24,7 +24,7 @@ export function Icon({ name, size = 16, color = "currentColor" }: IconProps) {
   );
 }
 
-const AGENT_COLOR: Record<string, string> = { claude: "var(--coral)", codex: "var(--soft)", gemini: "var(--sky)" };
+const AGENT_COLOR: Record<string, string> = { claude: "var(--coral)", codex: "var(--soft)", agy: "var(--sky)", gemini: "var(--sky)" };
 
 /** The mark of an agent, or of a plain terminal. */
 export function AgentMark({ kind, size = 16 }: { kind: Pick<AgentKind, "id">; size?: number }) {

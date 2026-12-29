@@ -23,7 +23,7 @@ import (
 // in, install packages or send anything to a provider.
 func HostInfo() protocol.HostInfo {
 	result := protocol.HostInfo{Shell: defaultShell()[0]}
-	result.Programs = findPrograms("git", "node", "claude", "codex", "gemini", "pwsh", "powershell", "cmd", "bash", "zsh", "fish", "sh", "nu")
+	result.Programs = findPrograms("git", "node", "claude", "codex", "agy", "gemini", "pwsh", "powershell", "cmd", "bash", "zsh", "fish", "sh", "nu")
 	if own, err := os.Executable(); err == nil {
 		result.Programs["workyd"] = own
 		result.ClaudeStatusLine = claudeStatusLine(own)

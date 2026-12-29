@@ -10,7 +10,7 @@ const known = { codex: [
 ] };
 
 test("nothing picked passes nothing", () => {
-  for (const agent of ["claude", "codex", "gemini", "shell"]) assert.deepEqual(argumentsFor(agent, {}), []);
+  for (const agent of ["claude", "codex", "agy", "gemini", "shell"]) assert.deepEqual(argumentsFor(agent, {}), []);
 });
 
 test("each agent is told in its own words", () => {
@@ -18,6 +18,7 @@ test("each agent is told in its own words", () => {
   assert.deepEqual(argumentsFor("claude", { effort: "low", ultracode: true, fast: true }), ["--effort", "ultracode", "--settings", '{"fastMode":true}']);
   assert.deepEqual(argumentsFor("codex", { model: "gpt-a", effort: "ultra", fast: true }), ["-m", "gpt-a", "-c", "model_reasoning_effort=ultra", "-c", "service_tier=fast"]);
   assert.deepEqual(argumentsFor("gemini", { model: "pro", effort: "high", fast: true }), ["--model", "pro"]);
+  assert.deepEqual(argumentsFor("agy", { model: "gemini-helium", effort: "high", fast: true }), ["--model", "gemini-helium", "--effort", "high"]);
 });
 
 test("a model that can do less lowers what was picked", () => {
@@ -27,6 +28,11 @@ test("a model that can do less lowers what was picked", () => {
   assert.deepEqual(lowered, { from: "ultra", to: "high" });
   assert.equal(fit({ effort: "high" }, able).lowered, undefined);
   assert.deepEqual(fit({ effort: "high" }, abilities("gemini")).options, {});
+});
+
+test("a model of Antigravity that names its effort takes no other", () => {
+  assert.equal(abilities("agy").efforts.length, 5);
+  assert.deepEqual(fit({ model: "gemini-helium-low", effort: "high" }, abilities("agy", known, "gemini-helium-low")).options, { model: "gemini-helium-low" });
 });
 
 test("an unknown model gets the steps every model has", () => {

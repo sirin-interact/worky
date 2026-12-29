@@ -3,12 +3,12 @@
 
 import { useEffect, useRef, useState } from "preact/hooks";
 
-import { LAUNCHERS } from "../lib/agents.ts";
+import type { Launcher } from "../lib/agents.ts";
 import { t } from "../lib/i18n.ts";
-import { detected } from "../lib/launch.ts";
+import { detected, offered } from "../lib/launch.ts";
 import { agentTarget, configure, launcherCommand, openSettings, overrides, setShowsUsage, showsUsage } from "../lib/preferences.ts";
 import { now, readPrograms, report, say, supports, type Host } from "../lib/store.ts";
-import { canIntegrateClaude, remaining, type Provider } from "../lib/usage.ts";
+import { canIntegrateClaude, remaining } from "../lib/usage.ts";
 import { HINT, providers, readings, refreshUsage } from "../lib/usageFeed.ts";
 import { ago } from "../lib/util.ts";
 import { AccountSettings } from "./Accounts.tsx";
@@ -23,8 +23,9 @@ export function CommandField({ host, id, label, placeholder }: { host: Host; id:
     onInput={(e) => { set(e.currentTarget.value); configure(host.config.id, id, e.currentTarget.value); }} /></label>;
 }
 
-function Agent({ provider, host }: { provider: Provider; host: Host }) {
-  const launcher = LAUNCHERS.find((l) => l.id === provider)!;
+function Agent({ launcher, host }: { launcher: Launcher; host: Host }) {
+  const provider = launcher.id;
+  const known = providers.find((p) => p === provider);
   const [open, setOpen] = useState(false);
   const entry = useRef<HTMLDivElement>(null);
   const target = agentTarget.value;
@@ -37,12 +38,12 @@ function Agent({ provider, host }: { provider: Provider; host: Host }) {
   }, [target, id, provider]);
   const found = host.info?.programs[provider];
   const custom = overrides(id)[provider];
-  const feed = readings.value[id]?.[provider];
+  const feed = known && readings.value[id]?.[known];
   const rows = (feed?.rows ?? []).filter((row) => !row.resetsAt || row.resetsAt > now.value);
   const fits = provider !== "claude" || canIntegrateClaude(launcherCommand(id, "claude"));
   const possible = fits && detected(host, provider);
   const linked = possible && showsUsage(id, provider);
-  const able = provider === "claude" ? !!host.info?.claudeStatusLine : provider === "codex" ? supports(host, "usage.codex") : true;
+  const able = !known ? false : provider === "claude" ? !!host.info?.claudeStatusLine : provider === "codex" ? supports(host, "usage.codex") : true;
   const link = (on: boolean) => { setShowsUsage(id, provider, on); void refreshUsage(host, provider === "gemini" ? "import" : "refresh"); };
   return <div ref={entry} class="agent-entry">
     <button type="button" class="setting-row entry" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -55,7 +56,7 @@ function Agent({ provider, host }: { provider: Provider; host: Host }) {
       <Row title={t("Command", "실행 명령")}><CommandField host={host} id={provider} label={t(`${launcher.label} command`, `${launcher.label} 실행 명령`)} placeholder={provider} /></Row>
       {able && <Row title={t("Show usage", "사용량 표시")} detail={feed?.error && linked ? <span class="warned">{feed.error}</span>
         : rows.length ? rows.map((r) => `${r.label} ${r.percent}% · ${t("resets in", "초기화까지")} ${remaining(r, now.value)}`).join(", ") + (feed?.at ? " · " + ago(new Date(feed.at).toISOString(), now.value) : "")
-        : !fits ? t("Only with the claude program itself", "claude 실행 파일에서만 됨") : linked ? HINT[provider]?.() : undefined}>
+        : !fits ? t("Only with the claude program itself", "claude 실행 파일에서만 됨") : linked && known ? HINT[known]?.() : undefined}>
         <Switch label={t(`Show ${launcher.label}'s usage`, `${launcher.label} 사용량 표시`)} value={linked} disabled={!possible} onChange={link} /></Row>}
       {provider === "claude" && host.info?.claudeStatusLine && linked && <Row title={t("Status line for other sessions", "다른 세션에 쓸 상태 표시줄 명령")}><Copy text={host.info.claudeStatusLine} label={t("Copy", "복사")} /></Row>}
     </div>}
@@ -73,7 +74,7 @@ export function AgentSettings() {
   };
   return <>
     <Section title={t("Agents", "에이전트")} action={<>{chooser}{host && <button type="button" class="ib" disabled={busy} aria-label={t("Look again", "다시 확인")} title={t("Look again", "다시 확인")} onClick={() => void scan(host)}><Icon name="refresh-cw" size={15} /></button>}</>}>
-      {host ? providers.map((item) => <Agent host={host} key={host.config.id + item} provider={item} />)
+      {host ? offered(host).filter((l) => l.id !== "shell").map((l) => <Agent host={host} key={host.config.id + l.id} launcher={l} />)
         : <Row title={t("No device is connected", "연결된 기기가 없습니다")}><button type="button" class="btn line s" onClick={() => openSettings("hosts")}>{t("Devices", "기기 설정")}</button></Row>}
     </Section>
     <AccountSettings host={host} />

@@ -204,7 +204,7 @@ def check(page, root, env, remote):
     expect(page.locator(".md-body h1")).to_have_text("Worky")
     page.keyboard.press("Control+Shift+n")
     sizes = set()
-    for agent in ("Claude Code", "Codex CLI", "Gemini CLI", "터미널"):
+    for agent in ("Claude Code", "Codex CLI", "Antigravity CLI", "Gemini CLI", "터미널"):
         click(agent)
         box = page.locator(".dialog").bounding_box()
         sizes.add((round(box["width"]), round(box["height"])))
@@ -386,12 +386,19 @@ def check(page, root, env, remote):
         assert Path(row.locator("small").inner_text()).resolve().parent == fixtures
         row.click()
         expect(page.get_by_role("switch", name=f"{label} 사용량 표시")).to_be_checked()
-    # An agent that is removed or installed meanwhile is noticed.
+    # Antigravity is started the same way. How much of it is used is not known.
+    agy = page.locator(".agent-entry > button").filter(has_text="Antigravity CLI")
+    assert Path(agy.locator("small").inner_text()).resolve().parent == fixtures
+    agy.click()
+    expect(page.get_by_role("textbox", name="Antigravity CLI 실행 명령")).to_be_visible()
+    expect(page.get_by_role("switch", name="Antigravity CLI 사용량 표시")).to_have_count(0)
+    # An agent that is removed or installed meanwhile is noticed. Gemini CLI is
+    # only offered where it is.
     program = next(fixtures.glob("gemini*"))
     away = root / program.name
     program.rename(away)
     page.evaluate("dispatchEvent(new Event('focus'))")
-    expect(row).not_to_contain_text("agent-fixtures")
+    expect(row).to_have_count(0)
     away.rename(program)
     page.evaluate("dispatchEvent(new Event('focus'))")
     expect(row).to_contain_text("agent-fixtures")

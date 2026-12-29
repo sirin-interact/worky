@@ -44,6 +44,7 @@ test("bounded isolated workers keep the model and commit scope, merge is explici
   assert.deepEqual(join?.verify, ["git", "diff", "--check", "{input}", "{output}", "--"]);
   assert.deepEqual(workerCommand(["claude", "--model", "opus"]), ["claude", "--model", "opus", "-p", "{task}"]);
   assert.deepEqual(workerCommand(["gemini"]), ["gemini", "--prompt", "{task}"]);
+  assert.deepEqual(workerCommand(["agy", "--effort", "high"]), ["agy", "--effort", "high", "--print", "{task}"]);
   assert.throws(() => workerCommand(["cmd"]));
 });
 
