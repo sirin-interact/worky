@@ -81,6 +81,8 @@ const (
 	ErrGitFailed           ErrorCode = "git_failed"
 	ErrInUse               ErrorCode = "in_use"
 	ErrBusy                ErrorCode = "busy"
+	ErrUnavailable         ErrorCode = "unavailable"
+	ErrLimit               ErrorCode = "limit_reached"
 	ErrInternal            ErrorCode = "internal"
 )
 

@@ -24,6 +24,7 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/ptytest"
 	"github.com/sirin-interact/worky/daemon/internal/session"
 	"github.com/sirin-interact/worky/daemon/internal/share"
+	"github.com/sirin-interact/worky/daemon/internal/team"
 	"github.com/sirin-interact/worky/daemon/internal/termlog"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
 )
@@ -93,7 +94,12 @@ func testOptions(t *testing.T, logOptions termlog.Options) Options {
 		t.Fatal(err)
 	}
 	t.Cleanup(accounts.Close)
-	return Options{Token: testToken, Version: "test", Sessions: sessions, Projects: projects, Accounts: accounts, Watcher: watcher, Sharer: sharer}
+	teams, err := team.Open(team.Options{Dir: filepath.Join(t.TempDir(), "teams"), Projects: projects})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(teams.Close)
+	return Options{Token: testToken, Version: "test", Sessions: sessions, Projects: projects, Accounts: accounts, Teams: teams, Watcher: watcher, Sharer: sharer}
 }
 
 func dial(t *testing.T, d *testDaemon, origin string) (*websocket.Conn, error) {

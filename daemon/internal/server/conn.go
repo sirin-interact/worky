@@ -125,6 +125,9 @@ func (c *conn) serve() {
 	if c.srv.Accounts != nil {
 		defer c.srv.Accounts.Subscribe(forward)()
 	}
+	if c.srv.Teams != nil {
+		defer c.srv.Teams.Subscribe(forward)()
+	}
 	if c.srv.Runs != nil {
 		c.runHints = make(map[string]int64)
 		defer c.srv.Runs.Subscribe(c.runChanged)()
@@ -202,6 +205,9 @@ func (c *conn) handshake() bool {
 	}
 	if c.srv.Accounts != nil {
 		result.Capabilities = append(result.Capabilities, protocol.AccountMethods...)
+	}
+	if c.srv.Teams != nil {
+		result.Capabilities = append(result.Capabilities, protocol.TeamMethods...)
 	}
 	if runs := c.srv.Runs; runs != nil {
 		result.Capabilities = append(result.Capabilities, protocol.OrchestrationV1)

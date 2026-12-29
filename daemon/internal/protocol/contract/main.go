@@ -99,6 +99,17 @@ var methods = map[string][2]any{
 	p.MethodAccountSetDefault:     {p.AccountSetDefaultParams{}, none{}},
 	p.MethodAccountUsage:          {p.AccountIDParams{}, p.AccountUsage{}},
 	p.MethodSessionMove:           {p.SessionMoveParams{}, p.SessionResult{}},
+	p.MethodTeamList:              {p.TeamListParams{}, p.TeamListResult{}},
+	p.MethodTeamGet:               {p.TeamGetParams{}, p.TeamDelta{}},
+	p.MethodTeamCreate:            {p.TeamCreateParams{}, p.TeamResult{}},
+	p.MethodTeamInvite:            {p.TeamInviteParams{}, p.TeamInviteResult{}},
+	p.MethodTeamJoin:              {p.TeamJoinParams{}, p.TeamResult{}},
+	p.MethodTeamLeave:             {p.TeamIDParams{}, none{}},
+	p.MethodTeamRemoveMember:      {p.TeamMemberParams{}, none{}},
+	p.MethodTeamLink:              {p.TeamLinkParams{}, none{}},
+	p.MethodTeamDo:                {p.TeamDoParams{}, p.TeamDoResult{}},
+	p.MethodTeamDiscard:           {p.TeamDiscardParams{}, none{}},
+	p.MethodTeamHost:              {p.TeamIDParams{}, p.TeamResult{}},
 }
 
 // Each run method accepts a subset of the shared command or query envelope.
@@ -148,6 +159,8 @@ var events = map[string]any{
 	p.EventGitChanged:     p.GitWatchParams{},
 	p.EventRunChanged:     p.RunReceipt{},
 	p.EventAccountChanged: p.AccountListResult{},
+	p.EventTeamChanged:    p.TeamResult{},
+	p.EventTeamRemoved:    p.TeamIDParams{},
 }
 
 // types are the messages that are neither, by their names in TypeScript.

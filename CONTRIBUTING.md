@@ -26,10 +26,10 @@ A change is likely to be accepted if it:
 
 A change is likely to be declined if it:
 
-- Is out of scope: team or chat features, issue tracker or messaging
-  integrations, an embedded browser, a plugin marketplace, accounts, cloud
-  sync, telemetry, or a relay service. Other devices reach the daemon over a
-  network their user already has, such as Tailscale
+- Is out of scope: chat, issue tracker or messaging integrations, an embedded
+  browser, a plugin marketplace, accounts, cloud sync or telemetry. Teams share a
+  to-do list and nothing more. There is no relay service so far: other devices
+  reach the daemon over a network their user already has, such as Tailscale
 - Adds a background process, a long-running worker or a heavy dependency
 - Adds a second way to do something the app already does
 - Only works for one agent CLI

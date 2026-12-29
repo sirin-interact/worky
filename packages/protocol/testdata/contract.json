@@ -1398,6 +1398,372 @@
         "seq": "number"
       }
     },
+    "team.create": {
+      "params": {
+        "as?": "string",
+        "name": "string",
+        "projectId?": "string"
+      },
+      "result": {
+        "team": {
+          "epoch": "number",
+          "host": "boolean",
+          "id": "string",
+          "limit": "number",
+          "me": "string",
+          "name": "string",
+          "online": [
+            "string"
+          ],
+          "pending": [
+            {
+              "at": "string",
+              "command": {
+                "body?": "string",
+                "branch?": "string",
+                "expect?": "number",
+                "force?": "boolean",
+                "id": "string",
+                "itemId?": "string",
+                "kind": {
+                  "oneOf": [
+                    "add",
+                    "claim",
+                    "done",
+                    "edit",
+                    "note",
+                    "release",
+                    "remove",
+                    "reopen"
+                  ]
+                },
+                "text?": "string",
+                "title?": "string"
+              },
+              "error": "string"
+            }
+          ],
+          "projectId": "string",
+          "repo": "string",
+          "rev": "number",
+          "size": "number",
+          "status": {
+            "oneOf": [
+              "connecting",
+              "damaged",
+              "offline",
+              "open",
+              "removed"
+            ]
+          }
+        }
+      }
+    },
+    "team.discard": {
+      "params": {
+        "commandId": "string",
+        "teamId": "string"
+      },
+      "result": {}
+    },
+    "team.do": {
+      "params": {
+        "command": {
+          "body?": "string",
+          "branch?": "string",
+          "expect?": "number",
+          "force?": "boolean",
+          "id": "string",
+          "itemId?": "string",
+          "kind": {
+            "oneOf": [
+              "add",
+              "claim",
+              "done",
+              "edit",
+              "note",
+              "release",
+              "remove",
+              "reopen"
+            ]
+          },
+          "text?": "string",
+          "title?": "string"
+        },
+        "teamId": "string"
+      },
+      "result": {
+        "queued": "boolean"
+      }
+    },
+    "team.get": {
+      "params": {
+        "epoch": "number",
+        "since": "number",
+        "teamId": "string"
+      },
+      "result": {
+        "epoch": "number",
+        "items": [
+          {
+            "body": "string",
+            "branch": "string",
+            "by": "string",
+            "createdAt": "string",
+            "id": "string",
+            "notes": [
+              {
+                "at": "string",
+                "by": "string",
+                "id": "string",
+                "text": "string"
+              }
+            ],
+            "owner": "string",
+            "rev": "number",
+            "state": {
+              "oneOf": [
+                "doing",
+                "done",
+                "open"
+              ]
+            },
+            "stateAt": "string",
+            "textRev": "number",
+            "title": "string"
+          }
+        ],
+        "left": [
+          "string"
+        ],
+        "members": [
+          {
+            "host": "boolean",
+            "id": "string",
+            "joinedAt": "string",
+            "name": "string",
+            "rev": "number",
+            "seenAt": "string"
+          }
+        ],
+        "removed": [
+          "string"
+        ],
+        "reset": "boolean",
+        "rev": "number"
+      }
+    },
+    "team.host": {
+      "params": {
+        "teamId": "string"
+      },
+      "result": {
+        "team": {
+          "epoch": "number",
+          "host": "boolean",
+          "id": "string",
+          "limit": "number",
+          "me": "string",
+          "name": "string",
+          "online": [
+            "string"
+          ],
+          "pending": [
+            {
+              "at": "string",
+              "command": {
+                "body?": "string",
+                "branch?": "string",
+                "expect?": "number",
+                "force?": "boolean",
+                "id": "string",
+                "itemId?": "string",
+                "kind": {
+                  "oneOf": [
+                    "add",
+                    "claim",
+                    "done",
+                    "edit",
+                    "note",
+                    "release",
+                    "remove",
+                    "reopen"
+                  ]
+                },
+                "text?": "string",
+                "title?": "string"
+              },
+              "error": "string"
+            }
+          ],
+          "projectId": "string",
+          "repo": "string",
+          "rev": "number",
+          "size": "number",
+          "status": {
+            "oneOf": [
+              "connecting",
+              "damaged",
+              "offline",
+              "open",
+              "removed"
+            ]
+          }
+        }
+      }
+    },
+    "team.invite": {
+      "params": {
+        "renew?": "boolean",
+        "teamId": "string"
+      },
+      "result": {
+        "expiresAt": "string",
+        "link": "string"
+      }
+    },
+    "team.join": {
+      "params": {
+        "as?": "string",
+        "force?": "boolean",
+        "link": "string"
+      },
+      "result": {
+        "team": {
+          "epoch": "number",
+          "host": "boolean",
+          "id": "string",
+          "limit": "number",
+          "me": "string",
+          "name": "string",
+          "online": [
+            "string"
+          ],
+          "pending": [
+            {
+              "at": "string",
+              "command": {
+                "body?": "string",
+                "branch?": "string",
+                "expect?": "number",
+                "force?": "boolean",
+                "id": "string",
+                "itemId?": "string",
+                "kind": {
+                  "oneOf": [
+                    "add",
+                    "claim",
+                    "done",
+                    "edit",
+                    "note",
+                    "release",
+                    "remove",
+                    "reopen"
+                  ]
+                },
+                "text?": "string",
+                "title?": "string"
+              },
+              "error": "string"
+            }
+          ],
+          "projectId": "string",
+          "repo": "string",
+          "rev": "number",
+          "size": "number",
+          "status": {
+            "oneOf": [
+              "connecting",
+              "damaged",
+              "offline",
+              "open",
+              "removed"
+            ]
+          }
+        }
+      }
+    },
+    "team.leave": {
+      "params": {
+        "teamId": "string"
+      },
+      "result": {}
+    },
+    "team.link": {
+      "params": {
+        "projectId": "string",
+        "teamId": "string"
+      },
+      "result": {}
+    },
+    "team.list": {
+      "params": {
+        "check?": "boolean"
+      },
+      "result": {
+        "teams": [
+          {
+            "epoch": "number",
+            "host": "boolean",
+            "id": "string",
+            "limit": "number",
+            "me": "string",
+            "name": "string",
+            "online": [
+              "string"
+            ],
+            "pending": [
+              {
+                "at": "string",
+                "command": {
+                  "body?": "string",
+                  "branch?": "string",
+                  "expect?": "number",
+                  "force?": "boolean",
+                  "id": "string",
+                  "itemId?": "string",
+                  "kind": {
+                    "oneOf": [
+                      "add",
+                      "claim",
+                      "done",
+                      "edit",
+                      "note",
+                      "release",
+                      "remove",
+                      "reopen"
+                    ]
+                  },
+                  "text?": "string",
+                  "title?": "string"
+                },
+                "error": "string"
+              }
+            ],
+            "projectId": "string",
+            "repo": "string",
+            "rev": "number",
+            "size": "number",
+            "status": {
+              "oneOf": [
+                "connecting",
+                "damaged",
+                "offline",
+                "open",
+                "removed"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "team.removeMember": {
+      "params": {
+        "memberId": "string",
+        "teamId": "string"
+      },
+      "result": {}
+    },
     "terminal.attach": {
       "params": {
         "backlog?": "number",
@@ -1687,6 +2053,63 @@
           "nullable": "string"
         }
       }
+    },
+    "team.changed": {
+      "team": {
+        "epoch": "number",
+        "host": "boolean",
+        "id": "string",
+        "limit": "number",
+        "me": "string",
+        "name": "string",
+        "online": [
+          "string"
+        ],
+        "pending": [
+          {
+            "at": "string",
+            "command": {
+              "body?": "string",
+              "branch?": "string",
+              "expect?": "number",
+              "force?": "boolean",
+              "id": "string",
+              "itemId?": "string",
+              "kind": {
+                "oneOf": [
+                  "add",
+                  "claim",
+                  "done",
+                  "edit",
+                  "note",
+                  "release",
+                  "remove",
+                  "reopen"
+                ]
+              },
+              "text?": "string",
+              "title?": "string"
+            },
+            "error": "string"
+          }
+        ],
+        "projectId": "string",
+        "repo": "string",
+        "rev": "number",
+        "size": "number",
+        "status": {
+          "oneOf": [
+            "connecting",
+            "damaged",
+            "offline",
+            "open",
+            "removed"
+          ]
+        }
+      }
+    },
+    "team.removed": {
+      "teamId": "string"
     }
   },
   "types": {
@@ -1709,12 +2132,14 @@
           "internal",
           "invalid_request",
           "io_error",
+          "limit_reached",
           "not_a_repository",
           "not_empty",
           "not_found",
           "permission_denied",
           "spawn_failed",
           "unauthorized",
+          "unavailable",
           "unknown_method",
           "unsupported_protocol"
         ]

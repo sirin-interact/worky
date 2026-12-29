@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -33,6 +34,7 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/session"
 	"github.com/sirin-interact/worky/daemon/internal/share"
 	"github.com/sirin-interact/worky/daemon/internal/statefile"
+	"github.com/sirin-interact/worky/daemon/internal/team"
 	"github.com/sirin-interact/worky/daemon/internal/termlog"
 	"github.com/sirin-interact/worky/daemon/internal/userenv"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
@@ -140,6 +142,7 @@ type options struct {
 	dir          string
 	tokenFile    string
 	share        string
+	teamShare    string
 	allowOrigins string
 	runSlots     int
 	idleExit     time.Duration
@@ -157,6 +160,7 @@ func newFlags(w io.Writer) (*flag.FlagSet, *options) {
 	flags.StringVar(&o.dir, "config-dir", "", "directory for the daemon's own files (default: worky in the user's config directory)")
 	flags.StringVar(&o.tokenFile, "token-file", "", "path to the token file (default: token in the config directory)")
 	flags.StringVar(&o.share, "share", "", "comma-separated network interfaces to listen on as well, such as tailscale; used in place of the choice made in the app")
+	flags.StringVar(&o.teamShare, "team-share", "all", "comma-separated network interfaces on which members of a team reach its list, such as tailscale; all: every private one, none: this machine only")
 	flags.StringVar(&o.allowOrigins, "allow-origin", "", "comma-separated web origins that may connect besides the app, such as a dev server")
 	flags.IntVar(&o.runSlots, "run-slots", 2, "maximum simultaneous active workers and verifiers (1-16)")
 	flags.DurationVar(&o.idleExit, "idle-exit", 0, "end after this long without a client or a session (0: never)")
@@ -368,6 +372,20 @@ func run(ctx context.Context, o *options) error {
 	defer runs.Close()
 	runs.BindWorkerAPI(ln.Addr())
 
+	teamShare := list(o.teamShare)
+	if slices.Contains(teamShare, "none") {
+		teamShare = nil
+	}
+	teams, err := team.Open(team.Options{
+		Dir: filepath.Join(dir, "teams"), Projects: projects, Share: teamShare, Origin: project.Origin, UserName: project.UserName,
+	})
+	if err != nil {
+		// Nothing else depends on it.
+		slog.Error("teams are not available", "err", err)
+	} else {
+		defer teams.Close()
+	}
+
 	bound, err := netip.ParseAddrPort(ln.Addr().String())
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -386,6 +404,7 @@ func run(ctx context.Context, o *options) error {
 		Handler: server.New(server.Options{
 			Runs:           runs,
 			Accounts:       accounts,
+			Teams:          teams,
 			Token:          token,
 			Version:        version,
 			Sessions:       sessions,
@@ -403,7 +422,7 @@ func run(ctx context.Context, o *options) error {
 	if o.idleExit > 0 {
 		gate := &idleGate{next: srv.Handler, last: time.Now()}
 		srv.Handler = gate
-		go gate.wait(ctx, o.idleExit, func() bool { return len(sessions.List()) > 0 || runs.Busy() }, cancel)
+		go gate.wait(ctx, o.idleExit, func() bool { return len(sessions.List()) > 0 || runs.Busy() || teams != nil && teams.Busy() }, cancel)
 	}
 
 	errc := make(chan error, 1)

@@ -2,7 +2,7 @@
 
 Protocol version 1. It covers the connection, sessions, the terminal stream,
 projects, worktrees, files, search, git and optional
-[orchestration](#orchestrationv1) and [accounts](#accounts).
+[orchestration](#orchestrationv1), [accounts](#accounts) and [teams](#teams).
 
 The TypeScript types are in `src/`. The Go types are in
 `daemon/internal/protocol`. They are written by hand, so change both together.
@@ -181,6 +181,8 @@ Error codes:
 | `git_failed` | git refused, or is not installed. The message is what git said |
 | `in_use` | The worktree still has sessions |
 | `busy` | Too many of the client's requests are waiting. It should wait for some answers and ask again |
+| `unavailable` | The computer that keeps a team's list is not connected, or cannot read it |
+| `limit_reached` | A team's list, a text in it or the number of teams is as large as it may be |
 | `internal` | Anything else |
 
 ## Handshake
@@ -334,7 +336,8 @@ character as that worktree's entry in its project has it. It is `null` when
   opened at that moment. `cols` and `rows` are the starting size. A new session
   has no size owner.
 - For a direct task, send a non-empty `task` string and set `command` to
-  exactly one name advertised in `hello.taskAgents`. Omit this feature if
+  a name advertised in `hello.taskAgents`, with the agent's options after it.
+  A daemon without `team.list` in its `capabilities` takes no options here. Omit this feature if
   that field is absent. The daemon adds focused work instructions and passes
   the prompt as one argument to the interactive CLI. The session's `command`
   retains just the agent name. Process arguments, terminal output and the
@@ -1060,6 +1063,111 @@ what says how to sign in. The daemon does not look at the agents' logins.
 Variables that would win over the account's login, such as `ANTHROPIC_API_KEY`,
 are not passed on to an agent, or to any program whose session names an account.
 In a shell without one they stay, and win.
+
+## Teams
+
+A team is a list of things to do that several people share. The daemon of one
+member, the **host**, keeps the list. The daemons of the others connect to it
+and have a copy. An app only ever talks to its own daemon. A daemon that offers
+this has the methods below in the `capabilities` of `hello`.
+
+```json
+{
+  "id": "t_K4QF7ZP2M9XW3R5T",
+  "name": "app",
+  "repo": "github.com/owner/app",
+  "projectId": "p_1",
+  "host": false,
+  "status": "open",
+  "me": "0Yk…",
+  "online": ["0Yk…", "x9A…"],
+  "pending": [],
+  "epoch": 5120934417702143,
+  "rev": 42,
+  "size": 18022,
+  "limit": 786432
+}
+```
+
+`host` says that this daemon keeps the list. `status` is `open` while the list
+can be changed, `connecting` at first, `offline` while the host does not answer,
+`removed` when it does not know this device any more, and `damaged` when this
+daemon cannot read the list it keeps. `projectId` is found by the address of
+the `origin` remote, and is `""` when no project has it. A member's id is the
+fingerprint of its daemon's key.
+
+| Method | Params | Result |
+|---|---|---|
+| `team.list` | `{ check? }` | `{ teams }`. With `check`, hosts that did not answer are tried again now |
+| `team.get` | `{ teamId, epoch, since }` | a delta |
+| `team.create` | `{ name, projectId?, as? }` | `{ team }` |
+| `team.invite` | `{ teamId, renew? }` | `{ link, expiresAt }` |
+| `team.join` | `{ link, as?, force? }` | `{ team }` |
+| `team.leave` | `{ teamId }` | `{}`. When the host leaves, the team ends |
+| `team.removeMember` | `{ teamId, memberId }` | `{}` |
+| `team.link` | `{ teamId, projectId }` | `{}` |
+| `team.do` | `{ teamId, command }` | `{ queued }` |
+| `team.discard` | `{ teamId, commandId }` | `{}` |
+| `team.host` | `{ teamId }` | `{ team }` |
+
+The events are `team.changed` with `{ team }` and `team.removed` with
+`{ teamId }`. Neither carries the list. A client that shows it calls `team.get`
+when `epoch` or `rev` differ from what it has.
+
+### The list
+
+A delta takes a list from one revision to another:
+
+```json
+{ "epoch": 5120934417702143, "rev": 43, "reset": false, "items": [], "removed": [], "members": [], "left": [] }
+```
+
+`items` and `members` are whole and replace what has the same id. `removed` and
+`left` are ids. With `reset` the delta is the whole list. That is the answer to
+another `epoch`, to a revision that is too old, and to `0`.
+
+`team.do` takes `{ id, kind, … }`. The client makes the `id`, of 8 to 64 letters,
+digits, `-` and `_`. Sending a command again under the same id is safe, and is
+what to do when an answer was lost.
+
+| `kind` | Takes | |
+|---|---|---|
+| `add` | `title`, `body?` | The item gets the id of the command |
+| `edit` | `itemId`, `title`, `body?`, `expect` | `conflict` unless `expect` is the item's `textRev` |
+| `claim` | `itemId`, `branch?`, `force?` | `conflict` when another member has it. The first to arrive gets it |
+| `release` | `itemId` | |
+| `done` | `itemId`, `force?` | |
+| `reopen` | `itemId` | |
+| `note` | `itemId`, `text` | |
+| `remove` | `itemId`, `force?` | |
+
+While the host is away, `add`, `note`, `done` and `release` without `force` are
+kept in `pending`, on disk, and handed in when it is back, in their order. The
+others need the host and answer `unavailable`. One that the host then refuses
+stays in `pending` with an `error` until `team.discard`.
+
+A list holds 500 items that are not done, the last 100 that are, 20 notes for
+each, 32 members and 768 KiB in all. What was done longest ago makes way.
+
+### Joining, and another host
+
+An invitation is good for 7 days or until `renew`, for as many as use it.
+Removing a member ends it. The link names the host's key and the ways to reach
+it, so it leads to that computer and no other.
+
+When a host does not come back, `team.host` has a member keep the list from its
+copy. The others then `team.join` with a link from the new host. They are known
+by their keys, and what they have in `pending` is handed in there. The old host
+joins the same way, with `force`, and its own list is put aside. No daemon takes
+over by itself: two hosts would be two lists.
+
+### Between the daemons
+
+What the daemons say to each other is not part of this protocol. They use TLS
+1.3 with a key for each daemon, on a port of its own that serves nothing but
+lists. A way to a host is written as `tcp://address:port`. A daemon ignores the
+kinds it does not know. A relay can become another kind: it would pass on the
+encrypted bytes and could neither read a list nor pass for a host.
 
 ## Optional desktop methods
 

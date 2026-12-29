@@ -98,6 +98,26 @@ process has stopped before using `attempt.resolveUnknown` and `task.retry`.
 See the [protocol](https://github.com/sirin-interact/worky/blob/master/packages/protocol/README.md#orchestrationv1)
 for the fields, retry rules and examples.
 
+## Share a to-do list
+
+A team's list is kept by the daemon of whoever makes it. The others' daemons
+connect to that one, over any network in which they reach it: an office's, a
+home's or a VPN such as Tailscale. The connection is encrypted by Worky itself,
+and on a port of its own, 7434 when that is free. A firewall has to let it
+through. Members can do nothing but change the list.
+
+`-team-share tailscale` limits it to an interface. `-team-share none` closes it.
+
+- **What it takes.** A list is at most 768 KiB, and some 3 MiB on disk with its
+  journal and a copy from before. Nothing is queued for slow members. Without a
+  team no port is open.
+- **When the machine goes down.** Every change is on disk before it is
+  confirmed. Members keep their copy and go on when it is back, and get only
+  what changed meanwhile. The daemon has to run for that. With the app closed it
+  stays as long as it keeps a list for others.
+- **When it does not come back.** A member picks *Take over* in the app, and
+  sends the others a new link.
+
 ## Update
 
 Run the installer again, then restart the daemon:
@@ -134,6 +154,7 @@ They are in `worky` in the user's config directory: `~/.config` on Linux,
 | `accounts/` | A directory for each account, where its agent keeps the login |
 | `sessions.json` | Ordinary sessions with their commands, variables and titles |
 | `orchestration/runs.db` | Plans, decisions, verification results, event history and command receipts |
+| `teams/` | A directory for each team with its list, and in `identity.json` this daemon's key |
 | `network.json` | The network interfaces picked in the app |
 | `workyd.log` | The log. The part before is in `workyd.log.1` |
 | `workyd.json`, `workyd.lock` | Say that a daemon runs, and where |

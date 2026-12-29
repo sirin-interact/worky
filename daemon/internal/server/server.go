@@ -16,6 +16,7 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/session"
 	"github.com/sirin-interact/worky/daemon/internal/share"
+	"github.com/sirin-interact/worky/daemon/internal/team"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
 )
 
@@ -35,6 +36,8 @@ type Options struct {
 	Runs *orchestration.Manager
 	// Accounts is optional as well. Without it agents have their own login.
 	Accounts *account.Manager
+	// Teams is optional too.
+	Teams *team.Manager
 	// Token is what a client must present.
 	Token string
 	// Version is the daemon's build version.

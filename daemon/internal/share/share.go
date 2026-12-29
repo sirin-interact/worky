@@ -114,6 +114,8 @@ type Options struct {
 	File string
 	// Pick is what is shared when there is no File.
 	Pick []string
+	// All shares every interface with a private address, without a choice.
+	All bool
 	// Addr is what the daemon listens on already. The port is used on the
 	// other interfaces too.
 	Addr netip.AddrPort
@@ -194,7 +196,7 @@ func (s *Sharer) checkLoop(every time.Duration) {
 		case <-ticker.C:
 		}
 		s.mu.Lock()
-		if len(s.ids) > 0 || len(s.open) > 0 {
+		if s.All || len(s.ids) > 0 || len(s.open) > 0 {
 			s.apply(0)
 		}
 		s.mu.Unlock()
@@ -204,7 +206,7 @@ func (s *Sharer) checkLoop(every time.Duration) {
 // picked reports whether an interface is to be shared. On a command line it
 // may go by its name. The caller holds s.mu.
 func (s *Sharer) picked(i iface) bool {
-	return slices.ContainsFunc(s.ids, func(id string) bool { return i.goesBy(id) })
+	return s.All || slices.ContainsFunc(s.ids, func(id string) bool { return i.goesBy(id) })
 }
 
 func (i iface) goesBy(id string) bool { return id == i.id() || strings.EqualFold(id, i.name) }
@@ -224,7 +226,7 @@ func (s *Sharer) apply(grace time.Duration) {
 		return
 	}
 	var found []iface
-	if len(s.ids) > 0 { // nothing may keep the sharing from ending
+	if s.All || len(s.ids) > 0 { // nothing may keep the sharing from ending
 		var err error
 		if found, err = s.list(); err != nil {
 			slog.Warn("reading the network interfaces", "err", err)
