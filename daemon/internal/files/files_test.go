@@ -100,6 +100,7 @@ func TestListMarksCheckouts(t *testing.T) {
 		"main/.git/worktrees/linked/HEAD": "0123456789abcdef0123456789abcdef01234567\n",
 		"linked/.git":                     "gitdir: ../main/.git/worktrees/linked\n",
 		"notes/.git":                      "not Git's\n",
+		"remote/.git":                     "gitdir: //worky.invalid/share/repo\n",
 		"plain/file.txt":                  "",
 		"stub/.git/config":                "",
 	} {
@@ -114,11 +115,16 @@ func TestListMarksCheckouts(t *testing.T) {
 	if perr != nil {
 		t.Fatal(perr)
 	}
+	// Another computer is not asked, which only Windows would do.
+	remote := "remote:false:"
+	if runtime.GOOS == "windows" {
+		remote = "remote:true:"
+	}
 	var seen []string
 	for _, e := range got.Entries {
 		seen = append(seen, fmt.Sprintf("%s:%v:%s", e.Name, e.Repo, e.Branch))
 	}
-	if want := "linked:true: main:true:feat/list notes:false: plain:false: stub:false:"; strings.Join(seen, " ") != want {
+	if want := "linked:true: main:true:feat/list notes:false: plain:false: " + remote + " stub:false:"; strings.Join(seen, " ") != want {
 		t.Errorf("entries = %s, want %s", strings.Join(seen, " "), want)
 	}
 }

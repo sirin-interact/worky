@@ -9,13 +9,19 @@ export interface Cut {
   front: string;
   /** The text of each part, in order. Together they are the rest of the file. */
   raws: string[];
-  /** What kind of thing each part is, in marked's words. */
-  kinds: string[];
+  /** Whether a part can be written back without losing something that stood in it. */
+  whole: boolean[];
+  /** What stands behind the fence of each block of code, in order. */
+  infos: string[];
   /** The parts as HTML, each behind a mark that carries its number. */
   html: string;
   /** What the marks of this cut begin with. A file cannot guess it. */
   tag: string;
 }
+
+// HTML that comes back from the page as it was. Of any other, such as a comment,
+// an attribute or a <name> meant as a word, the page does not show everything.
+const KEPT = /^<\/?(?:abbr|b|br|cite|del|em|i|ins|kbd|mark|q|s|small|strong|sub|sup|u|var)\s*\/?>$/i;
 
 /** Cuts a text into its parts, or says null where they would not add up to it again. */
 export function cut(text: string): Cut | null {
@@ -26,7 +32,16 @@ export function cut(text: string): Cut | null {
   if (raws.join("") !== rest) return null;
   const tag = Math.random().toString(36).slice(2);
   const html = tokens.map((token, i) => `<i data-part="${tag}-${i}"></i>` + marked.parser([token], { gfm: true })).join("");
-  return { front, raws, kinds: tokens.map((token) => token.type), html, tag };
+  const infos: string[] = [];
+  const whole = tokens.map((token) => {
+    let kept = true;
+    marked.walkTokens([token], (inner) => {
+      if (inner.type === "html" && !KEPT.test(inner.raw.trim())) kept = false;
+      if (inner.type === "code") infos.push(inner.lang ?? "");
+    });
+    return kept;
+  });
+  return { front, raws, whole, infos, html, tag };
 }
 
 /** One thing on the page that came from the text, and the text it came from. */
@@ -64,7 +79,7 @@ export function arrange(root: ParentNode, parts: Cut): { units: Unit[]; head: st
       group.forEach((node) => node.parentNode?.removeChild(node));
       return;
     }
-    const only = seen.length === 1 && to - from === 1 && parts.kinds[from] !== "html" && seen[0]!.nodeType === 1 ? seen[0] as Element : null;
+    const only = seen.length === 1 && to - from === 1 && parts.whole[from] && seen[0]!.nodeType === 1 ? seen[0] as Element : null;
     const fixed = !only || !WRITABLE.has(only.tagName);
     let element = only;
     if (!element || fixed) {
@@ -88,6 +103,9 @@ export function arrange(root: ParentNode, parts: Cut): { units: Unit[]; head: st
   }
   close(parts.raws.length);
   for (const mark of root.querySelectorAll(`i[data-part^="${parts.tag}-"]`)) mark.remove();
+  // A page knows only the first word behind a fence. The rest is for other tools.
+  const codes = root.querySelectorAll("pre > code");
+  if (codes.length === parts.infos.length) codes.forEach((code, i) => code.setAttribute("data-info", parts.infos[i]!));
   return { units, head };
 }
 
@@ -98,11 +116,16 @@ const isBlock = (node: Node): node is HTMLElement => node.nodeType === 1 && BLOC
 /** What the viewer adds to a page, and the text never had. */
 const added = (node: Node) => node.nodeType === 1 && /\b(code-head|alert-icon)\b/.test((node as Element).className);
 
-/** Letters that would mean something to Markdown, told to mean themselves. */
+/**
+ * Letters that would mean something to Markdown, told to mean themselves. What
+ * means nothing here stays bare, as it can mean something elsewhere: a
+ * footnote [^1], a [[link]] of a wiki, the \alpha of a formula.
+ */
 function plain(text: string): string {
   return text.replace(/\u00a0/g, " ")
-    .replace(/\\/g, "\\\\")
-    .replace(/[*`[]/g, "\\$&")
+    .replace(/\\(?=[!-/:-@[-`{-~]|$)/g, "\\\\")
+    .replace(/[*`]/g, "\\$&")
+    .replace(/\[(?!\^[^\]\s]+\]|[^[\]]*\](?![(:[]))/g, (sign, at: number, all: string) => /^\[\[[^[\]]+\]\]/.test(all.slice(at)) ? sign : "\\" + sign)
     .replace(/~~/g, "\\~\\~")
     .replace(/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\_")
     .replace(/<(?=[a-zA-Z/!?])/g, "\\<")
@@ -177,6 +200,9 @@ function paragraph(nodes: Node[]): string {
     .replace(/^(\d+)([.)]\s)/, "$1\\$2")).join("\n");
 }
 
+/** The same where a line cannot end, in a heading or a cell. */
+const oneLine = (nodes: Node[]) => paragraph(nodes).replace(/\\\n/g, "<br>").replace(/\n/g, " ");
+
 /** What an element holds, as the blocks it is made of. */
 function flow(nodes: Node[], bullet: string): string[] {
   const out: string[] = [];
@@ -201,7 +227,7 @@ const indent = (text: string, pad: string) => text.split("\n").map((line, i) => 
 
 function list(el: HTMLElement, bullet: string): string {
   const ordered = el.tagName === "OL";
-  let count = Number(el.getAttribute("start") ?? 1) || 1;
+  let count = Number(el.getAttribute("start") ?? 1);
   const loose = [...el.children].some((li) => [...li.children].some((child) => child.tagName === "P"));
   const items: string[] = [];
   for (const child of el.children) {
@@ -222,7 +248,7 @@ function table(el: HTMLElement): string {
   const rows = [...el.querySelectorAll("tr")].map((row) => [...row.children]);
   if (!rows.length) return "";
   const width = Math.max(...rows.map((row) => row.length));
-  const cell = (item?: Element) => (item ? paragraph([...item.childNodes]).replace(/\n/g, " ").replace(/\|/g, "\\|") : "") || " ";
+  const cell = (item?: Element) => (item ? oneLine([...item.childNodes]).replace(/\|/g, "\\|") : "") || " ";
   const line = (cells: string[]) => "| " + cells.join(" | ") + " |";
   const across = <T>(row: T[], each: (item?: T) => string) => Array.from({ length: width }, (_, i) => each(row[i]));
   const side = (item?: Element) => ({ center: ":-:", right: "--:", left: ":--" })[item?.getAttribute("align") ?? ""] ?? "---";
@@ -232,7 +258,7 @@ function table(el: HTMLElement): string {
 function fenced(el: HTMLElement): string {
   // A browser can cut the code in two where a line was begun.
   const codes = [...el.querySelectorAll(":scope > code")];
-  const name = /language-(\S+)/.exec(codes[0]?.className ?? "")?.[1] ?? "";
+  const name = codes[0]?.getAttribute("data-info") ?? /language-(\S+)/.exec(codes[0]?.className ?? "")?.[1] ?? "";
   const text = (codes.length ? codes.map(letters).join("\n") : letters(el)).replace(/\n$/, "");
   const fence = "`".repeat(Math.max(3, 1 + Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length))));
   return fence + name + "\n" + text + "\n" + fence;
@@ -254,7 +280,7 @@ export function block(el: HTMLElement, bullet = "-"): string {
     }
   }
   const level = /^H([1-6])$/.exec(el.tagName);
-  if (level) return "#".repeat(Number(level[1])) + " " + paragraph([...el.childNodes]).replace(/\n/g, " ");
+  if (level) return "#".repeat(Number(level[1])) + " " + oneLine([...el.childNodes]);
   return el.outerHTML;
 }
 

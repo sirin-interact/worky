@@ -93,6 +93,11 @@ func checkout(dir string) (repo bool, branch string) {
 		if git = strings.TrimSpace(rest); !filepath.IsAbs(git) {
 			git = filepath.Join(dir, git)
 		}
+		// Windows signs in to a server that a path names. A file that came
+		// with a download must not choose one, just by being listed.
+		if vol := filepath.VolumeName(git); strings.HasPrefix(filepath.ToSlash(vol), "//") && !strings.EqualFold(vol, filepath.VolumeName(dir)) {
+			return true, ""
+		}
 	case !info.IsDir():
 		return false, ""
 	}
