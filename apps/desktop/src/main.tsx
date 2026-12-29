@@ -4,6 +4,7 @@ import "./styles/shell.css";
 import "./styles/content.css";
 import "./styles/dialogs.css";
 import "./styles/settings.css";
+import "./styles/team.css";
 
 import { effect } from "@preact/signals";
 import { render } from "preact";
@@ -20,8 +21,10 @@ import { docKey, saveAll, saveDoc } from "./lib/docs.ts";
 import { lang, t } from "./lib/i18n.ts";
 import { closeSettings, openSettings, settings } from "./lib/preferences.ts";
 import { current, dialog, frontTab, groups, nextWaiting, notice, panes, prune, sessions, showTab, start } from "./lib/store.ts";
+import { openTeam } from "./lib/teams.ts";
 import { findProject, focusField, keepWindow, nativeWindow, panels, showRight, toggleLeft, toggleRight } from "./lib/ui.ts";
 
+const TeamView = lazy(async () => ({ default: (await import("./components/TeamView.tsx")).TeamView }));
 const Settings = lazy(async () => ({ default: (await import("./components/Settings.tsx")).Settings }));
 
 function Notice() {
@@ -41,8 +44,8 @@ function App() {
       <div class="window">
         {settings.value ? <Suspense fallback={null}><Settings /></Suspense> : <>
           {!!panels.value.left && <Sidebar />}
-          <Workbench />
-          {!!current.value && !!panels.value.right && <RightPanel />}
+          {openTeam.value ? <Suspense fallback={<main class="workbench" />}><TeamView key={openTeam.value.teamId} at={openTeam.value} /></Suspense> : <Workbench />}
+          {!openTeam.value && !!current.value && !!panels.value.right && <RightPanel />}
         </>}
       </div>
       <WindowControls />
@@ -63,7 +66,7 @@ window.addEventListener("keydown", (event) => {
     closeSettings();
     return;
   }
-  if (key === "F7" && !mod && !event.altKey && !settings.peek() && current.peek()) {
+  if (key === "F7" && !mod && !event.altKey && !settings.peek() && !openTeam.peek() && current.peek()) {
     const ws = current.peek()!;
     event.preventDefault();
     if (frontTab.peek()?.kind !== "review") openReview(ws);
@@ -77,7 +80,7 @@ window.addEventListener("keydown", (event) => {
     return;
   }
   if (settings.peek()) return;
-  const ws = current.peek();
+  const ws = openTeam.peek() ? null : current.peek();
   const front = frontTab.peek();
   const target = event.target as HTMLElement;
   if (key === "Backquote" && ws) {

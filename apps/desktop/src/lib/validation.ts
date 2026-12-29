@@ -1,6 +1,6 @@
 import type { HostOS } from "@worky/protocol";
 
-import { t } from "./i18n.ts";
+import { josa, t } from "./i18n.ts";
 
 export function endpoint(raw: string): string {
   const value = raw.trim();
@@ -84,6 +84,27 @@ export function sourceValid(text: string, os: HostOS): boolean {
   } catch { return false; }
 }
 
+/** What a team's list has against a change, in the user's words. */
+export function teamProblem(detail: string): string {
+  const owner = /^(.+) works on it$/.exec(detail)?.[1];
+  if (owner) return t(`${owner} is on it.`, `${josa(owner, "이", "가")} 맡고 있습니다.`);
+  if (detail.includes("someone else has changed the text")) return t("Someone else changed this meanwhile.", "그사이 다른 사람이 내용을 바꿨습니다.");
+  if (detail === "it is done") return t("It's already done.", "이미 완료된 일입니다.");
+  if (detail === "no such item") return t("It was removed from the list.", "목록에서 삭제된 일입니다.");
+  if (detail.includes("host is not connected") || detail.includes("connection was lost before the host")) return t("This needs the host's computer to be connected.", "팀장 PC가 연결되어 있어야 합니다.");
+  if (detail.includes("host does not answer")) return t("The host's computer doesn't respond. It has to be on and in the same network.", "팀장 PC가 응답하지 않습니다. PC가 켜져 있고 같은 네트워크에 있는지 확인하세요.");
+  if (detail.includes("the host is connected")) return t("The host's computer is connected again.", "팀장 PC가 다시 연결되어 있습니다.");
+  if (detail.includes("this is not an invitation")) return t("This isn't an invitation link.", "초대 링크가 아닙니다.");
+  if (detail.includes("no valid invitation")) return t("The invitation has expired. Ask for a new link.", "초대 링크가 만료되었습니다. 새 링크를 받으세요.");
+  if (detail.includes("this device keeps the list itself")) return t("This computer keeps this list itself.", "이 PC에서 관리하는 목록입니다.");
+  if (detail.includes("the list is full") || detail.includes("open items, which is the most")) return t("The list is full. Remove what isn't needed.", "목록이 가득 찼습니다. 필요 없는 일을 삭제하세요.");
+  if (detail.includes("the text is too long")) return t("The text is too long.", "내용이 너무 깁니다.");
+  if (detail.includes("changes wait for the host")) return t("Too many changes are waiting for the host.", "팀장 PC로 보낼 변경이 너무 많이 쌓였습니다.");
+  if (detail.includes("not a member any more")) return t("You're no longer in this team.", "더 이상 이 팀의 구성원이 아닙니다.");
+  if (detail.includes("the host could not save it")) return t("The host's computer couldn't save it. Check its disk space.", "팀장 PC가 저장하지 못했습니다. 디스크 공간을 확인하세요.");
+  return "";
+}
+
 export function messageFor(error: unknown): string {
   const code = (error as { code?: string } | null)?.code ?? "";
   const detail = error instanceof Error ? error.message : String(error);
@@ -108,6 +129,8 @@ export function messageFor(error: unknown): string {
     "workyd does not answer": t("workyd doesn't respond.", "workyd가 응답하지 않습니다."),
   };
   if (Object.hasOwn(shellErrors, detail)) return shellErrors[detail];
+  const teamError = teamProblem(detail);
+  if (teamError) return teamError;
   if (detail.includes("clone interrupted")) return t("Cloning was interrupted. Check the network and the folder.", "복제가 중단되었습니다. 네트워크와 대상 폴더를 확인하세요.");
   if (detail.includes("file too large for a preview")) return t("The file is too large to compare.", "파일이 너무 커서 비교할 수 없습니다.");
   if (detail.includes("Claude settings already supplied")) return t("Turn off the usage link to use your own Claude settings file.", "직접 만든 Claude 설정 파일을 쓰려면 사용량 연동을 끄세요.");

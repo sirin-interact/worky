@@ -121,6 +121,18 @@ accounts.
 - When an account reaches its limit, its tab says so and offers the others with
   what they have used. Nothing switches by itself.
 
+### Teams
+
+*Share a to-do list* in a project's menu makes a list and an invitation link.
+Whoever gets the link picks *Join a team* under **+** and pastes it. *Start* on
+an item takes it, makes a task with a branch and starts the last used agent with
+the item's text and notes. Others see at once who has it, and where.
+
+The computer that made the list has to be on for others to take items. While it
+is away they see their copy, and what they add or finish is sent later. The
+[daemon's page](../../daemon/README.md#share-a-to-do-list) says what happens when
+it does not come back.
+
 ## Local development
 
 Run `pnpm install --frozen-lockfile` in the repository root. Start
@@ -177,6 +189,10 @@ python apps/desktop/tests/smoke.py
 Set `WORKY_BROWSER` to an installed Chromium executable to skip the browser
 download. Set `WORKY_TEST_DAEMON` to an existing workyd executable to
 test a distribution instead of building the daemon from source.
+
+`python apps/desktop/tests/team.py` does the same for teams, with two daemons
+and two windows. It kills the host, brings it back and then has the other one
+take over.
 
 ## Usage data
 

@@ -14,6 +14,7 @@ import { FileMark, Icon } from "./Icons.tsx";
 import { NewTask } from "./NewTask.tsx";
 import { ProjectDialog } from "./ProjectDialog.tsx";
 import { SyncDialog } from "./SyncDialog.tsx";
+import { ItemDialog, JoinTeam, Members } from "./TeamDialogs.tsx";
 
 /** True for an address whose traffic others on the way could read. */
 function exposed(address: string): boolean {
@@ -131,6 +132,9 @@ export function DialogLayer() {
     case "title":
     case "file-rename":
     case "rename": return <RenameDialog data={d} />;
+    case "team-join": return <JoinTeam hostId={d.hostId} />;
+    case "team-members": return <Members hostId={d.hostId} teamId={d.teamId} />;
+    case "team-item": return <ItemDialog key={d.itemId ?? "new"} data={d} />;
     case "sync": return <SyncDialog workspace={d.workspace} />;
     case "confirm": return <Frame title={d.message} action={d.action} danger onSubmit={() => { dialog.value = null; d.resolve(true); }}>
       {d.detail && <p>{d.detail}</p>}

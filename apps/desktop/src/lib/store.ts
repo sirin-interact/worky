@@ -15,6 +15,7 @@ import type {
 } from "@worky/protocol";
 
 import { accountsChanged, loadAccounts } from "./accounts.ts";
+import { checkTeams, forgetTeams, loadTeams, openTeam, teamChanged, teamRemoved } from "./teams.ts";
 import { agentOf, isShell, modelOf, statusOf, titleOf, worst, type Status } from "./agents.ts";
 import { DaemonClient, type ConnectionState } from "./daemon.ts";
 import { t } from "./i18n.ts";
@@ -162,6 +163,9 @@ export type Dialog =
   | { kind: "file-rename"; workspace: WorkspaceRef; path: string }
   | { kind: "sync"; workspace: WorkspaceRef }
   | { kind: "launch"; workspace: WorkspaceRef }
+  | { kind: "team-join"; hostId: string }
+  | { kind: "team-members"; hostId: string; teamId: string }
+  | { kind: "team-item"; hostId: string; teamId: string; itemId?: string }
   | { kind: "save-changes"; keys: string[]; quit: boolean; resolve: (ok: boolean) => void }
   | { kind: "confirm"; message: string; detail: string; action: string; resolve: (ok: boolean) => void };
 export const dialog = signal<Dialog | null>(null);
@@ -244,6 +248,7 @@ function lookAgain(hostId: string): void {
 }
 const lookEverywhere = () => { if (!document.hidden) hosts.peek().forEach((h) => lookAgain(h.config.id)); };
 window.addEventListener("focus", lookEverywhere);
+window.addEventListener("focus", checkTeams);
 window.setInterval(lookEverywhere, 60000);
 
 async function loadHost(hostId: string): Promise<void> {
@@ -257,6 +262,7 @@ async function loadHost(hostId: string): Promise<void> {
   projectChanges.set(hostId, changes);
   void readPrograms(hostId).catch(() => {});
   void loadAccounts(hostId, client).catch(() => {});
+  void loadTeams(hostId, client).catch(() => {});
   try {
     const [roots, projectList, sessionList] = await Promise.all([
       client.request("fs.roots"), client.request("project.list"), client.request("session.list"),
@@ -304,6 +310,8 @@ function onEvent(hostId: string, message: EventMessage): void {
       break;
     }
     case "account.changed": accountsChanged(hostId, message.data); break;
+    case "team.changed": teamChanged(hostId, message.data.team); break;
+    case "team.removed": teamRemoved(hostId, message.data.teamId); break;
     case "session.closed":
       closedWhileLoading.get(hostId)?.add(message.data.sessionId);
       sessions.value = {
@@ -383,6 +391,7 @@ function forget(hostId: string): void {
   closedWhileLoading.delete(hostId);
   projectChanges.delete(hostId);
   batch(() => {
+    forgetTeams(hostId);
     hosts.value = hosts.value.filter((h) => h.config.id !== hostId);
     const { [hostId]: _p, ...restProjects } = projects.value;
     projects.value = restProjects;
@@ -678,7 +687,7 @@ export { agentOf, modelOf, titleOf };
 // ---- What the user does ----
 
 export function select(ws: WorkspaceRef | null): void {
-  if (ws) settings.value = null;
+  if (ws) settings.value = openTeam.value = null;
   selected.value = ws ? { hostId: ws.hostId, projectId: ws.projectId, path: ws.path } : null;
 }
 
@@ -804,15 +813,19 @@ export function nextWaiting(): void {
 /** Only launches made from the agent picker can enable CLI integrations.
  * Manual commands, shell sessions and existing --settings are left intact. */
 export function startLauncher(
-  ws: Workspace, id: string, target: Pane | "dock" = "main", command = agentCommand(ws.host, id, optionsFor(ws.host, id)), account?: string,
+  ws: Workspace, id: string, target: Pane | "dock" = "main", command = agentCommand(ws.host, id, optionsFor(ws.host, id)), account?: string, task?: string,
 ) {
   const statusLine = id === "claude" && showsUsage(ws.hostId, "claude") &&
     !!ws.host.info?.claudeStatusLine && canIntegrateClaude(command);
-  return startSession(ws, command, target, statusLine, account);
+  return startSession(ws, command, target, statusLine, account, task);
 }
 
-export async function startSession(ws: Workspace, command?: string[], target: Pane | "dock" = "main", statusLine = false, account?: string): Promise<void> {
+export async function startSession(ws: Workspace, command?: string[], target: Pane | "dock" = "main", statusLine = false, account?: string, task?: string): Promise<void> {
   try {
+    // An agent takes a task beside its options. Restarting it does not hand
+    // the task over again. A program of the user's own just gets it.
+    const agent = !!task && !!command && !!clientOf(ws.hostId).hello?.taskAgents?.includes(command[0]!);
+    if (task && command && !agent) command = [...command, task];
     const result = await clientOf(ws.hostId).request("session.create", {
       cwd: ws.path,
       cols: 100,
@@ -820,6 +833,7 @@ export async function startSession(ws: Workspace, command?: string[], target: Pa
       command: command ?? launcherCommand(ws.hostId, "shell"),
       ...(statusLine ? { claudeStatusLine: true } : {}),
       ...(account ? { account } : {}),
+      ...(agent ? { task } : {}),
     });
     const created = result.session;
     if (!sessions.peek()[ws.hostId]?.some((s) => s.id === created.id)) {

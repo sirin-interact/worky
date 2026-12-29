@@ -1,6 +1,7 @@
 // The list of tasks. A task is one of a project's worktrees and whatever runs
 // in it.
 
+import type { Team } from "@worky/protocol";
 import { useEffect } from "preact/hooks";
 
 import { agentOf, modelName, type Status } from "../lib/agents.ts";
@@ -14,6 +15,8 @@ import {
   reconnectHost, report, select, startSession, supports,
   type Filter, type Host, type ProjectGroup, type Workspace,
 } from "../lib/store.ts";
+import { openTeam, showTeam, teams, type TeamRef } from "../lib/teams.ts";
+import { createTeam } from "../lib/teamActions.ts";
 import { findProject, focusField, leftWidth, panels, projectSearch, toggleLeft } from "../lib/ui.ts";
 import { ago, classes } from "../lib/util.ts";
 import { ResizeHandle } from "./Chrome.tsx";
@@ -68,7 +71,7 @@ export function taskMenu(ws: Workspace): (MenuItem | null)[] {
 }
 
 function TaskRow({ ws }: { ws: Workspace }) {
-  const active = current.value?.key === ws.key;
+  const active = !openTeam.value && current.value?.key === ws.key;
   const model = ws.agent && modelName(modelOf(ws.agent), knownModels(agentOf(ws.agent).id, ws.host.info?.models));
   // With nothing more to say than its branch, one line is enough.
   const quiet = !ws.agent && (ws.title === ws.branch || !ws.tree.title);
@@ -95,6 +98,20 @@ function TaskRow({ ws }: { ws: Workspace }) {
   );
 }
 
+/** A list that is shared with others. Under a project it needs no other name. */
+function TeamRow({ at, team, named }: { at: TeamRef; team: Team; named?: boolean }) {
+  const active = openTeam.value?.teamId === at.teamId && openTeam.value.hostId === at.hostId;
+  const label = named ? team.name : t("To-do", "할 일");
+  const refused = team.pending.some((p) => p.error);
+  return (
+    <button type="button" class="task quiet" title={team.name} aria-current={active ? "page" : undefined} onClick={() => showTeam(at)}>
+      <span class="slot"><Icon name="list-checks" size={15} color="var(--dim)" /></span><span class="cut grow">{label}</span>
+      {refused ? <Icon name="triangle-alert" size={13} color="var(--wait)" /> : team.status !== "open" ? <StateMark status="off" />
+        : team.online.length > 1 && <span class="age">{t(`${team.online.length} online`, `${team.online.length}명 접속`)}</span>}
+    </button>
+  );
+}
+
 function ProjectFolder({ group }: { group: ProjectGroup }) {
   const text = query.value.trim().toLowerCase();
   const filtered = !!text || filter.value !== "all";
@@ -103,17 +120,21 @@ function ProjectFolder({ group }: { group: ProjectGroup }) {
   if (filtered && !items.length) return null;
   const open = filtered || !closedProjects.value[group.name];
   const create = () => (dialog.value = { kind: "workspace", project: group.name });
+  const shared = group.members.flatMap(({ host, project }) => (teams.value[host.config.id] ?? [])
+    .filter((team) => team.projectId === project.id).map((team) => ({ team, at: { hostId: host.config.id, teamId: team.id } })));
   const menu = (event: MouseEvent) => openMenu(event, [
     { label: t("New task", "새 작업"), icon: <Icon name="plus" size={15} />, onPick: create },
     null,
     ...group.members.flatMap(({ host, project }) => {
       const where = group.members.length > 1 ? hostName(host) : undefined;
       return [
+        !supports(host, "team.create") || shared.some((s) => s.at.hostId === host.config.id) ? undefined
+          : { label: t("Share a to-do list", "할 일 함께 쓰기"), hint: where, icon: <Icon name="users" size={15} />, disabled: !host.ready, onPick: () => void createTeam(host, project) },
         { label: t("Rename project", "프로젝트 이름 바꾸기"), hint: where, icon: <Icon name="pencil" size={15} />, disabled: !host.ready,
           onPick: () => (dialog.value = { kind: "rename", hostId: host.config.id, projectId: project.id, name: project.name }) },
         { label: t("Remove from the list", "목록에서 빼기"), hint: where, icon: <Icon name="x" size={15} />, danger: true, disabled: !host.ready,
           onPick: () => void forgetProject(host, project) },
-      ];
+      ].filter((item) => item !== undefined);
     }),
   ]);
   const inside = (["wait", "run", "done"] as Status[]).map((status) => [status, items.filter((ws) => ws.status === status).length] as const).filter(([, n]) => n);
@@ -128,6 +149,7 @@ function ProjectFolder({ group }: { group: ProjectGroup }) {
         </button>
         <button type="button" class="ib" aria-label={t(`New task in ${group.name}`, `${group.name} 새 작업`)} title={t("New task", "새 작업")} onClick={create}><Icon name="plus" size={15} /></button>
       </div>
+      {open && !filtered && shared.map((s) => <TeamRow key={s.at.hostId + s.at.teamId} {...s} />)}
       {open && items.map((ws) => <TaskRow key={ws.key} ws={ws} />)}
     </section>
   );
@@ -149,12 +171,30 @@ function LostHosts() {
   })}</>;
 }
 
+/** Teams whose project is not on this list have a place of their own. */
+function OtherTeams() {
+  const rows = hosts.value.filter((h) => h.ready).flatMap((host) => {
+    const known = groups.value.flatMap((g) => g.members).filter((m) => m.host.config.id === host.config.id).map((m) => m.project.id);
+    return (teams.value[host.config.id] ?? []).filter((team) => !known.includes(team.projectId))
+      .map((team) => <TeamRow key={host.config.id + team.id} at={{ hostId: host.config.id, teamId: team.id }} team={team} named />);
+  });
+  return rows.length ? <section class="project">{rows}</section> : null;
+}
+
 function addMenu(event: MouseEvent) {
+  const host = teamHost();
   openMenu(event.currentTarget as Element, [
     { label: t("New task", "새 작업"), icon: <Icon name="git-branch-plus" size={15} />, hint: "Ctrl Shift N", disabled: !groups.value.length, onPick: () => (dialog.value = { kind: "workspace" }) },
     { label: t("Add project", "프로젝트 추가"), icon: <Icon name="folder-plus" size={15} />, hint: "Ctrl O", onPick: () => (dialog.value = { kind: "project" }) },
     { label: t("Connect a device", "기기 연결"), icon: <Icon name="monitor-smartphone" size={15} />, onPick: () => (dialog.value = { kind: "host" }) },
+    ...(host ? [{ label: t("Join a team", "팀 참여"), icon: <Icon name="users" size={15} />, onPick: () => (dialog.value = { kind: "team-join" as const, hostId: host.config.id }) }] : []),
   ]);
+}
+
+/** The device whose daemon joins: this computer, if it can. */
+function teamHost(): Host | undefined {
+  const able = hosts.value.filter((h) => h.ready && supports(h, "team.join"));
+  return able.find((h) => h.config.local) ?? able[0];
 }
 
 function filterMenu(event: MouseEvent) {
@@ -206,6 +246,7 @@ export function Sidebar() {
       </div>}
       <LostHosts />
       <div class="side-list" data-compact={prefs.value.compact || undefined}>
+        {!searching && <OtherTeams />}
         {all.map((group) => <ProjectFolder key={group.name} group={group} />)}
         {!!all.length && none && (text || filter.value !== "all") && <p class="note">{t("No matching tasks", "일치하는 작업이 없습니다")}</p>}
       </div>
