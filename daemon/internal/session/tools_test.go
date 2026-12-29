@@ -27,7 +27,7 @@ func TestClaudeSessionSettings(t *testing.T) {
 	if !strings.HasPrefix(command, "\"") || !strings.Contains(command, "\\$env") || !strings.HasSuffix(command, "\" usage claude") || claudeStatusLine("workyd") != "" {
 		t.Fatal(command)
 	}
-	args, remove, err := claudeArguments("claude", []string{"--model", "default"}, dir, true)
+	args, remove, err := claudeArguments("claude", []string{"--model", "default"}, dir, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestClaudeSessionSettings(t *testing.T) {
 		t.Fatal("temporary settings retained")
 	}
 	for _, argv := range [][]string{{"claude", "--settings=x"}, {"claude.exe", "--settings", "custom"}, {"custom"}} {
-		if _, remove, err := claudeArguments(argv[0], argv[1:], dir, true); err == nil {
+		if _, remove, err := claudeArguments(argv[0], argv[1:], dir, "", true); err == nil {
 			remove()
 			t.Fatal("overwrote custom settings")
 		}
@@ -69,7 +69,7 @@ func TestClaudeKeepsItsStatusLine(t *testing.T) {
 	}
 	line := func() map[string]any {
 		t.Helper()
-		args, remove, err := claudeArguments("claude", nil, project, true)
+		args, remove, err := claudeArguments("claude", nil, project, "", true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -92,7 +92,7 @@ func TestClaudeKeepsItsStatusLine(t *testing.T) {
 	// The command of a project is not run on its behalf. Claude does that when
 	// the user trusts the project.
 	put(filepath.Join(project, ".claude", "settings.json"), "echo project")
-	if args, _, err := claudeArguments("claude", []string{"--model", "x"}, project, true); err != nil || len(args) != 2 {
+	if args, _, err := claudeArguments("claude", []string{"--model", "x"}, project, "", true); err != nil || len(args) != 2 {
 		t.Fatalf("in a project with a status line: %q, %v", args, err)
 	}
 
@@ -131,7 +131,7 @@ func TestClaudeInlineSettings(t *testing.T) {
 		return settings
 	}
 	for _, args := range [][]string{{"--model", "opus", "--settings", `{"fastMode":true}`, "-c"}, {"--model", "opus", `--settings={"fastMode":true}`, "-c"}} {
-		out, remove, err := claudeArguments("claude", args, t.TempDir(), true)
+		out, remove, err := claudeArguments("claude", args, t.TempDir(), "", true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,7 +143,7 @@ func TestClaudeInlineSettings(t *testing.T) {
 		}
 		remove()
 	}
-	out, remove, err := claudeArguments("claude.exe", []string{"--settings", `{"fastMode":true}`}, "", false)
+	out, remove, err := claudeArguments("claude.exe", []string{"--settings", `{"fastMode":true}`}, "", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestClaudeInlineSettings(t *testing.T) {
 	remove()
 	// What is no concern of Worky's is passed on as it is.
 	for _, argv := range [][]string{{"claude", "--settings", "my.json"}, {"claude", "--settings"}, {"claude", "--settings", "{broken"}, {"codex", "--settings", "{}"}, {"claude", "-c"}} {
-		out, _, err := claudeArguments(argv[0], argv[1:], "", false)
+		out, _, err := claudeArguments(argv[0], argv[1:], "", "", false)
 		if err != nil || strings.Join(out, " ") != strings.Join(argv[1:], " ") {
 			t.Fatalf("%q became %q, %v", argv, out, err)
 		}
@@ -189,7 +189,14 @@ func TestCodexLimits(t *testing.T) {
 	reply := `{"id":1,"result":{}}
 {"method":"ignored"}
 {"id":2,"result":{"private":"secret","rateLimits":{"name":"secret","primary":{"usedPercent":0,"windowDurationMins":300,"resetsAt":2000000000},"secondary":{"usedPercent":62}}}}`
-	limits, err := codexRPC(&calls, strings.NewReader(reply))
+	ask := func(reply string) (protocol.RateLimits, error) {
+		answer, err := codexRPC(&calls, strings.NewReader(reply), `"method":"account/rateLimits/read"`)
+		if err != nil {
+			return protocol.RateLimits{}, err
+		}
+		return codexLimits(answer)
+	}
+	limits, err := ask(reply)
 	if err != nil || *limits.Primary.UsedPercent != 0 || *limits.Secondary.UsedPercent != 62 {
 		t.Fatalf("%+v %v", limits, err)
 	}
@@ -198,7 +205,7 @@ func TestCodexLimits(t *testing.T) {
 		t.Fatal("unexpected payload or missing method")
 	}
 	for _, bad := range []string{`{"id":1,"error":{"message":"invalid"}}`, strings.ReplaceAll(reply, "62", "130"), "{}", "broken"} {
-		if _, err := codexRPC(&calls, strings.NewReader(bad)); err == nil {
+		if _, err := ask(bad); err == nil {
 			t.Fatal("accepted invalid data")
 		}
 	}

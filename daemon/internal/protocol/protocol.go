@@ -210,6 +210,9 @@ type Session struct {
 	StateAt *string `json:"stateAt"`
 	// Model is the model the program says it uses, or "".
 	Model string `json:"model"`
+	// Account is the account that the session's agent runs with, or "" when
+	// its program is no agent that has them.
+	Account string `json:"account,omitempty"`
 }
 
 // Report is the body of POST /v1/report/<key>, by which a session's program
@@ -270,6 +273,8 @@ type SessionCreateParams struct {
 	Task             *string           `json:"task,omitempty"`
 	Env              map[string]string `json:"env,omitempty"`
 	Name             string            `json:"name,omitempty"`
+	// Account is the ID of the account to use, or "" for the one set for cwd.
+	Account string `json:"account,omitempty"`
 }
 
 type SessionResult struct {
@@ -284,6 +289,9 @@ type SessionRenameParams struct {
 type SessionRestartParams struct {
 	SessionID string   `json:"sessionId"`
 	Command   []string `json:"command,omitempty"`
+	// Account is the ID of the account to use from now on, or "" to keep the
+	// one there is.
+	Account string `json:"account,omitempty"`
 }
 
 // SessionIDParams is the params of session.close and the data of

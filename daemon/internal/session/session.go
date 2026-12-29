@@ -98,6 +98,7 @@ type Manager struct {
 	reportURL  string
 	executable string
 	env        Environment
+	accounts   Accounts
 	hold       time.Duration
 }
 
@@ -352,6 +353,9 @@ type spec struct {
 	key     string // lets the program report about its session
 	// statusLine has Claude tell its usage limits. See claude.go.
 	statusLine bool
+	// account is the ID of the account that the program has, or "" for the
+	// one set for cwd. See Accounts.
+	account string
 }
 
 // Create starts a process in a new PTY.
@@ -391,11 +395,12 @@ func (m *Manager) create(p protocol.SessionCreateParams, id string, owner *proto
 	if owner != nil && p.Task != nil {
 		return nil, protocolError(protocol.ErrInvalidRequest, "a managed session cannot start a direct task")
 	}
-	sp := spec{cwd: filepath.Clean(p.Cwd), command: p.Command, env: p.Env, key: newID(""), statusLine: p.ClaudeStatusLine}
+	sp := spec{cwd: filepath.Clean(p.Cwd), command: p.Command, env: p.Env, key: newID(""), statusLine: p.ClaudeStatusLine, account: p.Account}
 	run, argv, perr := m.launch(sp, p.Cols, p.Rows, p.Task, owner != nil)
 	if perr != nil {
 		return nil, perr
 	}
+	sp.account = run.account
 
 	name := p.Name
 	if name == "" {
@@ -487,13 +492,21 @@ func (m *Manager) Restart(p protocol.SessionRestartParams) (*Session, *protocol.
 		return nil, protocolError(protocol.ErrInvalidRequest, "the session is still running")
 	}
 	if len(p.Command) > 0 {
+		if len(sp.command) == 0 || AgentOf(p.Command[0]) != AgentOf(sp.command[0]) {
+			// The account was one of the program that ran before.
+			sp.account = ""
+		}
 		sp.command, sp.statusLine = p.Command, false
+	}
+	if p.Account != "" {
+		sp.account = p.Account
 	}
 	sp.key = newID("")
 	run, argv, perr := m.launch(sp, cols, rows, nil, false)
 	if perr != nil {
 		return nil, perr
 	}
+	sp.account = run.account
 
 	// Held so that no change of size falls between the new process and the
 	// log that is laid out for it.
@@ -554,11 +567,17 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 	if len(program) > 1 {
 		name = argv[0]
 	}
-	args, cleanup, err := claudeArguments(name, args, sp.cwd, sp.statusLine)
+	login, perr := m.login(argv, sp.account, sp.cwd)
+	if perr != nil {
+		return nil, nil, perr
+	}
+	args, remove, err := claudeArguments(name, args, sp.cwd, login.Env[envClaudeConfig], sp.statusLine)
 	if err != nil {
+		login.Done()
 		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
 	}
 	// The process has the files it was given until it is done.
+	cleanup := func() { remove(); login.Done() }
 	defer func() {
 		if run == nil {
 			cleanup()
@@ -576,9 +595,9 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 	cmd := exec.Command(path, args...)
 	cmd.Dir = sp.cwd
 	if managed {
-		cmd.Env = buildEnv(managedEnv(), sp.env)
+		cmd.Env = buildEnv(login.environ(managedEnv()), login.vars(sp.env), login.Env)
 	} else {
-		cmd.Env = buildEnv(os.Environ(), sp.env, m.reportEnv(sp.key))
+		cmd.Env = buildEnv(login.environ(os.Environ()), login.vars(sp.env), login.Env, m.reportEnv(sp.key))
 	}
 	cmd.SysProcAttr = sysProcAttr()
 	run = &process{
@@ -598,7 +617,7 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 	reading := make(chan struct{})
 	go run.read(reading)
 	<-reading
-	run.cleanup = cleanup
+	run.cleanup, run.account = cleanup, login.Account
 	if err := pty.Start(cmd); err != nil {
 		run.cancel()
 		close(run.over)
@@ -705,6 +724,7 @@ type process struct {
 	input   chan []byte
 	hold    time.Duration // see SetHold
 	cleanup func()        // removes what was made for the process alone
+	account string        // what it runs with, see Accounts
 	exited  chan struct{} // closed when the process is gone
 	done    chan struct{} // closed when its output is logged as well
 	endOnce sync.Once     // cancellation can race daemon shutdown
@@ -773,7 +793,7 @@ type Session struct {
 // begin makes run the session's process. The caller holds s.mu.
 func (s *Session) begin(run *process, argv []string) {
 	s.run = run
-	s.info.Command = argv
+	s.info.Command, s.info.Account = argv, run.account
 	s.info.Status, s.info.ExitCode = protocol.StatusRunning, nil
 	s.info.State, s.info.StateAt, s.info.Model = nil, nil, ""
 	s.info.Title = ""

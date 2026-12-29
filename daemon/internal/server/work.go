@@ -102,6 +102,10 @@ func (c *conn) background(req protocol.Request) work {
 		}
 	}
 
+	if work := c.accountWork(req); work != nil {
+		return work
+	}
+
 	switch req.Method {
 	case protocol.MethodDaemonStop:
 		return func() (any, func(), *protocol.Error) {

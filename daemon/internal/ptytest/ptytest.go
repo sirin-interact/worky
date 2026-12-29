@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -28,6 +29,9 @@ const (
 	// PrintReport prints report:<URL>, with the URL it was given to report
 	// to, then behaves like Echo.
 	PrintReport = "print-report"
+	// PrintLogin prints login:<directory:key>, with the last part of Claude's
+	// directory and the key in its environment, then behaves like Echo.
+	PrintLogin = "print-login"
 	// AskCursor asks where the cursor is, then behaves like Echo.
 	AskCursor = "ask-cursor"
 	// Farewell prints "ready" and does nothing more. When its terminal is
@@ -94,6 +98,9 @@ func RunHelper() {
 	}
 	if mode == PrintReport {
 		fmt.Printf("report:<%s>\n", os.Getenv("WORKY_REPORT"))
+	}
+	if mode == PrintLogin {
+		fmt.Printf("login:<%s:%s>\n", filepath.Base(os.Getenv("CLAUDE_CONFIG_DIR")), os.Getenv("ANTHROPIC_API_KEY"))
 	}
 	fmt.Println("ready")
 	for mode == Farewell || mode == Stubborn {

@@ -76,6 +76,7 @@ type project struct {
 	titles    map[string]title // by the path of the worktree
 	worktrees []protocol.Worktree
 	roots     []root
+	placed    []root // the roots when the repository could last be read
 
 	// refreshMu is held while the worktrees are read again.
 	refreshMu sync.Mutex
@@ -570,6 +571,9 @@ func (m *Manager) refresh(p *project) {
 			(a.Branch == nil) == (b.Branch == nil) && (a.Branch == nil || *a.Branch == *b.Branch)
 	})
 	p.worktrees, p.roots = l.worktrees, roots
+	if p.readable {
+		p.placed = roots
+	}
 	if p.readable && dropTitles(p.titles, l.known) {
 		m.saveLocked()
 	}
@@ -732,23 +736,69 @@ func (m *Manager) WorktreeOf(path string) string {
 		roots = append(roots, p.roots...)
 	}
 	m.mu.Unlock()
-	if len(roots) == 0 {
-		return ""
+	if i := innermost(roots, path); i >= 0 {
+		return roots[i].path
 	}
+	return ""
+}
 
+// ProjectOf returns the ID of the project with the worktree that path is in, or
+// "" when it is in none. While a repository cannot be read, its worktrees are
+// taken to be where they were.
+func (m *Manager) ProjectOf(path string) string {
+	m.mu.Lock()
+	var roots []root
+	var ids []string
+	unread := make(map[string]string)
+	for _, p := range m.projects {
+		if p.placed == nil {
+			unread[p.path] = p.id
+		}
+		for _, r := range p.placed {
+			roots, ids = append(roots, r), append(ids, p.id)
+		}
+	}
+	m.mu.Unlock()
+	if i := innermost(roots, path); i >= 0 {
+		return ids[i]
+	}
+	// These are told by their names alone: one may be on a drive that does not
+	// answer.
+	for dir := filepath.Clean(path); len(unread) > 0; dir = filepath.Dir(dir) {
+		if id, ok := unread[dir]; ok {
+			return id
+		}
+		if dir == filepath.Dir(dir) {
+			break
+		}
+	}
+	return ""
+}
+
+// Has reports whether there is a project with an ID.
+func (m *Manager) Has(id string) bool {
+	_, perr := m.find(id)
+	return perr == nil
+}
+
+// innermost returns which of the roots path is in, or -1.
+func innermost(roots []root, path string) int {
+	if len(roots) == 0 {
+		return -1
+	}
 	// Compared as files rather than as text: case, links and short names
 	// give one directory many spellings.
 	for dir := filepath.Clean(path); ; {
 		if info, err := os.Stat(dir); err == nil {
-			for _, r := range roots {
+			for i, r := range roots {
 				if os.SameFile(info, r.info) {
-					return r.path
+					return i
 				}
 			}
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return ""
+			return -1
 		}
 		dir = parent
 	}

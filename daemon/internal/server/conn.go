@@ -122,6 +122,9 @@ func (c *conn) serve() {
 	}
 	defer c.srv.Sessions.Subscribe(forward)()
 	defer c.srv.Projects.Subscribe(forward)()
+	if c.srv.Accounts != nil {
+		defer c.srv.Accounts.Subscribe(forward)()
+	}
 	if c.srv.Runs != nil {
 		c.runHints = make(map[string]int64)
 		defer c.srv.Runs.Subscribe(c.runChanged)()
@@ -196,6 +199,9 @@ func (c *conn) handshake() bool {
 		Host:         protocol.Host{Hostname: hostname, OS: protocol.HostOS(runtime.GOOS)},
 		Capabilities: slices.Clone(protocol.DesktopMethods),
 		TaskAgents:   session.TaskAgents(),
+	}
+	if c.srv.Accounts != nil {
+		result.Capabilities = append(result.Capabilities, protocol.AccountMethods...)
 	}
 	if runs := c.srv.Runs; runs != nil {
 		result.Capabilities = append(result.Capabilities, protocol.OrchestrationV1)

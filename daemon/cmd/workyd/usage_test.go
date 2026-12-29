@@ -11,7 +11,7 @@ func TestClaudeBridge(t *testing.T) {
 	home := t.TempDir()
 	var output strings.Builder
 	save := func(input string) error {
-		return importUsage([]string{"claude"}, home, strings.NewReader(input), &output)
+		return importUsage([]string{"claude"}, home, "", strings.NewReader(input), &output)
 	}
 	if err := save(`{"private":"sensitive","rate_limits":{"five_hour":{"used_percentage":0},"seven_day":{"used_percentage":33,"resets_at":2100000000}}}`); err != nil {
 		t.Fatal(err)
@@ -49,5 +49,20 @@ func TestClaudeBridge(t *testing.T) {
 	}
 	if !strings.Contains(week("2", "2100600000"), `"used_percentage":2,`) {
 		t.Fatal("a new window did not start again")
+	}
+
+	// Each account has limits of its own.
+	before = read()
+	const id = "a_0123456789abcdef"
+	limits := `{"rate_limits":{"seven_day":{"used_percentage":90,"resets_at":2100600000}}}`
+	if err := importUsage([]string{"claude"}, home, id, strings.NewReader(limits), &output); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".worky", "usage", "claude-"+id+".json"))
+	if err != nil || !strings.Contains(string(data), `"used_percentage":90`) || read() != before {
+		t.Fatalf("the limits of an account: %s, %v", data, err)
+	}
+	if importUsage([]string{"claude"}, home, "../x", strings.NewReader(limits), &output) == nil {
+		t.Fatal("an account can be any path")
 	}
 }

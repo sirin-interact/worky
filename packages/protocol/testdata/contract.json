@@ -1,6 +1,111 @@
 {
   "comment": "Written by go generate in daemon/internal/protocol. Do not edit.",
   "methods": {
+    "account.add": {
+      "params": {
+        "agent": {
+          "oneOf": [
+            "claude",
+            "codex"
+          ]
+        },
+        "name?": "string"
+      },
+      "result": {
+        "account": {
+          "agent": {
+            "oneOf": [
+              "claude",
+              "codex"
+            ]
+          },
+          "email": "string",
+          "id": "string",
+          "name": "string",
+          "organization": "string",
+          "own": "boolean",
+          "plan": "string",
+          "signIn": [
+            "string"
+          ],
+          "state": {
+            "oneOf": [
+              "signed_in",
+              "signed_out",
+              "unknown"
+            ]
+          }
+        }
+      }
+    },
+    "account.list": {
+      "params": {
+        "check?": "boolean"
+      },
+      "result": {
+        "accounts": [
+          {
+            "agent": {
+              "oneOf": [
+                "claude",
+                "codex"
+              ]
+            },
+            "email": "string",
+            "id": "string",
+            "name": "string",
+            "organization": "string",
+            "own": "boolean",
+            "plan": "string",
+            "signIn": [
+              "string"
+            ],
+            "state": {
+              "oneOf": [
+                "signed_in",
+                "signed_out",
+                "unknown"
+              ]
+            }
+          }
+        ],
+        "defaults": {
+          "map": "string"
+        },
+        "projects": {
+          "map": {
+            "map": "string"
+          }
+        }
+      }
+    },
+    "account.remove": {
+      "params": {
+        "accountId": "string",
+        "force?": "boolean"
+      },
+      "result": {}
+    },
+    "account.rename": {
+      "params": {
+        "accountId": "string",
+        "name": "string"
+      },
+      "result": {}
+    },
+    "account.setDefault": {
+      "params": {
+        "accountId?": "string",
+        "agent": {
+          "oneOf": [
+            "claude",
+            "codex"
+          ]
+        },
+        "projectId?": "string"
+      },
+      "result": {}
+    },
     "attempt.ask": {
       "params": {
         "attemptId": "string",
@@ -975,6 +1080,7 @@
     },
     "session.create": {
       "params": {
+        "account?": "string",
         "claudeStatusLine?": "boolean",
         "cols": "number",
         "command?": [
@@ -990,6 +1096,7 @@
       },
       "result": {
         "session": {
+          "account?": "string",
           "activity": {
             "oneOf": [
               "busy",
@@ -1049,6 +1156,7 @@
       "result": {
         "sessions": [
           {
+            "account?": "string",
             "activity": {
               "oneOf": [
                 "busy",
@@ -1113,6 +1221,7 @@
     },
     "session.restart": {
       "params": {
+        "account?": "string",
         "command?": [
           "string"
         ],
@@ -1120,6 +1229,7 @@
       },
       "result": {
         "session": {
+          "account?": "string",
           "activity": {
             "oneOf": [
               "busy",
@@ -1272,6 +1382,42 @@
     }
   },
   "events": {
+    "account.changed": {
+      "accounts": [
+        {
+          "agent": {
+            "oneOf": [
+              "claude",
+              "codex"
+            ]
+          },
+          "email": "string",
+          "id": "string",
+          "name": "string",
+          "organization": "string",
+          "own": "boolean",
+          "plan": "string",
+          "signIn": [
+            "string"
+          ],
+          "state": {
+            "oneOf": [
+              "signed_in",
+              "signed_out",
+              "unknown"
+            ]
+          }
+        }
+      ],
+      "defaults": {
+        "map": "string"
+      },
+      "projects": {
+        "map": {
+          "map": "string"
+        }
+      }
+    },
     "fs.changed": {
       "ended?": "boolean",
       "names?": [
@@ -1328,6 +1474,7 @@
     },
     "session.created": {
       "session": {
+        "account?": "string",
         "activity": {
           "oneOf": [
             "busy",
@@ -1383,6 +1530,7 @@
     },
     "session.updated": {
       "session": {
+        "account?": "string",
         "activity": {
           "oneOf": [
             "busy",

@@ -130,6 +130,8 @@ They are in `worky` in the user's config directory: `~/.config` on Linux,
 |---|---|
 | `token` | What a client has to show |
 | `projects.json` | The projects, and the titles of their worktrees |
+| `accounts.json` | The accounts of the agents, with their names and addresses but no login |
+| `accounts/` | A directory for each account, where its agent keeps the login |
 | `sessions.json` | Ordinary sessions with their commands, variables and titles |
 | `orchestration/runs.db` | Plans, decisions, verification results, event history and command receipts |
 | `network.json` | The network interfaces picked in the app |

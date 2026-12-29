@@ -158,8 +158,8 @@ func launchCommand(path string, args []string) (string, []string, error) {
 
 var usageSlot = make(chan struct{}, 1)
 
-// ReadCodex queries only on an explicit client request. The child speaks
-// JSON-RPC on stdio. No account, token or session payload is forwarded.
+// ReadCodex queries only on an explicit client request. No account, token or
+// session payload is forwarded.
 func ReadCodex(parent context.Context) (protocol.RateLimits, *protocol.Error) {
 	var empty protocol.RateLimits
 	select {
@@ -168,53 +168,57 @@ func ReadCodex(parent context.Context) (protocol.RateLimits, *protocol.Error) {
 	default:
 		return empty, protocol.Errorf(protocol.ErrBusy, "a Codex usage request is in progress")
 	}
-	path, err := exec.LookPath("codex")
-	if err != nil {
-		return empty, protocol.Errorf(protocol.ErrNotFound, "Codex CLI not found")
-	}
-	path, args, err := launchCommand(path, []string{"app-server"})
-	if err != nil {
-		return empty, protocol.Errorf(protocol.ErrSpawnFailed, "%v", err)
-	}
 	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, args...)
-	hideBackgroundWindow(cmd)
-	cmd.Dir, _ = os.UserHomeDir()
-	cmd.WaitDelay = 2 * time.Second
+	answer, err := askCodex(ctx, Login{}, `"method":"account/rateLimits/read"`)
+	if errors.Is(err, exec.ErrNotFound) {
+		return empty, protocol.Errorf(protocol.ErrNotFound, "Codex CLI not found")
+	}
+	limits, limitsErr := codexLimits(answer)
+	if err != nil || limitsErr != nil {
+		return empty, protocol.Errorf(protocol.ErrIO, "could not read Codex limits; verify the CLI version and sign-in")
+	}
+	return limits, nil
+}
+
+// askCodex has a Codex of its own answer one request. The child speaks
+// JSON-RPC on stdio.
+func askCodex(parent context.Context, login Login, request string) (json.RawMessage, error) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	cmd, err := agentProcess(ctx, login, "codex", "app-server")
+	if err != nil {
+		return nil, err
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return empty, protocol.Errorf(protocol.ErrIO, "cannot open CLI input")
+		return nil, err
 	}
 	defer in.Close()
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return empty, protocol.Errorf(protocol.ErrIO, "cannot open CLI output")
+		return nil, err
 	}
 	defer out.Close()
 	if err = cmd.Start(); err != nil {
-		return empty, protocol.Errorf(protocol.ErrSpawnFailed, "could not start Codex CLI")
+		return nil, err
 	}
 	// A wrapper might keep the pipe open after its child exits, so a context
 	// timeout has to close our end of the pipe as well.
 	stop := context.AfterFunc(ctx, func() { _ = out.Close() })
 	defer stop()
-	result, err := codexRPC(in, out)
+	result, err := codexRPC(in, out, request)
 	_ = in.Close()
 	_ = out.Close()
 	deadline := time.AfterFunc(1500*time.Millisecond, cancel)
 	_ = cmd.Wait()
 	deadline.Stop()
-	if err != nil {
-		return empty, protocol.Errorf(protocol.ErrIO, "could not read Codex limits; verify the CLI version and sign-in")
-	}
-	return result, nil
+	return result, err
 }
 
-func codexRPC(in io.Writer, out io.Reader) (protocol.RateLimits, error) {
-	var empty protocol.RateLimits
+func codexRPC(in io.Writer, out io.Reader, request string) (json.RawMessage, error) {
 	if _, err := fmt.Fprintln(in, `{"id":1,"method":"initialize","params":{"clientInfo":{"name":"worky","version":"0.2.0"}}}`); err != nil {
-		return empty, err
+		return nil, err
 	}
 	scanner := bufio.NewScanner(out)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
@@ -223,37 +227,46 @@ func codexRPC(in io.Writer, out io.Reader) (protocol.RateLimits, error) {
 		var msg struct {
 			ID     int             `json:"id"`
 			Error  json.RawMessage `json:"error"`
-			Result struct {
-				Limits protocol.RateLimits `json:"rateLimits"`
-			} `json:"result"`
+			Result json.RawMessage `json:"result"`
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
-			return empty, err
+			return nil, err
 		}
 		if len(msg.Error) > 0 && string(msg.Error) != "null" {
-			return empty, errors.New("Codex request failed")
+			return nil, errors.New("Codex request failed")
 		}
 		if msg.ID == 1 && !initialized {
-			if _, err := fmt.Fprintln(in, `{"method":"initialized"}
-{"id":2,"method":"account/rateLimits/read"}`); err != nil {
-				return empty, err
+			if _, err := fmt.Fprintf(in, "{\"method\":\"initialized\"}\n{\"id\":2,%s}\n", request); err != nil {
+				return nil, err
 			}
 			initialized = true
 		} else if msg.ID == 2 && initialized {
-			limits := msg.Result.Limits
-			for _, win := range []*protocol.RateWindow{limits.Primary, limits.Secondary} {
-				if win != nil && (win.UsedPercent == nil || *win.UsedPercent < 0 || *win.UsedPercent > 100) {
-					return empty, errors.New("invalid window")
-				}
-			}
-			if limits.Primary == nil && limits.Secondary == nil {
-				return empty, errors.New("no limits")
-			}
-			return limits, nil
+			return msg.Result, nil
 		}
 	}
 	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return nil, io.ErrUnexpectedEOF
+}
+
+// codexLimits takes only the two windows out of Codex's answer.
+func codexLimits(answer json.RawMessage) (protocol.RateLimits, error) {
+	var empty protocol.RateLimits
+	var result struct {
+		Limits protocol.RateLimits `json:"rateLimits"`
+	}
+	if err := json.Unmarshal(answer, &result); err != nil {
 		return empty, err
 	}
-	return empty, io.ErrUnexpectedEOF
+	limits := result.Limits
+	for _, win := range []*protocol.RateWindow{limits.Primary, limits.Secondary} {
+		if win != nil && (win.UsedPercent == nil || *win.UsedPercent < 0 || *win.UsedPercent > 100) {
+			return empty, errors.New("invalid window")
+		}
+	}
+	if limits.Primary == nil && limits.Secondary == nil {
+		return empty, errors.New("no limits")
+	}
+	return limits, nil
 }

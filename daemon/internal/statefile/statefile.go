@@ -54,6 +54,11 @@ func Write(path string, v any) error {
 	if err != nil {
 		return err
 	}
+	return Replace(path, data)
+}
+
+// Replace does the same with data that is not JSON, or has been made already.
+func Replace(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -80,6 +85,9 @@ func Write(path string, v any) error {
 	}
 	return err
 }
+
+// Rename moves a file or a directory.
+func Rename(from, to string) error { return patiently(func() error { return os.Rename(from, to) }) }
 
 // Remove deletes the file at path.
 func Remove(path string) error { return patiently(func() error { return os.Remove(path) }) }

@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sirin-interact/worky/daemon/internal/account"
 	"github.com/sirin-interact/worky/daemon/internal/auth"
 	"github.com/sirin-interact/worky/daemon/internal/lockfile"
 	"github.com/sirin-interact/worky/daemon/internal/logfile"
@@ -89,7 +90,7 @@ var commands = map[string]func(args []string) error{
 		if err != nil {
 			return err
 		}
-		return importUsage(args, home, os.Stdin, os.Stdout)
+		return importUsage(args, home, account.Of(os.Getenv("CLAUDE_CONFIG_DIR")), os.Stdin, os.Stdout)
 	},
 	"version": func([]string) error { fmt.Println(buildVersion()); return nil },
 	"help":    func([]string) error { help(os.Stdout); return nil },
@@ -330,6 +331,7 @@ func run(ctx context.Context, o *options) error {
 	defer func() { _ = statefile.Remove(runFile) }()
 	// Before anything is run, git included. A client that connects meanwhile
 	// waits.
+	account.ForgetInherited()
 	environment := userenv.New()
 	environment.Update()
 	watcher, err := watch.New()
@@ -352,6 +354,13 @@ func run(ctx context.Context, o *options) error {
 	if executable, err := os.Executable(); err == nil {
 		sessions.SetReporting("http://"+localAddr(ln.Addr())+"/v1/report/", executable)
 	}
+	accounts, err := account.Open(account.Options{
+		File: filepath.Join(dir, "accounts.json"), Dir: filepath.Join(dir, "accounts"), Projects: projects,
+	})
+	if err != nil {
+		return fmt.Errorf("load accounts: %w", err)
+	}
+	defer accounts.Close()
 	runs, err := orchestration.Open(dir, projects, sessions, o.runSlots)
 	if err != nil {
 		return fmt.Errorf("open run store: %w", err)
@@ -376,6 +385,7 @@ func run(ctx context.Context, o *options) error {
 	srv := &http.Server{
 		Handler: server.New(server.Options{
 			Runs:           runs,
+			Accounts:       accounts,
 			Token:          token,
 			Version:        version,
 			Sessions:       sessions,

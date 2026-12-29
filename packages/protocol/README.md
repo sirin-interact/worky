@@ -2,7 +2,7 @@
 
 Protocol version 1. It covers the connection, sessions, the terminal stream,
 projects, worktrees, files, search, git and optional
-[orchestration](#orchestrationv1).
+[orchestration](#orchestrationv1) and [accounts](#accounts).
 
 The TypeScript types are in `src/`. The Go types are in
 `daemon/internal/protocol`. They are written by hand, so change both together.
@@ -303,6 +303,9 @@ for 30 seconds: it was interrupted, or has died. `stateAt` is when it last said 
 A client should go by `state` where there is one and by `activity` otherwise.
 See Reports.
 
+`account` is the id of the account that the session's agent runs with. It is
+left out for a program that has none. See Accounts.
+
 `worktree` is the `path` of the worktree that `cwd` is in, character for
 character as that worktree's entry in its project has it. It is `null` when
 `cwd` is in no worktree of a project. See Projects.
@@ -310,9 +313,9 @@ character as that worktree's entry in its project has it. It is `null` when
 | Method | Params | Result |
 |---|---|---|
 | `session.list` | none | `{ sessions }` |
-| `session.create` | `{ cwd, cols, rows, command?, task?, env?, name?, claudeStatusLine? }` | `{ session }` |
+| `session.create` | `{ cwd, cols, rows, command?, task?, env?, name?, account?, claudeStatusLine? }` | `{ session }` |
 | `session.rename` | `{ sessionId, name }` | `{}` |
-| `session.restart` | `{ sessionId, command? }` | `{ session }` |
+| `session.restart` | `{ sessionId, command?, account? }` | `{ session }` |
 | `session.close` | `{ sessionId }` | `{}` |
 
 - `session.create` without `command` runs the user's default shell. `cwd` is
@@ -929,6 +932,89 @@ out something, after a client changed files or ran a git command, and every 15
 seconds otherwise. So a change made by another program can take that long to be
 reported. A client should watch only what it shows, and end the watch when its
 window is not in use.
+
+## Accounts
+
+An agent can be signed in to several accounts at a time, and every session can
+use another one. A daemon that offers this has the methods below in the
+`capabilities` of `hello`. The agents with accounts are `claude`, which is
+Claude Code, and `codex`.
+
+```json
+{
+  "id": "a_5f0c2b1e9d3a4871",
+  "agent": "claude",
+  "name": "Work",
+  "own": false,
+  "state": "signed_in",
+  "email": "someone@example.com",
+  "organization": "Example",
+  "plan": "max",
+  "signIn": ["claude", "auth", "login"]
+}
+```
+
+`own` is set for the login the agent has outside Worky too. It is always in the
+list, its id is the name of the agent, and it can be neither renamed nor
+removed. `state` is `signed_in`, `signed_out`, or `unknown` until the agent has
+been asked and when it gave no answer. `email`, `organization` and `plan` are
+what the agent says, each `""` when it does not. After a login has ended they
+stay, to tell whose it was.
+
+| Method | Params | Result |
+|---|---|---|
+| `account.list` | `{ check? }` | `{ accounts, defaults, projects }` |
+| `account.add` | `{ agent, name? }` | `{ account }` |
+| `account.rename` | `{ accountId, name }` | `{}` |
+| `account.remove` | `{ accountId, force? }` | `{}` |
+| `account.setDefault` | `{ agent, accountId?, projectId? }` | `{}` |
+
+- `account.list` answers with what is known. The agents are asked about the
+  accounts they have not been asked about since the daemon started, or about all
+  with `check`. That runs them for a moment each. What they say comes with
+  `account.changed`, which has the same data as this result and is sent to every
+  client after any change.
+- `account.add` makes an account that nobody is signed in to. To sign in, start
+  a session with `signIn` as its `command` and the id as its `account`, and show
+  it: the agent does the rest with its user, in the terminal and the browser.
+  The daemon asks the agent again when that session ends.
+- `account.remove` signs out and forgets the account and its settings. It is
+  `in_use` while a session has it as its `account`. It is `not_empty` when only
+  this account has something that the user may want to keep, such as instructions
+  written for it. The message says where that is, and `force` removes it as well.
+  Defaults that name the account are dropped.
+- `account.setDefault` says which account a session gets that names none, in one
+  project or, without `projectId`, everywhere. Without `accountId` the default
+  is dropped. `defaults` has the ones for everywhere, by agent, and `projects`
+  has those of projects, by the project's id and then by agent.
+
+The account of a session is the one in `account` of `session.create`, else the
+default of the project that `cwd` is in, else the default for everywhere, else
+the agent's own login. An id that is not an account of the agent is an
+`invalid_request`, and `not_found` when there is no such account. The session
+keeps its account when it is restarted, also when a default has changed since.
+`session.restart` takes another one in `account`. A session whose account is
+gone does not start again without that: it never falls back to another login.
+Workers of a run get the default of their project.
+
+A program that is no agent, such as a shell, is given the defaults of both
+agents, so that an agent started by hand uses them too. Its session has no
+`account` unless one was named. When `session.restart` runs another program in
+`command`, the account is chosen anew.
+
+What the daemon does for this is run the agent with a directory of its own for
+the account, in `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Only the login and the
+agent's own records are separate. Conversations, skills, commands and the like
+are links to the user's own directory, and one that is made in the account is
+there as well. Settings are copies, with what they hold for MCP servers. They
+follow the user's own except for what was changed in the account, and leave out
+what says how to sign in. The daemon does not look at the agents' logins.
+
+Codex goes on with a conversation only in the account that began it.
+
+Variables that would win over the account's login, such as `ANTHROPIC_API_KEY`,
+are not passed on to an agent, or to any program whose session names an account.
+In a shell without one they stay, and win.
 
 ## Optional desktop methods
 
