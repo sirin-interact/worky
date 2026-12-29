@@ -7,7 +7,7 @@ import type { Launcher } from "../lib/agents.ts";
 import { t } from "../lib/i18n.ts";
 import { detected, offered } from "../lib/launch.ts";
 import { agentTarget, configure, launcherCommand, openSettings, overrides, setShowsUsage, showsUsage } from "../lib/preferences.ts";
-import { now, readPrograms, report, say, supports, type Host } from "../lib/store.ts";
+import { now, readPrograms, report, say, sleepAfter, supports, type Host } from "../lib/store.ts";
 import { canIntegrateClaude, remaining } from "../lib/usage.ts";
 import { HINT, providers, readings, refreshUsage } from "../lib/usageFeed.ts";
 import { ago } from "../lib/util.ts";
@@ -58,6 +58,9 @@ function Agent({ launcher, host }: { launcher: Launcher; host: Host }) {
         : rows.length ? rows.map((r) => `${r.label} ${r.percent}% · ${t("resets in", "초기화까지")} ${remaining(r, now.value)}`).join(", ") + (feed?.at ? " · " + ago(new Date(feed.at).toISOString(), now.value) : "")
         : !fits ? t("Only with the claude program itself", "claude 실행 파일에서만 됨") : linked && known ? HINT[known]?.() : undefined}>
         <Switch label={t(`Show ${launcher.label}'s usage`, `${launcher.label} 사용량 표시`)} value={linked} disabled={!possible} onChange={link} /></Row>}
+      {provider === "claude" && host.info?.sleepAfter !== undefined && <Row title={t("Sleep after 30 idle minutes", "30분 쉬면 재우기")}>
+        <Switch label={t("Put an idle Claude Code to sleep", "쉬는 Claude Code 재우기")} title={t("Gives its memory back. It wakes with its conversation when you open it.", "메모리를 돌려줍니다. 탭을 열면 하던 대화로 깨어납니다.")}
+          value={host.info.sleepAfter > 0} onChange={(on) => void sleepAfter(id, on ? 30 : 0)} /></Row>}
       {provider === "claude" && host.info?.claudeStatusLine && linked && <Row title={t("Status line for other sessions", "다른 세션에 쓸 상태 표시줄 명령")}><Copy text={host.info.claudeStatusLine} label={t("Copy", "복사")} /></Row>}
     </div>}
   </div>;

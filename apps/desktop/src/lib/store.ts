@@ -250,6 +250,10 @@ export async function readPrograms(hostId: string): Promise<void> {
   if (client === clients.get(hostId) && JSON.stringify(info) !== JSON.stringify(hostOf(hostId)?.info)) patchHost(hostId, { info });
 }
 
+/** Sets how many minutes an agent rests before it is put to sleep, or 0 for never. */
+export const sleepAfter = (hostId: string, minutes: number): Promise<void> =>
+  clientOf(hostId).request("session.sleepAfter", { minutes }).then(() => readPrograms(hostId)).catch(report);
+
 // Agents get installed while the app is open, often in one of its own
 // terminals. Several reasons to look again within a second count as one.
 const looking = new Map<string, number>();
@@ -841,12 +845,12 @@ function dropTab(ws: Workspace, id: string, remove: () => void): void {
 
 /** Runs an ended session again, in the tab it already has. An agent goes on
  * with its conversation, unless there was nothing said in it. */
-export function restartSession(hostId: string, sessionId: string, resume = false): void {
+export async function restartSession(hostId: string, sessionId: string, resume = false): Promise<void> {
   const start = (more = {}) => clientOf(hostId).request("session.restart", { sessionId, ...more });
-  start(resume ? { resume } : {}).catch((error) => {
+  await start(resume ? { resume } : {}).catch((error) => {
     if (!resume || error.code !== "not_found" || !String(error.message).includes("not saved")) throw error;
     return start();
-  }).catch(report);
+  });
 }
 
 /** Opens the next workspace whose agent waits for an answer. */

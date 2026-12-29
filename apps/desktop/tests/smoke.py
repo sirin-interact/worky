@@ -737,6 +737,53 @@ def samples(folder):
     shutil.copy(DESKTOP / "src/fonts/worky-mono.woff2", folder / "face.woff2")
 
 
+def check_waking(browser, binary, origin, root, env):
+    """An agent that was put to sleep goes on when its tab is opened."""
+    talk = "0a1b2c3d-0000-4000-8000-0000000051ee"
+    (root / "agent-fixtures" / "claude-talks").touch()
+    folder = root / ".claude" / "projects" / "fixture"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / (talk + ".jsonl")).write_text("what we said before\n", encoding="utf-8")
+    work = root / "asleep"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(work)], env=env, check=True)
+    subprocess.run(["git", "-C", str(work), "commit", "-q", "--allow-empty", "-m", "Start"], env=env, check=True)
+    config = root / "asleep-daemon"
+    config.mkdir()
+    then = "2026-01-01T00:00:00Z"
+    (config / "projects.json").write_text(json.dumps({"projects": [
+        {"id": "p_asleep", "name": "asleep", "path": str(work)}]}), encoding="utf-8")
+    (config / "sessions.json").write_text(json.dumps({"sessions": [{
+        "id": "s_asleep", "name": "claude", "cwd": str(work), "command": ["claude"], "cols": 80, "rows": 24,
+        "createdAt": then, "activityAt": then, "title": "Sleep on it", "offset": 0, "statusLine": True,
+        "conversation": talk, "asleep": True}]}), encoding="utf-8")
+    with daemon(binary, origin, config, env) as (addr, token):
+        page = browser.new_context(locale="ko-KR").new_page()
+        page.set_default_timeout(45000)
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(exc.stack or exc))
+        heard = listen(page)
+        page.goto(origin + "/?" + urlencode({"daemon": f"ws://{addr}/v1/ws", "token": token}))
+        row = page.locator(".side").get_by_text("Sleep on it").first
+        row.wait_for(timeout=15000)
+        page.wait_for_timeout(1000)
+        assert b"ready" not in heard, "it woke with nobody looking at it"
+        row.click()
+        # Its tab is the only one. The name changes once it is awake.
+        expect(page.locator(".group.main .tab.front")).to_have_count(1)
+        for _ in range(100):
+            if b"what we said before" in heard:
+                break
+            expect(page.get_by_text("세션 종료됨")).to_have_count(0)
+            page.wait_for_timeout(100)
+        assert b"what we said before" in heard, "it does not wake"
+        expect(page.get_by_role("button", name="이어서 실행")).to_have_count(0)
+        if shots := os.environ.get("WORKY_SHOTS"):
+            page.wait_for_timeout(2500)
+            page.screenshot(path=str(Path(shots) / "awake.png"))
+        assert not errors, errors
+    print("An agent that slept went on when its tab was opened")
+
+
 def main():
     if not (DESKTOP / "dist" / "index.html").is_file():
         raise SystemExit("Build the frontend first.")
@@ -781,6 +828,12 @@ def main():
                     print("Page errors:", errors)
                     raise
                 assert not errors, errors
+            finally:
+                browser.close()
+        with frontend() as origin, sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=browser_exe)
+            try:
+                check_waking(browser, binary, origin, root, env)
             finally:
                 browser.close()
 

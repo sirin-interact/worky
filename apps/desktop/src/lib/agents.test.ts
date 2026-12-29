@@ -89,6 +89,9 @@ test("what an agent says about itself goes before what its output suggests", () 
   assert.equal(statusOf(session({ state: "waiting", stateAt, activity: "busy" }), after), "wait");
   assert.equal(statusOf(session({ state: "done", stateAt, activity: "busy" }), before), "done");
   assert.equal(statusOf(session({ state: "done", stateAt }), after), "idle");
+  const asleep = { status: "exited", asleep: true, state: "done", stateAt } as const;
+  assert.equal(statusOf(session({ ...asleep, activityAt: "2026-11-26T09:00:00Z" }), before), "done");
+  assert.equal(statusOf(session({ ...asleep, activityAt: "2026-11-26T23:00:00Z" }), after), "idle");
   // Also when the user started it by hand in a shell.
   const byHand = session({ command: ["bash"], name: "bash", title: "✳ 로그인 고치기", state: "waiting", stateAt });
   assert.equal(statusOf(byHand, after), "wait");

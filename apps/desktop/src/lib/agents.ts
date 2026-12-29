@@ -122,7 +122,8 @@ export function labelOf(session: Session): string {
 export function statusOf(session: Session, seenAt: number): Status {
   const shell = isShell(session);
   if (session.status === "exited") {
-    return !shell && Date.parse(session.activityAt) > seenAt ? "done" : "idle";
+    // One that sleeps still says when it was done.
+    return !shell && Date.parse(session.stateAt ?? session.activityAt) > seenAt ? "done" : "idle";
   }
   if (session.question) return "wait";
   if (session.state === "working") return "run";

@@ -173,6 +173,15 @@ or when they are removed.
 Shells retain their usual editing shortcuts. When a terminal is focused, only
 the ones for the panels, the terminal below and the next task work.
 
+### Sleeping agents
+
+A Claude Code that has had nothing to do for 30 minutes is ended to give its
+memory back. Its tab stays as it was, and opening the tab starts it again with
+the same conversation. It is left alone while its tab is open, a command or a
+subagent still runs in the background, something is scheduled, there is text
+that was not sent, or a command such as `/model` changed a setting that a new
+start would not have. The switch is under Claude Code in **Settings → Agents**.
+
 ### Accounts
 
 Claude Code and Codex can be signed in to several accounts at a time.
