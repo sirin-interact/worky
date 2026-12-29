@@ -40,7 +40,12 @@ func candidates(ctx context.Context, root string) (list []string, cut bool, err 
 	if list, err := project.ListFiles(root); err == nil {
 		return list, false, nil
 	}
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	// A walk does not go through a link, and root may be one.
+	top := root
+	if target, err := filepath.EvalSymlinks(root); err == nil {
+		top = target
+	}
+	err = filepath.WalkDir(top, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // unreadable, skip it
 		}
@@ -48,6 +53,9 @@ func candidates(ctx context.Context, root string) (list []string, cut bool, err 
 			return ctx.Err()
 		}
 		if d.IsDir() {
+			if path == top {
+				return nil // what was asked for, whatever it is called
+			}
 			switch d.Name() {
 			case ".git", "node_modules", "target", "dist", ".venv":
 				return filepath.SkipDir
@@ -58,7 +66,7 @@ func candidates(ctx context.Context, root string) (list []string, cut bool, err 
 			cut = true
 			return filepath.SkipAll
 		}
-		if rel, err := filepath.Rel(root, path); err == nil {
+		if rel, err := filepath.Rel(top, path); err == nil {
 			list = append(list, filepath.ToSlash(rel))
 		}
 		return nil

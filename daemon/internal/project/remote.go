@@ -205,9 +205,12 @@ func Sync(ctx context.Context, p protocol.GitSyncParams) (protocol.GitSyncResult
 		}
 		return result, nil
 	}
-	refspec := "refs/heads/*:" + prefix + "*"
+	// The plus is what a remote has by default: a branch that was rewritten
+	// there is followed. Without it one rewrite would fail every later fetch.
+	// Only what says where the remote is moves, never a branch of the user's.
+	refspec := "+refs/heads/*:" + prefix + "*"
 	if p.Action == protocol.SyncPull {
-		refspec = "refs/heads/" + p.Target + ":" + prefix + p.Target
+		refspec = "+refs/heads/" + p.Target + ":" + prefix + p.Target
 	}
 	if execute("fetch", "--no-recurse-submodules", "--no-prune", "--no-tags", "--refmap=", "--", p.Remote, refspec) != nil {
 		return result, syncFailure("Git fetch failed")

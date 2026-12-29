@@ -106,7 +106,9 @@ func checkout(dir string) (repo bool, branch string) {
 		return false, ""
 	}
 	branch, _ = strings.CutPrefix(head, "ref: refs/heads/")
-	if branch == head {
+	// With reftable the file only stands in for a HEAD, and names a branch
+	// that cannot be. Which one is checked out is not in a file to read.
+	if branch == head || branch == ".invalid" {
 		return true, ""
 	}
 	return true, branch

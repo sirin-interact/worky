@@ -77,6 +77,9 @@ type project struct {
 	worktrees []protocol.Worktree
 	roots     []root
 	placed    []root // the roots when the repository could last be read
+	// The worktrees git lists whose directory was not there at the last
+	// reading.
+	missing []string
 
 	// refreshMu is held while the worktrees are read again.
 	refreshMu sync.Mutex
@@ -564,6 +567,12 @@ func (m *Manager) refresh(p *project) {
 			roots = append(roots, root{path: wt.Path, info: info})
 		}
 	}
+	var missing []string
+	for _, path := range l.known {
+		if !slices.ContainsFunc(l.worktrees, func(wt protocol.Worktree) bool { return wt.Path == path }) {
+			missing = append(missing, path)
+		}
+	}
 
 	m.mu.Lock()
 	changed := !slices.EqualFunc(p.worktrees, l.worktrees, func(a, b protocol.Worktree) bool {
@@ -572,7 +581,7 @@ func (m *Manager) refresh(p *project) {
 	})
 	p.worktrees, p.roots = l.worktrees, roots
 	if p.readable {
-		p.placed = roots
+		p.placed, p.missing = roots, missing
 	}
 	if p.readable && dropTitles(p.titles, l.known) {
 		m.saveLocked()
@@ -615,8 +624,9 @@ func (m *Manager) checkLoop(every time.Duration) {
 		m.mu.Lock()
 		projects := slices.Clone(m.projects)
 		roots := make([][]root, len(projects))
+		missing := make([][]string, len(projects))
 		for i, p := range projects {
-			roots[i] = p.roots
+			roots[i], missing[i] = p.roots, p.missing
 		}
 		m.mu.Unlock()
 
@@ -626,21 +636,27 @@ func (m *Manager) checkLoop(every time.Duration) {
 			if p.checking.CompareAndSwap(false, true) {
 				go func() {
 					defer p.checking.Store(false)
-					guard.Do("reading worktrees", func() { m.check(p, roots[i], tick%retryEvery == 0) })
+					guard.Do("reading worktrees", func() { m.check(p, roots[i], missing[i], tick%retryEvery == 0) })
 				}()
 			}
 		}
 	}
 }
 
-// check reads a repository again if one of roots, its worktrees, is gone, or
-// if it could not be read and retry is set.
-func (m *Manager) check(p *project, roots []root, retry bool) {
+// check reads a repository again if one of roots, its worktrees, is gone, if
+// one of missing is back, as with a drive that was put in again, or if it
+// could not be read and retry is set.
+func (m *Manager) check(p *project, roots []root, missing []string, retry bool) {
 	p.refreshMu.Lock()
 	stale := !p.readable && retry
 	p.refreshMu.Unlock()
 	for _, r := range roots {
 		if info, err := os.Stat(r.path); err != nil || !os.SameFile(info, r.info) {
+			stale = true
+		}
+	}
+	for _, path := range missing {
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
 			stale = true
 		}
 	}
@@ -863,10 +879,11 @@ func (m *Manager) CreateWorktree(params protocol.WorktreeCreateParams) (protocol
 	}
 	// A worktree whose directory was deleted by hand is still on git's
 	// books, and git will not put the branch or the directory to use again
-	// until it is struck off.
-	if registeredButGone(p.path, target, branch) {
-		if _, err := git(queryLimit, p.path, "worktree", "prune"); err != nil {
-			slog.Warn("pruning worktrees", "project", p.path, "err", err)
+	// until it is struck off. Only the one in the way goes: another that is
+	// missing may be on a drive that is not there at the moment.
+	for _, gone := range registeredButGone(p.path, target, branch) {
+		if _, err := git(queryLimit, p.path, "worktree", "remove", "--force", "--", gone); err != nil {
+			slog.Warn("striking a worktree off", "project", p.path, "worktree", gone, "err", err)
 		}
 	}
 
@@ -927,12 +944,12 @@ func free(path string) bool {
 	return err == nil && len(entries) == 0
 }
 
-// registeredButGone reports whether git still lists a worktree at target, or
-// one with branch checked out, whose directory no longer exists.
-func registeredButGone(repo, target, branch string) bool {
+// registeredButGone returns the worktrees git still lists at target, or with
+// branch checked out, whose directory no longer exists.
+func registeredButGone(repo, target, branch string) (gone []string) {
 	out, err := git(queryLimit, repo, "worktree", "list", "--porcelain")
 	if err != nil {
-		return false
+		return nil
 	}
 	all := parseWorktrees(out, func(string) bool { return true })
 	for _, wt := range all.worktrees {
@@ -941,10 +958,10 @@ func registeredButGone(repo, target, branch string) bool {
 		}
 		same := wt.Path == target || (runtime.GOOS == "windows" && strings.EqualFold(wt.Path, target))
 		if same || (wt.Branch != nil && *wt.Branch == branch) {
-			return true
+			gone = append(gone, wt.Path)
 		}
 	}
-	return false
+	return gone
 }
 
 // remoteBranch returns the one remote branch called branch, such as

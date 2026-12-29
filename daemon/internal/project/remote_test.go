@@ -166,3 +166,36 @@ func TestRemoteTargetChecks(t *testing.T) {
 		t.Fatal("unknown remote")
 	}
 }
+
+// A branch that was rewritten on the remote is followed, as git does by
+// itself, and does not fail every fetch from then on.
+func TestFetchAfterTheRemoteWasRewritten(t *testing.T) {
+	repo := newRepo(t, "app")
+	bare := tempDir(t)
+	run(t, bare, "init", "--bare")
+	if err := AddRemote(protocol.GitRemoteAddParams{Path: repo, Remote: "origin", Address: bare}); err != nil {
+		t.Fatal(err)
+	}
+	_, publish := syncPlan(t, repo, "push")
+	if _, err := Sync(t.Context(), publish); err != nil {
+		t.Fatal(err)
+	}
+	peer := tempDir(t)
+	run(t, peer, "clone", "--no-local", bare, ".")
+	commit(t, peer, "a", "first try")
+	run(t, peer, "push", "origin", "main")
+	_, fetch := syncPlan(t, repo, "fetch")
+	if _, err := Sync(t.Context(), fetch); err != nil {
+		t.Fatal(err)
+	}
+
+	run(t, peer, "commit", "--amend", "-m", "second try")
+	run(t, peer, "push", "--force", "origin", "main")
+	_, fetch = syncPlan(t, repo, "fetch")
+	if _, err := Sync(t.Context(), fetch); err != nil {
+		t.Fatalf("fetch after a rewrite: %v", err)
+	}
+	if run(t, repo, "rev-parse", "origin/main") != run(t, peer, "rev-parse", "HEAD") {
+		t.Error("the rewritten branch was not followed")
+	}
+}
