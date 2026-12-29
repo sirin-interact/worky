@@ -199,3 +199,33 @@ func TestListFiles(t *testing.T) {
 		t.Errorf("got %v, want %v", files, want)
 	}
 }
+
+// What git said about a directory holds only while the .git in it is the same.
+func TestRootIsAskedAgain(t *testing.T) {
+	outer := newRepo(t, "app")
+	inner := filepath.Join(outer, "inner")
+	root := func(path string) string {
+		t.Helper()
+		got, perr := Root(path)
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		return got
+	}
+	put(t, inner, "a.txt", "one\n")
+	if got := root(inner); got != outer {
+		t.Errorf("a directory of the repository has the root %q", got)
+	}
+	run(t, inner, "init")
+	for range 2 {
+		if got := root(inner); got != inner {
+			t.Errorf("a repository in it has the root %q", got)
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(inner, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if got := root(inner); got != outer {
+		t.Errorf("without its .git it has the root %q", got)
+	}
+}
