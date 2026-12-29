@@ -42,6 +42,8 @@ type stored struct {
 	Offset     uint64            `json:"offset"`
 	StatusLine bool              `json:"statusLine,omitempty"`
 	Account    string            `json:"account,omitempty"`
+	// Conversation is what the agent talked about, by its ID.
+	Conversation string `json:"conversation,omitempty"`
 }
 
 type storedFile struct {
@@ -78,7 +80,7 @@ func (m *Manager) restore(st stored) *Session {
 	s := &Session{
 		mgr:      m,
 		Log:      termlog.New(logOptions),
-		spec:     spec{cwd: st.Cwd, env: st.Env, statusLine: st.StatusLine, account: st.Account},
+		spec:     spec{cwd: st.Cwd, env: st.Env, statusLine: st.StatusLine, account: st.Account, conversation: st.Conversation},
 		task:     taskOf(st.Title),
 		ended:    make(chan struct{}),
 		reserved: st.Offset + offsetReserve,
@@ -96,6 +98,8 @@ func (m *Manager) restore(st stored) *Session {
 			Activity:   protocol.ActivityIdle,
 			ActivityAt: st.ActivityAt,
 			Account:    st.Account,
+
+			Conversation: st.Conversation,
 		},
 	}
 	if !st.Shell {
@@ -118,6 +122,7 @@ func (s *Session) stored() stored {
 		Cols: s.info.Cols, Rows: s.info.Rows, ExitCode: s.info.ExitCode,
 		CreatedAt: s.info.CreatedAt, Title: s.info.Title, ActivityAt: s.info.ActivityAt,
 		Offset: s.reserved, StatusLine: s.spec.statusLine, Account: s.spec.account,
+		Conversation: s.spec.conversation,
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -96,6 +97,43 @@ func TestReport(t *testing.T) {
 		}
 	}
 
+	text := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	for _, tt := range []struct{ hook, want string }{ // state, conversation, model, limited
+		{`{"hook_event_name":"SessionStart","source":"startup","session_id":"x"}`, "|x||"},
+		{`{"hook_event_name":"SessionStart","source":"fork","session_id":"y","model":"opus"}`, "||opus|"},
+		{`{"hook_event_name":"UserPromptSubmit","session_id":"y"}`, "working|y||"},
+		{`{"hook_event_name":"Notification","session_id":"y"}`, "waiting|||"},
+		{`{"hook_event_name":"Interrupt","session_id":"y"}`, "done|||"},
+		{`{"hook_event_name":"Stop","session_id":"y"}`, "done|||false"},
+		{`{"hook_event_name":"Stop","background_tasks":[]}`, "done|||false"},
+		{`{"hook_event_name":"Stop","background_tasks":[{"id":"1"}]}`, "working|||false"},
+		{`{"hook_event_name":"StopFailure","error":"rate_limit"}`, "done|||true"},
+		{`{"hook_event_name":"StopFailure","error":"server_error"}`, "done|||false"},
+		{`{"hook_event_name":"SessionStart","source":"fork"}`, ""},
+		{`{"hook_event_name":"SubagentStop","session_id":"y","model":"opus"}`, ""},
+		{`{`, ""},
+	} {
+		got = nil
+		if err := report([]string{"-hook"}, strings.NewReader(tt.hook)); err != nil {
+			t.Errorf("%s: %v", tt.hook, err)
+		}
+		sent := ""
+		for _, r := range got {
+			limited := ""
+			if r.Limited != nil {
+				limited = strconv.FormatBool(*r.Limited)
+			}
+			sent += text((*string)(r.State)) + "|" + text(r.Conversation) + "|" + text(r.Model) + "|" + limited
+		}
+		if sent != tt.want {
+			t.Errorf("%s: sent %q, want %q", tt.hook, sent, tt.want)
+		}
+	}
 	got = nil
 	if err := report([]string{"-model", "@model"}, strings.NewReader(`{"model":7}`)); err != nil || len(got) != 0 {
 		t.Errorf("a field that is no text: %v, %d reports", err, len(got))

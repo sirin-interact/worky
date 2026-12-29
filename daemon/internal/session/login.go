@@ -31,6 +31,9 @@ type Login struct {
 	Env     map[string]string
 	// Drop tells the variables that would win over the account.
 	Drop func(name string) bool
+	// SignedOut is set when nobody is signed in to the account, as far as is
+	// known.
+	SignedOut bool
 	// Done is called once the program is gone, or was not started.
 	Done func()
 }

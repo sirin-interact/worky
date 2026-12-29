@@ -29,8 +29,9 @@ const (
 	// PrintReport prints report:<URL>, with the URL it was given to report
 	// to, then behaves like Echo.
 	PrintReport = "print-report"
-	// PrintLogin prints login:<directory:key>, with the last part of Claude's
-	// directory and the key in its environment, then behaves like Echo.
+	// PrintLogin prints args:<its arguments> and login:<directory:key>, with
+	// the last part of Claude's directory and the key in its environment, then
+	// behaves like Echo.
 	PrintLogin = "print-login"
 	// AskCursor asks where the cursor is, then behaves like Echo.
 	AskCursor = "ask-cursor"
@@ -100,6 +101,7 @@ func RunHelper() {
 		fmt.Printf("report:<%s>\n", os.Getenv("WORKY_REPORT"))
 	}
 	if mode == PrintLogin {
+		fmt.Printf("args:<%s>\n", strings.Join(os.Args[1:], " "))
 		fmt.Printf("login:<%s:%s>\n", filepath.Base(os.Getenv("CLAUDE_CONFIG_DIR")), os.Getenv("ANTHROPIC_API_KEY"))
 	}
 	fmt.Println("ready")

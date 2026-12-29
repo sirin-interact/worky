@@ -306,6 +306,14 @@ See Reports.
 `account` is the id of the account that the session's agent runs with. It is
 left out for a program that has none. See Accounts.
 
+`conversation` is the id of the conversation that the session's Claude is in, and
+left out when it is not known. `session.restart` can go on with it once something
+has been said in it.
+
+`limited` is `true` when the last turn of the session's Claude ended because its
+provider would not take more. As a rule its account has reached a limit. It goes
+away when the next turn starts, and when the agent is started again.
+
 `worktree` is the `path` of the worktree that `cwd` is in, character for
 character as that worktree's entry in its project has it. It is `null` when
 `cwd` is in no worktree of a project. See Projects.
@@ -315,7 +323,7 @@ character as that worktree's entry in its project has it. It is `null` when
 | `session.list` | none | `{ sessions }` |
 | `session.create` | `{ cwd, cols, rows, command?, task?, env?, name?, account?, claudeStatusLine? }` | `{ session }` |
 | `session.rename` | `{ sessionId, name }` | `{}` |
-| `session.restart` | `{ sessionId, command?, account? }` | `{ session }` |
+| `session.restart` | `{ sessionId, command?, account?, resume? }` | `{ session }` |
 | `session.close` | `{ sessionId }` | `{}` |
 
 - `session.create` without `command` runs the user's default shell. `cwd` is
@@ -335,7 +343,10 @@ character as that worktree's entry in its project has it. It is `null` when
 - `session.restart` runs an exited session's command again, with the same
   directory and environment, or runs `command` in its place from then on. It
   is an `invalid_request` while the process is running. Clients stay attached:
-  their streams go on with a reset and then the new output.
+  their streams go on with a reset and then the new output. With `resume` the
+  agent goes on with the session's `conversation`, with the options it was
+  started with and without its prompt. That is `not_found` when the agent has the
+  conversation no more.
 - `session.close` ends the process if it is still running, ends every channel
   attached to the session, and deletes the session and its output. The process
   loses its terminal, as when a terminal's window is closed, and is killed
@@ -369,7 +380,7 @@ not tell. It sends a `POST` to the URL in the environment variable
 { "state": "waiting", "model": "claude-opus-5-6" }
 ```
 
-Either field may be left out and then stays as it was. The state `none` takes
+A field may be left out and then stays as it was. The state `none` takes
 back the state and the model, for a program that ends while its session goes
 on, such as an agent started from a shell. The answer is `204`,
 `400` for a malformed report, or `404` when the URL is not that of a running
@@ -384,9 +395,17 @@ offer. The variable `WORKYD` holds the path of the daemon's executable:
 "$WORKYD" report -state working -model @model
 ```
 
+The daemon has Claude Code report by itself, when Claude is the command of a
+session: which conversation it is in, whether it works, waits or is done, its
+model, and in `limited` that a limit ended its turn. For that it passes settings
+of its own to that one Claude, with hooks that run `workyd report -hook`. They
+come beside the user's own hooks and change none of the user's files. A Claude
+that is started with `--settings` and a file, with a single word such as `auth`
+or `mcp`, by another program or from a shell does not get them.
+
 `@model` takes the value from the field `model` of the JSON object on standard
-input. Nothing is sent for a field that is not there. For Claude Code, this in
-`settings.json` reports what it does and the model. `PostToolUse` is there to
+input. Nothing is sent for a field that is not there. For a Claude Code that does
+not report by itself, this in `settings.json` does. `PostToolUse` is there to
 go back to `working` once the user has allowed something. The test in front
 leaves sessions outside Worky alone:
 
@@ -968,6 +987,7 @@ stay, to tell whose it was.
 | `account.rename` | `{ accountId, name }` | `{}` |
 | `account.remove` | `{ accountId, force? }` | `{}` |
 | `account.setDefault` | `{ agent, accountId?, projectId? }` | `{}` |
+| `session.move` | `{ sessionId, account, force? }` | `{ session }` |
 
 - `account.list` answers with what is known. The agents are asked about the
   accounts they have not been asked about since the daemon started, or about all
@@ -987,6 +1007,23 @@ stay, to tell whose it was.
   project or, without `projectId`, everywhere. Without `accountId` the default
   is dropped. `defaults` has the ones for everywhere, by agent, and `projects`
   has those of projects, by the project's id and then by agent.
+
+- `session.move` has a session go on with its conversation in another account.
+  The daemon ends the Claude in it, the same way as `session.close` does, and
+  starts one that resumes the conversation with the options of the one before.
+  The session keeps its id, its name and its clients. Before the first message
+  there is nothing to resume, and Claude starts anew. Claude may ask in the
+  terminal whether to go on with the other account.
+
+  Without `force` it is `busy` while the agent works or waits for an answer, and
+  a `conflict` when text was typed and not sent, which would be lost. The daemon
+  tells that from the keys, so it can be mistaken.
+
+  It is an `invalid_request` when the conversation is not known, when nobody is
+  signed in to the account, when a prompt on the command line cannot be told from
+  the value of an option, and for Codex, which goes on with a conversation only
+  in the account that began it. It is `not_found` when the conversation is not
+  saved. In all these cases the Claude there is goes on.
 
 The account of a session is the one in `account` of `session.create`, else the
 default of the project that `cwd` is in, else the default for everywhere, else
@@ -1009,8 +1046,6 @@ are links to the user's own directory, and one that is made in the account is
 there as well. Settings are copies, with what they hold for MCP servers. They
 follow the user's own except for what was changed in the account, and leave out
 what says how to sign in. The daemon does not look at the agents' logins.
-
-Codex goes on with a conversation only in the account that began it.
 
 Variables that would win over the account's login, such as `ANTHROPIC_API_KEY`,
 are not passed on to an agent, or to any program whose session names an account.

@@ -8,12 +8,14 @@ const (
 	MethodAccountRename     = "account.rename"
 	MethodAccountRemove     = "account.remove"
 	MethodAccountSetDefault = "account.setDefault"
+	MethodSessionMove       = "session.move"
 
 	EventAccountChanged = "account.changed"
 )
 
 var AccountMethods = []string{
 	MethodAccountList, MethodAccountAdd, MethodAccountRename, MethodAccountRemove, MethodAccountSetDefault,
+	MethodSessionMove,
 }
 
 // Agent is a program that can be signed in to several accounts side by side.
@@ -94,4 +96,13 @@ type AccountSetDefaultParams struct {
 	AccountID string `json:"accountId,omitempty"`
 	// ProjectID is left out for the default of every project.
 	ProjectID string `json:"projectId,omitempty"`
+}
+
+type SessionMoveParams struct {
+	SessionID string `json:"sessionId"`
+	// Account is the ID of the account to go on with.
+	Account string `json:"account"`
+	// Force moves a session that works, waits for an answer, or has text that
+	// was not sent.
+	Force bool `json:"force,omitempty"`
 }

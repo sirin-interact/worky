@@ -606,7 +606,7 @@ func (m *Manager) Login(argv []string, id, cwd string) (session.Login, *protocol
 
 	login := session.Login{Env: make(map[string]string), Done: func() {}}
 	if main != nil {
-		login.Account = main.ID
+		login.Account, login.SignedOut = main.ID, m.signedOut(main)
 		// Nothing is taken from a shell that is for no account: a key in its
 		// environment may be there for other programs.
 		login.Drop = m.loginOf(main).Drop
@@ -660,6 +660,12 @@ func (m *Manager) choose(agent protocol.Agent, id, project string) (main *accoun
 		main.uses++
 	}
 	return main, using, nil
+}
+
+func (m *Manager) signedOut(a *account) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return a.State == protocol.AccountSignedOut
 }
 
 // release says that a session with an account is over.

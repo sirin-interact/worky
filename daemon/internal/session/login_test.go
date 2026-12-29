@@ -18,7 +18,9 @@ import (
 // logins gives out logins the way the accounts do.
 type logins struct {
 	mu    sync.Mutex
+	root  string // has the directories of the accounts
 	set   string // the default
+	out   string // one that nobody is signed in to
 	gone  bool
 	asked []string
 	uses  int
@@ -36,10 +38,11 @@ func (l *logins) Login(argv []string, account, _ string) (Login, *protocol.Error
 	}
 	l.uses++
 	return Login{
-		Account: account,
-		Env:     map[string]string{"CLAUDE_CONFIG_DIR": filepath.Join("accounts", account)},
-		Drop:    func(name string) bool { return strings.EqualFold(name, "ANTHROPIC_API_KEY") },
-		Done:    sync.OnceFunc(func() { l.mu.Lock(); l.uses--; l.mu.Unlock() }),
+		Account:   account,
+		Env:       map[string]string{"CLAUDE_CONFIG_DIR": filepath.Join(l.root, "accounts", account)},
+		Drop:      func(name string) bool { return strings.EqualFold(name, "ANTHROPIC_API_KEY") },
+		SignedOut: account != "" && account == l.out,
+		Done:      sync.OnceFunc(func() { l.mu.Lock(); l.uses--; l.mu.Unlock() }),
 	}, nil
 }
 

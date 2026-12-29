@@ -107,8 +107,9 @@ func inlineSettings(args []string) (settings map[string]any, rest []string, give
 // would garble, and Worky's status line when that is wanted. It never modifies
 // the user's Claude configuration. The session keeps the command as it was
 // given, so a restart gets a fresh file. config is the directory Claude is told
-// to use, or "".
-func claudeArguments(program string, args []string, cwd, config string, statusLine bool) ([]string, func(), error) {
+// to use, or "", and hook the command that hears what becomes of its
+// conversations, or "".
+func claudeArguments(program string, args []string, cwd, config string, statusLine bool, hook string) ([]string, func(), error) {
 	keep := func() {}
 	if !isClaude(program) {
 		if statusLine {
@@ -128,7 +129,12 @@ func claudeArguments(program string, args []string, cwd, config string, statusLi
 		line = userStatusLine(config)
 		statusLine = statusLine && !projectStatusLine(cwd)
 	}
-	if settings == nil && !statusLine {
+	if len(args) > 0 && isWord(args[0]) {
+		// It is a command such as auth, and some of them do not start with
+		// settings. A prompt of one word goes without the hooks as well.
+		hook = ""
+	}
+	if settings == nil && !statusLine && hook == "" {
 		return args, keep, nil
 	}
 	if settings == nil {
@@ -140,6 +146,9 @@ func claudeArguments(program string, args []string, cwd, config string, statusLi
 			return nil, nil, errors.New("cannot locate Worky usage command")
 		}
 		settings["statusLine"] = addUsage(line, claudeStatusLine(self))
+	}
+	if hook != "" {
+		addHooks(settings, hook)
 	}
 	f, err := os.CreateTemp("", "worky-claude-*.json")
 	if err != nil {

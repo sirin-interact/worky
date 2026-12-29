@@ -86,6 +86,10 @@ export interface Session {
   model: string;
   /** Id of the account the session's agent runs with. */
   account?: string;
+  /** Id of the conversation the agent is in, when it can go on with it. */
+  conversation?: string;
+  /** The agent's last turn ended because its account had reached a limit. */
+  limited?: boolean;
 }
 
 /** Body of `POST /v1/report/<key>`. What is left out stays as it was. */
@@ -93,6 +97,10 @@ export interface Report {
   /** "none" takes back the state and the model. */
   state?: SessionState | "none";
   model?: string;
+  /** Id of the conversation the agent is in. */
+  conversation?: string;
+  /** Whether the last turn ended because the account had reached a limit. */
+  limited?: boolean;
 }
 
 /** A network interface other machines could reach the daemon over. */
@@ -355,6 +363,8 @@ export interface SessionRestartParams {
   command?: string[];
   /** Id of the account to use from now on. Omit to keep the one there is. */
   account?: string;
+  /** Goes on with the session's `conversation`. */
+  resume?: boolean;
 }
 
 export interface TerminalAttachParams {

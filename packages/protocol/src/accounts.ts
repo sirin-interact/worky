@@ -1,6 +1,8 @@
 // The logins of the agents. See ../README.md for the meaning of each message.
 // The Go side is daemon/internal/protocol/accounts.go. Change both together.
 
+import type { Session } from "./messages.ts";
+
 type Empty = Record<string, never>;
 
 /** The programs that can be signed in to several accounts side by side. */
@@ -37,4 +39,5 @@ export interface AccountMethods {
   "account.rename": { params: { accountId: string; name: string }; result: Empty };
   "account.remove": { params: { accountId: string; force?: boolean }; result: Empty };
   "account.setDefault": { params: { agent: Agent; accountId?: string; projectId?: string }; result: Empty };
+  "session.move": { params: { sessionId: string; account: string; force?: boolean }; result: { session: Session } };
 }

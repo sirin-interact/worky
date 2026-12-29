@@ -26,6 +26,12 @@ func (m *Manager) Report(key string, r protocol.Report) *protocol.Error {
 			return protocolError(protocol.ErrInvalidRequest, "no such state: %q", *r.State)
 		}
 	}
+	talk := ""
+	if r.Conversation != nil {
+		if talk = *r.Conversation; !isConversation(talk) {
+			return protocolError(protocol.ErrInvalidRequest, "no such conversation: %q", talk)
+		}
+	}
 	for _, s := range m.all() {
 		s.mu.Lock()
 		if !auth.Equal(key, s.spec.key) || s.closed || s.info.Status != protocol.StatusRunning {
@@ -51,7 +57,30 @@ func (m *Manager) Report(key string, r protocol.Report) *protocol.Error {
 				changed = true
 			}
 		}
+		// One that was started from a shell does not come back with the session.
+		moved := talk != "" && talk != s.spec.conversation && isClaude(s.info.Command[0])
+		if moved {
+			s.typing.spoken = false
+			s.spec.conversation, s.info.Conversation = talk, talk
+			changed = true
+		}
+		if talk != "" && r.State != nil && *r.State == protocol.StateWorking {
+			s.typing.sent()
+		}
+		limited := s.info.Limited
+		if r.Limited != nil {
+			limited = *r.Limited
+		} else if r.State != nil && *r.State == protocol.StateWorking {
+			limited = false
+		}
+		if limited != s.info.Limited {
+			s.info.Limited = limited
+			changed = true
+		}
 		s.mu.Unlock()
+		if moved {
+			m.saveSoon()
+		}
 		if changed {
 			m.emitUpdated(s)
 		}

@@ -356,6 +356,10 @@ type spec struct {
 	// account is the ID of the account that the program has, or "" for the
 	// one set for cwd. See Accounts.
 	account string
+	// conversation is the ID of what the agent talks about, and resume has it
+	// go on with that. See move.go.
+	conversation string
+	resume       bool
 }
 
 // Create starts a process in a new PTY.
@@ -444,6 +448,7 @@ func (m *Manager) create(p protocol.SessionCreateParams, id string, owner *proto
 	}
 	s.mu.Lock()
 	s.begin(run, argv)
+	s.typing.spoken = p.Task != nil
 	s.mu.Unlock()
 
 	// Held from before the session is listed, so its created event comes
@@ -480,7 +485,11 @@ func (m *Manager) Restart(p protocol.SessionRestartParams) (*Session, *protocol.
 	}
 	s.restartMu.Lock()
 	defer s.restartMu.Unlock()
+	return m.restart(s, p)
+}
 
+// restart does the work of Restart. The caller holds s.restartMu.
+func (m *Manager) restart(s *Session, p protocol.SessionRestartParams) (*Session, *protocol.Error) {
 	s.mu.Lock()
 	if s.info.Managed != nil {
 		s.mu.Unlock()
@@ -490,6 +499,11 @@ func (m *Manager) Restart(p protocol.SessionRestartParams) (*Session, *protocol.
 	s.mu.Unlock()
 	if status != protocol.StatusExited {
 		return nil, protocolError(protocol.ErrInvalidRequest, "the session is still running")
+	}
+	if sp.resume = p.Resume; !p.Resume {
+		sp.conversation = ""
+	} else if sp.conversation == "" || len(p.Command) > 0 {
+		return nil, protocolError(protocol.ErrInvalidRequest, "there is no conversation to go on with")
 	}
 	if len(p.Command) > 0 {
 		if len(sp.command) == 0 || AgentOf(p.Command[0]) != AgentOf(sp.command[0]) {
@@ -536,30 +550,16 @@ func (m *Manager) Restart(p protocol.SessionRestartParams) (*Session, *protocol.
 // launch starts a process in a new PTY. argv is the public command. A direct
 // task belongs only to this launch and is never replayed on restart.
 func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (run *process, argv []string, perr *protocol.Error) {
-	if info, err := os.Stat(sp.cwd); err != nil || !info.IsDir() {
-		return nil, nil, protocolError(protocol.ErrInvalidRequest, "cwd %q is not a directory", sp.cwd)
-	}
 	m.mu.Lock()
-	env, hold := m.env, m.hold
+	hold := m.hold
 	m.mu.Unlock()
-	if env != nil {
-		env.Touch()
-	}
 	argv = sp.command
 	if len(argv) == 0 {
 		argv = defaultShell()
 	}
-	program, args, perr := agentCommand(argv, task)
+	path, program, args, perr := m.find(argv, sp.cwd, task)
 	if perr != nil {
 		return nil, nil, perr
-	}
-	path, err := exec.LookPath(commandPath(program[0], sp.cwd))
-	if errors.Is(err, exec.ErrNotFound) && env != nil {
-		env.Update()
-		path, err = exec.LookPath(commandPath(program[0], sp.cwd))
-	}
-	if err != nil {
-		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
 	}
 
 	// Where a script is the program, only the command says whose it is.
@@ -571,7 +571,18 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 	if perr != nil {
 		return nil, nil, perr
 	}
-	args, remove, err := claudeArguments(name, args, sp.cwd, login.Env[envClaudeConfig], sp.statusLine)
+	if sp.resume {
+		if !conversationIn(claudeHome(login), sp.conversation) {
+			login.Done()
+			return nil, nil, protocolError(protocol.ErrNotFound, "%s", noConversation)
+		}
+		var err error
+		if args, err = resumeArguments(args, sp.conversation); err != nil {
+			login.Done()
+			return nil, nil, protocolError(protocol.ErrInvalidRequest, "%v", err)
+		}
+	}
+	args, remove, err := claudeArguments(name, args, sp.cwd, login.Env[envClaudeConfig], sp.statusLine, m.hookCommand(name, managed))
 	if err != nil {
 		login.Done()
 		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
@@ -609,6 +620,7 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 		hold:   hold,
 		exited: make(chan struct{}),
 		done:   make(chan struct{}),
+		told:   make(chan struct{}),
 	}
 	run.ctx, run.cancel = context.WithCancel(context.Background())
 	// Reading begins before there is something to read, and goes on whatever
@@ -625,6 +637,34 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
 	}
 	return run, argv, nil
+}
+
+// find returns the path of a command's program, the program as it is started
+// and its arguments. It also makes sure of the directory to start in.
+func (m *Manager) find(argv []string, cwd string, task *string) (path string, program, args []string, perr *protocol.Error) {
+	fail := func(perr *protocol.Error) (string, []string, []string, *protocol.Error) { return "", nil, nil, perr }
+	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
+		return fail(protocolError(protocol.ErrInvalidRequest, "cwd %q is not a directory", cwd))
+	}
+	m.mu.Lock()
+	env := m.env
+	m.mu.Unlock()
+	if env != nil {
+		env.Touch()
+	}
+	program, args, perr = agentCommand(argv, task)
+	if perr != nil {
+		return fail(perr)
+	}
+	path, err := exec.LookPath(commandPath(program[0], cwd))
+	if errors.Is(err, exec.ErrNotFound) && env != nil {
+		env.Update()
+		path, err = exec.LookPath(commandPath(program[0], cwd))
+	}
+	if err != nil {
+		return fail(protocolError(protocol.ErrSpawnFailed, "%v", err))
+	}
+	return path, program, args, nil
 }
 
 // reportEnv returns the variables that let a program report about the session
@@ -727,6 +767,7 @@ type process struct {
 	account string        // what it runs with, see Accounts
 	exited  chan struct{} // closed when the process is gone
 	done    chan struct{} // closed when its output is logged as well
+	told    chan struct{} // closed when the session says so too
 	endOnce sync.Once     // cancellation can race daemon shutdown
 
 	// held is set when the terminal was still in use after the process was
@@ -786,6 +827,8 @@ type Session struct {
 
 	task string // what the title last said the program works on
 
+	typing typing // see Typed
+
 	// reserved is an offset the log has not reached. See store.go.
 	reserved uint64
 }
@@ -794,6 +837,8 @@ type Session struct {
 func (s *Session) begin(run *process, argv []string) {
 	s.run = run
 	s.info.Command, s.info.Account = argv, run.account
+	s.info.Conversation, s.info.Limited = s.spec.conversation, false
+	s.typing = typing{}
 	s.info.Status, s.info.ExitCode = protocol.StatusRunning, nil
 	s.info.State, s.info.StateAt, s.info.Model = nil, nil, ""
 	s.info.Title = ""
@@ -1118,6 +1163,7 @@ func (r *process) closePty() {
 }
 
 func (s *Session) waitLoop(run *process, readDone <-chan struct{}) {
+	defer close(run.told)
 	_ = xpty.WaitProcess(run.ctx, run.cmd)
 	close(run.exited)
 	// The process had its own copy of the slave end. Without ours, reading
