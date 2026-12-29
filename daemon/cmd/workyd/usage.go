@@ -13,19 +13,7 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/account"
 )
 
-// Status lines may carry transcripts and private paths. Decode only the
-// fields we display, never persist the full input or print it on failure.
-type limit struct {
-	Used  *float64 `json:"used_percentage"`
-	Reset int64    `json:"resets_at,omitempty"`
-}
-type snapshot struct {
-	Limits struct {
-		Five *limit `json:"five_hour,omitempty"`
-		Week *limit `json:"seven_day,omitempty"`
-	} `json:"rate_limits"`
-	Updated int64 `json:"updatedAt"`
-}
+type limit = account.Limit
 
 // newer returns what is known of a window when a session says now and another
 // one said before. A session only knows what it was told with its last answer,
@@ -44,13 +32,20 @@ func newer(before, now *limit) *limit {
 	return now
 }
 
+func same(a, b *limit) bool {
+	if a == nil || b == nil || a.Used == nil || b.Used == nil {
+		return a == b
+	}
+	return *a.Used == *b.Used && a.Reset == b.Reset
+}
+
 // importUsage keeps the limits of the account Claude runs with. id is "" for
 // the user's own.
 func importUsage(args []string, home, id string, in io.Reader, out io.Writer) error {
 	if len(args) != 1 || args[0] != "claude" {
 		return errors.New("use workyd usage claude with status-line JSON on stdin")
 	}
-	var input snapshot
+	var input account.Snapshot
 	const maxInput = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(in, maxInput+1))
 	if err != nil || len(data) > maxInput || json.Unmarshal(data, &input) != nil {
@@ -72,12 +67,16 @@ func importUsage(args []string, home, id string, in io.Reader, out io.Writer) er
 		return err
 	}
 	dir := filepath.Dir(path)
-	var before snapshot
+	var before account.Snapshot
 	data, err = os.ReadFile(path)
 	known := err == nil && json.Unmarshal(data, &before) == nil
 	if known {
 		input.Limits.Five = newer(before.Limits.Five, input.Limits.Five)
 		input.Limits.Week = newer(before.Limits.Week, input.Limits.Week)
+		if same(before.Limits.Five, input.Limits.Five) && same(before.Limits.Week, input.Limits.Week) {
+			// A status line is drawn again without anything new to say.
+			input.Updated = before.Updated
+		}
 	}
 	if len(labels) == 0 {
 		// Before its first answer a session knows nothing.

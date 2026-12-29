@@ -8,12 +8,15 @@ const (
 	MethodAccountRename     = "account.rename"
 	MethodAccountRemove     = "account.remove"
 	MethodAccountSetDefault = "account.setDefault"
+	MethodAccountUsage      = "account.usage"
+	MethodSessionMove       = "session.move"
 
 	EventAccountChanged = "account.changed"
 )
 
 var AccountMethods = []string{
 	MethodAccountList, MethodAccountAdd, MethodAccountRename, MethodAccountRemove, MethodAccountSetDefault,
+	MethodAccountUsage, MethodSessionMove,
 }
 
 // Agent is a program that can be signed in to several accounts side by side.
@@ -77,6 +80,17 @@ type AccountResult struct {
 	Account Account `json:"account"`
 }
 
+type AccountIDParams struct {
+	AccountID string `json:"accountId"`
+}
+
+// AccountUsage says how much of its limits an account has used.
+type AccountUsage struct {
+	RateLimits
+	// At is when that was so, or nil when nothing is known. RFC 3339, UTC.
+	At *string `json:"at"`
+}
+
 type AccountRenameParams struct {
 	AccountID string `json:"accountId"`
 	Name      string `json:"name"`
@@ -94,4 +108,13 @@ type AccountSetDefaultParams struct {
 	AccountID string `json:"accountId,omitempty"`
 	// ProjectID is left out for the default of every project.
 	ProjectID string `json:"projectId,omitempty"`
+}
+
+type SessionMoveParams struct {
+	SessionID string `json:"sessionId"`
+	// Account is the ID of the account to go on with.
+	Account string `json:"account"`
+	// Force moves a session that works, waits for an answer, or has text that
+	// was not sent.
+	Force bool `json:"force,omitempty"`
 }

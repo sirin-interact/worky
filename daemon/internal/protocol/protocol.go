@@ -217,13 +217,21 @@ type Session struct {
 	// Account is the account that the session's agent runs with, or "" when
 	// its program is no agent that has them.
 	Account string `json:"account,omitempty"`
+	// Conversation is the ID of the conversation the session's agent is in, or
+	// "" when it has not said or cannot go on with one.
+	Conversation string `json:"conversation,omitempty"`
+	// Limited is set when the agent's last turn ended because its account had
+	// reached a limit.
+	Limited bool `json:"limited,omitempty"`
 }
 
 // Report is the body of POST /v1/report/<key>, by which a session's program
 // says something about itself. What is left out stays as it was.
 type Report struct {
-	State *State  `json:"state,omitempty"`
-	Model *string `json:"model,omitempty"`
+	State        *State  `json:"state,omitempty"`
+	Model        *string `json:"model,omitempty"`
+	Conversation *string `json:"conversation,omitempty"`
+	Limited      *bool   `json:"limited,omitempty"`
 }
 
 // Program names a client or a daemon build.
@@ -308,6 +316,8 @@ type SessionRestartParams struct {
 	// Account is the ID of the account to use from now on, or "" to keep the
 	// one there is.
 	Account string `json:"account,omitempty"`
+	// Resume goes on with the session's conversation.
+	Resume bool `json:"resume,omitempty"`
 }
 
 // SessionIDParams is the params of session.close and the data of

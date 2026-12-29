@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -49,6 +50,19 @@ func TestClaudeBridge(t *testing.T) {
 	}
 	if !strings.Contains(week("2", "2100600000"), `"used_percentage":2,`) {
 		t.Fatal("a new window did not start again")
+	}
+
+	// The time is that of the numbers, not of the last look at them.
+	old := regexp.MustCompile(`"updatedAt":\d+`).ReplaceAllString(read(), `"updatedAt":1000`)
+	path := filepath.Join(home, ".worky", "usage", "claude.json")
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(week("2", "2100600000"), `"updatedAt":1000`+"}") {
+		t.Fatalf("old numbers look new: %s", read())
+	}
+	if strings.Contains(week("3", "2100600000"), `"updatedAt":1000`+"}") {
+		t.Fatal("new numbers look old")
 	}
 
 	// Each account has limits of its own.

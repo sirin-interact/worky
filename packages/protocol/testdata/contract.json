@@ -106,6 +106,34 @@
       },
       "result": {}
     },
+    "account.usage": {
+      "params": {
+        "accountId": "string"
+      },
+      "result": {
+        "at": {
+          "nullable": "string"
+        },
+        "primary": {
+          "nullable": {
+            "resetsAt?": "number",
+            "usedPercent": {
+              "nullable": "number"
+            },
+            "windowDurationMins?": "number"
+          }
+        },
+        "secondary": {
+          "nullable": {
+            "resetsAt?": "number",
+            "usedPercent": {
+              "nullable": "number"
+            },
+            "windowDurationMins?": "number"
+          }
+        }
+      }
+    },
     "attempt.ask": {
       "params": {
         "attemptId": "string",
@@ -1200,12 +1228,14 @@
           "command": [
             "string"
           ],
+          "conversation?": "string",
           "createdAt": "string",
           "cwd": "string",
           "exitCode": {
             "nullable": "number"
           },
           "id": "string",
+          "limited?": "boolean",
           "managed?": {
             "attemptId": "string",
             "runId": "string",
@@ -1265,12 +1295,14 @@
             "command": [
               "string"
             ],
+            "conversation?": "string",
             "createdAt": "string",
             "cwd": "string",
             "exitCode": {
               "nullable": "number"
             },
             "id": "string",
+            "limited?": "boolean",
             "managed?": {
               "attemptId": "string",
               "runId": "string",
@@ -1314,19 +1346,10 @@
         ]
       }
     },
-    "session.rename": {
+    "session.move": {
       "params": {
-        "name": "string",
-        "sessionId": "string"
-      },
-      "result": {}
-    },
-    "session.restart": {
-      "params": {
-        "account?": "string",
-        "command?": [
-          "string"
-        ],
+        "account": "string",
+        "force?": "boolean",
         "sessionId": "string"
       },
       "result": {
@@ -1343,12 +1366,89 @@
           "command": [
             "string"
           ],
+          "conversation?": "string",
           "createdAt": "string",
           "cwd": "string",
           "exitCode": {
             "nullable": "number"
           },
           "id": "string",
+          "limited?": "boolean",
+          "managed?": {
+            "attemptId": "string",
+            "runId": "string",
+            "taskId": "string",
+            "verifier": "boolean"
+          },
+          "model": "string",
+          "name": "string",
+          "rows": "number",
+          "sizeOwner": {
+            "nullable": "string"
+          },
+          "state": {
+            "nullable": {
+              "oneOf": [
+                "done",
+                "waiting",
+                "working"
+              ]
+            }
+          },
+          "stateAt": {
+            "nullable": "string"
+          },
+          "status": {
+            "oneOf": [
+              "exited",
+              "running"
+            ]
+          },
+          "title": "string",
+          "worktree": {
+            "nullable": "string"
+          }
+        }
+      }
+    },
+    "session.rename": {
+      "params": {
+        "name": "string",
+        "sessionId": "string"
+      },
+      "result": {}
+    },
+    "session.restart": {
+      "params": {
+        "account?": "string",
+        "command?": [
+          "string"
+        ],
+        "resume?": "boolean",
+        "sessionId": "string"
+      },
+      "result": {
+        "session": {
+          "account?": "string",
+          "activity": {
+            "oneOf": [
+              "busy",
+              "idle"
+            ]
+          },
+          "activityAt": "string",
+          "cols": "number",
+          "command": [
+            "string"
+          ],
+          "conversation?": "string",
+          "createdAt": "string",
+          "cwd": "string",
+          "exitCode": {
+            "nullable": "number"
+          },
+          "id": "string",
+          "limited?": "boolean",
           "managed?": {
             "attemptId": "string",
             "runId": "string",
@@ -1593,12 +1693,14 @@
         "command": [
           "string"
         ],
+        "conversation?": "string",
         "createdAt": "string",
         "cwd": "string",
         "exitCode": {
           "nullable": "number"
         },
         "id": "string",
+        "limited?": "boolean",
         "managed?": {
           "attemptId": "string",
           "runId": "string",
@@ -1654,12 +1756,14 @@
         "command": [
           "string"
         ],
+        "conversation?": "string",
         "createdAt": "string",
         "cwd": "string",
         "exitCode": {
           "nullable": "number"
         },
         "id": "string",
+        "limited?": "boolean",
         "managed?": {
           "attemptId": "string",
           "runId": "string",
@@ -1736,6 +1840,8 @@
       "message": "string"
     },
     "Report": {
+      "conversation?": "string",
+      "limited?": "boolean",
       "model?": "string",
       "state?": {
         "oneOf": [

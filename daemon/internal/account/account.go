@@ -15,7 +15,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"os"
@@ -56,6 +55,7 @@ type Options struct {
 	// Ask and SignOut stand in for the agents in tests.
 	Ask     func(ctx context.Context, agent protocol.Agent, login session.Login) (session.Identity, error)
 	SignOut func(ctx context.Context, agent protocol.Agent, login session.Login) error
+	Limits  func(ctx context.Context, login session.Login) (protocol.RateLimits, *protocol.Error)
 }
 
 // Manager owns the accounts.
@@ -113,6 +113,9 @@ func Open(o Options) (*Manager, error) {
 	}
 	if o.SignOut == nil {
 		o.SignOut = session.SignOut
+	}
+	if o.Limits == nil {
+		o.Limits = session.ReadCodexAs
 	}
 	saved, err := statefile.Load[stored](o.File)
 	if err != nil {
@@ -606,7 +609,7 @@ func (m *Manager) Login(argv []string, id, cwd string) (session.Login, *protocol
 
 	login := session.Login{Env: make(map[string]string), Done: func() {}}
 	if main != nil {
-		login.Account = main.ID
+		login.Account, login.SignedOut = main.ID, m.signedOut(main)
 		// Nothing is taken from a shell that is for no account: a key in its
 		// environment may be there for other programs.
 		login.Drop = m.loginOf(main).Drop
@@ -662,6 +665,12 @@ func (m *Manager) choose(agent protocol.Agent, id, project string) (main *accoun
 	return main, using, nil
 }
 
+func (m *Manager) signedOut(a *account) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return a.State == protocol.AccountSignedOut
+}
+
 // release says that a session with an account is over.
 func (m *Manager) release(a *account, signing bool) {
 	m.mu.Lock()
@@ -688,18 +697,4 @@ func (m *Manager) loginOf(a *account) session.Login {
 		login.Drop = codexPrivate
 	}
 	return login
-}
-
-// UsageFile returns where the usage limits are kept that Claude told its status
-// line: those of an account, or of the user's own when id is "". home is the
-// user's home directory.
-func UsageFile(home, id string) (string, error) {
-	name := "claude.json"
-	if id != "" {
-		if !validID(id) {
-			return "", fmt.Errorf("no account %q", id)
-		}
-		name = "claude-" + id + ".json"
-	}
-	return filepath.Join(home, ".worky", "usage", name), nil
 }

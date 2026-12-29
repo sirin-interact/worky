@@ -293,6 +293,7 @@ func (c *conn) handleFrame(data []byte) bool {
 			if owner := ch.sess.Info().Managed; owner != nil && owner.Verifier {
 				return true
 			}
+			ch.sess.Typed(frame.Payload)
 		}
 		ch.sess.Input(frame.Payload)
 	}
