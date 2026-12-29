@@ -2,7 +2,7 @@
 
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
-import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { useLayoutEffect, useRef } from "preact/hooks";
 
 import { Icon } from "./Icons.tsx";
 
@@ -67,7 +67,9 @@ export function MenuLayer() {
   const menu = open.value;
   const box = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  // Together with what is seen: a key pressed right after the menu is there
+  // is for the menu, and one pressed right after it is gone is not.
+  useLayoutEffect(() => {
     if (!menu) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" || event.key === "Tab") {
