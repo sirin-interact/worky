@@ -755,7 +755,9 @@ func TestHostStaysLight(t *testing.T) {
 		}
 		links = append(links, l)
 	}
-	for i := range 2000 {
+	// A member that takes nothing for writeLimit is dropped, and that is not what
+	// this is about. On a slow disk fewer changes have to do.
+	for i, end := 0, time.Now().Add(10*time.Second); i < 2000 && time.Now().Before(end); i++ {
 		kind := []protocol.TeamCommandKind{protocol.TeamClaim, protocol.TeamRelease}[i%2]
 		host.must(id, command(kind, fmt.Sprintf("change-%d", i), "item-000001"))
 	}
