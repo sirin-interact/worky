@@ -62,7 +62,10 @@
 /* ---- Documents ---- */
 .md { padding: 40px 40px 0; }
 .md-body { width: 100%; max-width: 700px; margin: 0 auto; padding-bottom: 80px; color: var(--soft); font-size: 15.5px; line-height: 27px; word-break: keep-all; overflow-wrap: anywhere; user-select: text; cursor: auto; }
-.md-body > :first-child { margin-top: 0 !important; }
+.md-body > :first-child, .md-body > div:first-child > :first-child { margin-top: 0 !important; }
+.md-body[contenteditable="true"] { outline: none; cursor: text; caret-color: var(--text); }
+.md-body [contenteditable="false"] { cursor: auto; }
+.md-body .task-item input:not(:disabled) { cursor: pointer; }
 .md-body :is(h1, h2, h3, h4, h5, h6) { margin: 34px 0 12px; color: var(--text); font-weight: 500; letter-spacing: -0.015em; }
 .md-body h1 { font-size: 30px; line-height: 40px; letter-spacing: -0.025em; }
 .md-body h2 { font-size: 20px; line-height: 30px; }

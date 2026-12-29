@@ -52,7 +52,12 @@ whatever runs in it.
 5. Files that are more than their text have a preview: Markdown, SVG, HTML,
    CSV and TSV, JSON, Jupyter notebooks, pictures, PDF, video, sound and
    fonts. The icons under the file switch between preview, source and both
-   side by side. Pages are shown without running their scripts.
+   side by side. Pages are shown without running their scripts. A Markdown
+   preview can be written in: what is typed goes into the file's text, and
+   the parts of the text that were not touched stay as they were. Ctrl+B and
+   Ctrl+I make text bold and italic there, and `#`, `-`, `1.` or `>` followed
+   by a space at the start of a line begins a heading, a list or a quote.
+   HTML in the text is shown and not written in.
 6. **Changes** on the right lists what Git says is different. A click opens
    the review, which goes through the files one by one: stage, discard or
    open. F7 and Shift+F7 move between them. Discarding asks first and cannot

@@ -335,6 +335,28 @@ def check(page, root, env, remote):
     # The page brought its style, and its script did not run.
     assert frame.locator("h1").evaluate("el => getComputedStyle(el).color") == "rgb(1, 2, 3)"
     assert not page.evaluate("window.ran")
+    # What is written on a Markdown page goes into its text, and the rest of the text stays as it was.
+    page.locator('.node[title="note.md"]').click()
+    page.locator(".md-body p").first.click()
+    page.keyboard.press("End")
+    page.keyboard.type(" and more")
+    page.locator(".md-body input[type=checkbox]").click()
+    page.locator(".tab.front .tab-close.dirty").wait_for()
+    page.keyboard.press("Control+s")
+    expect(page.locator(".tab-close.dirty")).to_have_count(0)
+    assert (checkout / "note.md").read_text(encoding="utf-8") == "# Note\n\nfirst line\nsecond and more\n\n* [x] box\n\nLast.\n"
+    click("나란히 보기")
+    page.locator(".md-body p").last.click()
+    page.keyboard.press("End")
+    page.keyboard.type(" Both.")
+    expect(page.locator(".cm-content")).to_contain_text("Last. Both.")
+    page.locator(".cm-content").click()
+    page.keyboard.press("Control+End")
+    page.keyboard.type("\n## From the source\n")
+    expect(page.locator(".md-body h2")).to_have_text("From the source")
+    page.keyboard.press("Control+s")
+    expect(page.locator(".tab-close.dirty")).to_have_count(0)
+    click("미리보기")
     print("Previews of documents, pictures, tables, data, notebooks, video, sound, fonts, PDF and pages passed")
 
     fixtures = root / "agent-fixtures"
@@ -619,6 +641,7 @@ def samples(folder):
     (folder / "dot.png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0))
                                      + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
     (folder / "shape.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></svg>', encoding="utf-8")
+    (folder / "note.md").write_text("# Note\n\nfirst line\nsecond\n\n* [ ] box\n\nLast.\n", encoding="utf-8", newline="\n")
     (folder / "cells.csv").write_text("이름,값\n" + '"a, b",1\n' * 3000, encoding="utf-8")
     (folder / "data.json").write_text('{"kind": "workspace", "items": [1, 2]}', encoding="utf-8")
     (folder / "page.css").write_text("h1 { color: rgb(1, 2, 3) }", encoding="utf-8")

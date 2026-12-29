@@ -38,6 +38,8 @@ interface Contents {
   saved: string;
   /** The editor's state, kept while the file's tab is not in front. */
   state: EditorState | null;
+  /** The text as it was changed before the file had an editor. */
+  draft?: string;
   crlf: boolean;
   bom: boolean;
   scroll?: { top: number; left: number };
@@ -198,7 +200,33 @@ export function savedText(key: string): string {
 /** The text as it is in the editor now. */
 export function currentText(key: string): string {
   const c = contents.get(key);
-  return c ? (c.state ? c.state.sliceDoc() : c.saved) : "";
+  return c ? (c.state ? c.state.sliceDoc() : c.draft ?? c.saved) : "";
+}
+
+/** The one place where two texts differ: where it begins, where it ends in the first, and what the second has there. */
+export function difference(old: string, text: string): { from: number; to: number; insert: string } {
+  const most = Math.min(old.length, text.length);
+  let from = 0;
+  while (from < most && old.charCodeAt(from) === text.charCodeAt(from)) from++;
+  let to = old.length;
+  let end = text.length;
+  while (to > from && end > from && old.charCodeAt(to - 1) === text.charCodeAt(end - 1)) { to--; end--; }
+  return { from, to, insert: text.slice(from, end) };
+}
+
+/** The editors on screen take a new text themselves, by document key. */
+export const writers = new Map<string, (text: string) => boolean>();
+
+/** Changes the text from outside its editor, as writing in the document view does. */
+export function editText(key: string, text: string): void {
+  const c = contents.get(key);
+  if (!c || text === currentText(key)) return;
+  if (writers.get(key)?.(text)) return;
+  if (c.state) return keepState(key, c.state.update({ changes: difference(c.state.sliceDoc(), text) }).state);
+  c.draft = text;
+  const dirty = text !== c.saved;
+  if (docs.value[key] && docs.value[key]!.dirty !== dirty) patch(key, { dirty });
+  if (dirty) scheduleSave(key);
 }
 
 export function rememberScroll(key: string, element: HTMLElement, preview = false): void {
@@ -223,6 +251,7 @@ export function keepState(key: string, state: EditorState): void {
   if (!c) return;
   const edited = c.state?.doc !== state.doc;
   c.state = state;
+  c.draft = undefined;
   const dirty = state.sliceDoc() !== c.saved;
   if (docs.value[key] && docs.value[key]!.dirty !== dirty) patch(key, { dirty });
   if (edited && dirty) scheduleSave(key);
