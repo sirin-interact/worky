@@ -122,6 +122,12 @@ The WebSocket request ID is only local to a connection.
   to the interactive program.
   `attempt.resolveUnknown` requires a `message` documenting termination.
   `task.retry` queues a failed task for a new, isolated attempt.
+- The `reason` of a worker that exits with an error ends with the last line it
+  printed. When that says that Claude Code or Codex ran into a usage limit,
+  the run lists the agent in `limited` and is in `attention`. Its other `ready`
+  tasks are held, across restarts too. Tasks of other agents and running ones
+  go on. Retrying a task of that agent removes it from `limited` and releases
+  the tasks held for it. The daemon never does that by itself.
 - `decision.resolve` adds `decisionId` and `choice`. Questions take free text.
   If no slot is available, the stored answer puts the task in `resume_ready`
   until both limits permit it to resume. A `resumed` event records the return

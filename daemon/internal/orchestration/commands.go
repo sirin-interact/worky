@@ -282,6 +282,8 @@ func taskAction(r *protocol.Run, t *protocol.RunTask, ev *protocol.RunEvent, p p
 			return u.From == t.ID || u.To == t.ID
 		})
 		t.Status, t.Reason = "ready", ""
+		// The tasks that were held for the same agent go on as well.
+		r.Limited = slices.DeleteFunc(slices.Clone(r.Limited), func(a protocol.Agent) bool { return a == agentOf(t) })
 	case protocol.MethodAttemptReport:
 		if !canReport(t) || head == "" || pendingQuestion(t) {
 			return conflict("task cannot accept a report")

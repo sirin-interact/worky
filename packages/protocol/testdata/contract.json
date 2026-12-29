@@ -979,6 +979,14 @@
         "createdAt": "string",
         "id": "string",
         "limit": "number",
+        "limited?": [
+          {
+            "oneOf": [
+              "claude",
+              "codex"
+            ]
+          }
+        ],
         "passed": "number",
         "projectId": "string",
         "projectPath": "string",

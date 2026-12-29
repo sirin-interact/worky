@@ -1,4 +1,6 @@
 // Optional orchestration.v1 extension. Keep in sync with internal/protocol/runs.go.
+import type { Agent } from "./accounts.ts";
+
 export interface ManagedSession {
   runId: string;
   taskId: string;
@@ -58,6 +60,8 @@ export interface Run extends RunSummary {
   tasks: RunTask[];
   warnings?: string[];
   updates?: WorkerUpdate[];
+  /** Agents that ran into a usage limit. Their queued tasks are held until one of them is retried. */
+  limited?: Agent[];
 }
 
 export interface WorkerUpdate {

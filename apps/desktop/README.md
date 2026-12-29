@@ -113,7 +113,9 @@ project and a CLI already configured to edit and commit in its worktree.
 Worky does not raise its permissions. No commit, edits outside the
 specified path or a failing check stop that result from being integrated.
 Open **Parallel tasks** for verification details, retries and the
-integration branch. Before the merge starts, **Add an independent edit**
+integration branch. If an agent runs into its usage limit, the edits it has
+not started are held. **Retry** on the failed one lets them go on too.
+Before the merge starts, **Add an independent edit**
 takes one more file and edit instruction with the same launcher settings,
 up to four edits in total. It uses the original base and includes the new
 result in the pending merge. The original workers and answers stay in place.

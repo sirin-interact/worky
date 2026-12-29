@@ -166,6 +166,11 @@ merges it compares the pinned commits directly. A task with `approval: true`
 also requires a decision with the verified commit as `artifactId` and
 `approve` or `reject` as the choice.
 
+When a worker runs into the usage limit of Claude Code or Codex, the daemon
+starts no more workers of that agent in the run. The reason of the failed task
+says what the agent printed, which may tell when the limit resets. Then use
+`task.retry` on it. The tasks that were held go on as well.
+
 After a crash, an interrupted attempt is marked `unknown`. Confirm its
 process has stopped before using `attempt.resolveUnknown` and `task.retry`.
 See the [protocol](https://github.com/sirin-interact/worky/blob/master/packages/protocol/README.md#orchestrationv1)

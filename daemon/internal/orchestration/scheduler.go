@@ -83,7 +83,7 @@ func nextReady(r *protocol.Run) int {
 	}
 	best := -1
 	for i, t := range r.Tasks {
-		if t.Status != "ready" && t.Status != "verify_ready" {
+		if t.Status != "ready" && t.Status != "verify_ready" || held(r, &t) {
 			continue
 		}
 		if r.Limit == 1 {
@@ -202,6 +202,7 @@ type result struct {
 	changes                []string
 	err                    error
 	unknown, mergeConflict bool
+	limited                protocol.Agent // the one that ran into its usage limit
 }
 
 func (m *Manager) finish(j *job, out result) {
@@ -235,6 +236,9 @@ func (m *Manager) finish(j *job, out result) {
 		t.Status, t.Reason = "conflict", clip(out.err.Error(), 1024)
 	case out.err != nil:
 		t.Status, t.Reason = "failed", clip(out.err.Error(), 1024)
+		if out.limited != "" && !slices.Contains(r.Limited, out.limited) {
+			r.Limited = append(slices.Clone(r.Limited), out.limited)
+		}
 	case j.verify:
 		if t.Approval {
 			t.Status = "awaiting_approval"

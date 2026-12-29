@@ -126,6 +126,9 @@ type Run struct {
 	Tasks       []RunTask      `json:"tasks"`
 	Warnings    []string       `json:"warnings,omitempty"`
 	Updates     []WorkerUpdate `json:"updates,omitempty"`
+	// Limited names the agents that ran into a usage limit. Their queued
+	// tasks are held until one of them is retried.
+	Limited []Agent `json:"limited,omitempty"`
 }
 
 type UpdateTopic string

@@ -293,6 +293,10 @@ func settle(r *protocol.Run) {
 		if t.Status == "running" && pendingQuestion(t) {
 			attention = true
 		}
+		if held(r, t) {
+			attention = true
+			continue
+		}
 		switch t.Status {
 		case "passed":
 			r.Passed++

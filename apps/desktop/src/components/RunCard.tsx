@@ -1,4 +1,4 @@
-import type { Run, RunTask, TaskStatus } from "@worky/protocol";
+import type { Run, RunTask } from "@worky/protocol";
 import { useRef, useState } from "preact/hooks";
 
 import { t } from "../lib/i18n.ts";
@@ -10,7 +10,8 @@ import { allWorkspaces, clientOf, dialog, select, supports, type Host } from "..
 import { messageFor } from "../lib/validation.ts";
 import { hostName } from "./Form.tsx";
 
-function phase(status: TaskStatus) {
+function phase({ status, command }: RunTask, limited: Run["limited"]) {
+  if (status === "ready" && limited?.some((agent) => agent === command?.[0])) return t("Held by the usage limit", "사용량 한도로 보류");
   switch (status) {
     case "passed": return t("Passed", "검증 통과");
     case "blocked": case "blocked_failed": return t("Waiting for earlier work", "선행 작업 대기");
@@ -82,7 +83,7 @@ export function RunCard({ host, run }: { host: Host; run: Run }) {
         <div><span class="grow cut" title={task.paths?.join(", ")}>{name}</span>
           {task.status === "failed" && a && <button type="button" class="btn line s" disabled={busy}
             onClick={() => void perform("task.retry", task)}>{t("Retry", "재시도")}</button>}
-          <span class={task.status}>{phase(task.status)}</span></div>
+          <span class={task.status}>{phase(task, run.limited)}</span></div>
         {task.reason && <p role="alert">{task.reason}</p>}
         {a?.summary && <p>{a.summary}</p>}
         {a && <details open={task.mode === "merge" && task.status === "passed"}>

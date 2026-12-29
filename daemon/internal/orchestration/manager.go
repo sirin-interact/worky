@@ -96,6 +96,9 @@ func (m *Manager) Busy() bool {
 	}
 	for _, r := range m.runs {
 		for _, t := range r.Tasks {
+			if held(r, &t) {
+				continue
+			}
 			switch t.Status {
 			case "ready", "verify_ready", "preparing", "launching", "running", "resume_ready", "reported", "collecting", "verifying", "stopping":
 				return true
