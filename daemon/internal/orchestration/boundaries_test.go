@@ -213,3 +213,99 @@ func TestMissingArtifactAndManualEditAfterReport(t *testing.T) {
 		t.Fatalf("accepted missing or stale artifacts: %s", encode(r))
 	}
 }
+
+// What asks for a worker may be ended before the answer comes, as by the time
+// limit of an agent's tool. Asking again takes up the question that stands, or
+// hears the answer that came meanwhile, and the user answers once.
+func TestWorkerAsksAgain(t *testing.T) {
+	m, p := fixture(t)
+	m.BindWorkerAPI(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 7433})
+	key := start(t, m, p)
+	j := m.claim()
+	env := map[string]string{}
+	ready, release := m.register(j, env)
+	token := env["WORKY_WORKER_TOKEN"]
+	if !m.change(j, "spawned", func(t *protocol.RunTask) { t.Status = "running" }) {
+		t.Fatal("spawn failed")
+	}
+	ready()
+
+	ask := func(ctx context.Context) chan string {
+		out := make(chan string, 1)
+		go func() {
+			v, e := m.Worker(ctx, token, protocol.WorkerRequest{Kind: "ask", Message: "which?"})
+			if e != nil {
+				v = "error: " + e.Message
+			}
+			out <- v
+		}()
+		return out
+	}
+	hear := func(c chan string) string {
+		t.Helper()
+		select {
+		case v := <-c:
+			return v
+		case <-time.After(10 * time.Second):
+			t.Fatal("missing answer")
+			return ""
+		}
+	}
+	asked := func() *protocol.Run {
+		t.Helper()
+		return until(t, m, key, func(r *protocol.Run) bool { return r.Tasks[0].Status == "waiting_input" })
+	}
+	answer := func(r *protocol.Run, choice string) {
+		t.Helper()
+		c := target(r, "left")
+		c.DecisionID, c.Choice = r.Tasks[0].Attempt.Decision.ID, choice
+		send(t, m, "decision.resolve", c)
+	}
+
+	// Cut off while the question stands. The decision stays the one it was.
+	ctx, cancel := context.WithCancel(t.Context())
+	cut := ask(ctx)
+	r := asked()
+	cancel()
+	if got := hear(cut); !strings.HasPrefix(got, "error: ") {
+		t.Fatalf("a caller that is gone heard %q", got)
+	}
+	again := ask(t.Context())
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		m.mu.Lock()
+		waiting := len(m.answers)
+		m.mu.Unlock()
+		if waiting == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the question was not taken up again")
+		}
+	}
+	answer(r, "this one")
+	if got := hear(again); got != "this one" {
+		t.Fatalf("asked again, heard %q", got)
+	}
+
+	// Cut off, and answered while nobody waits.
+	ctx, cancel = context.WithCancel(t.Context())
+	cut = ask(ctx)
+	r = asked()
+	cancel()
+	if got := hear(cut); !strings.HasPrefix(got, "error: ") {
+		t.Fatalf("a caller that is gone heard %q", got)
+	}
+	answer(r, "that one")
+	if got := hear(ask(t.Context())); got != "that one" {
+		t.Fatalf("asked after the answer, heard %q", got)
+	}
+
+	// Heard once: the same words are a new question after that.
+	fresh := ask(t.Context())
+	answer(asked(), "another")
+	if got := hear(fresh); got != "another" {
+		t.Fatalf("a new question heard %q", got)
+	}
+	release()
+	m.finish(j, result{err: context.Canceled})
+}

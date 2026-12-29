@@ -153,8 +153,11 @@ func (m *Manager) command(method, client string, p protocol.RunCommand, reply ch
 	}
 	// Install and complete waiters in commit order. A second question can
 	// replace the decision in the snapshot before the first caller wakes.
-	if method == protocol.MethodAttemptAsk && reply != nil {
-		m.answers[p.AttemptID] = reply
+	if method == protocol.MethodAttemptAsk {
+		delete(m.unheard, p.AttemptID) // the answer to another question
+		if reply != nil {
+			m.answers[p.AttemptID] = reply
+		}
 	}
 	if method == protocol.MethodDecisionResolve {
 		m.deliverAnswer(task(r, p.TaskID))

@@ -43,9 +43,11 @@ type Manager struct {
 	workerURL string
 	grants    map[string]*grant
 	answers   map[string]chan string // one waiting worker per attempt
-	subs      map[uint64]func(protocol.RunReceipt)
-	nextSub   uint64
-	fault     error
+	// The answers that came when no worker was waiting, by attempt.
+	unheard map[string]protocol.Decision
+	subs    map[uint64]func(protocol.RunReceipt)
+	nextSub uint64
+	fault   error
 }
 
 func Open(dir string, projects *project.Manager, sessions *session.Manager, capacity int) (*Manager, error) {

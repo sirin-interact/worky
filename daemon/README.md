@@ -100,6 +100,9 @@ The daemon runs up to two workers or verifiers at once by default.
 While it waits, independent tasks can use its slot. An answer received
 while the slot is busy is saved. Once capacity is available, the original
 worker continues. Only tasks that depend on that worker wait for its result.
+If the command is cut off before the answer, as by an agent's time limit for
+a tool, the worker runs it again with the same question. It takes up the
+question that stands, or reads the answer that came meanwhile.
 With `ask --async` the worker keeps its slot until it calls `wait` with an
 unanswered ID. It can consume an early answer without a scheduling round trip.
 

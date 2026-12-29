@@ -163,3 +163,22 @@ func TestHistoryPaging(t *testing.T) {
 		t.Fatal("future cursor accepted")
 	}
 }
+
+// A shell ends with the exit code of its last command. That says nothing about
+// the task a person did in it.
+func TestManualTaskEndsWithAnExitCode(t *testing.T) {
+	m, plan := fixture(t)
+	plan.Tasks[0].Mode = "manual"
+	plan.Tasks[0].Command = helper("fail")
+	plan.Tasks[0].Outputs = nil
+	m.Start()
+	key := start(t, m, plan)
+	r := until(t, m, key, func(r *protocol.Run) bool {
+		return r.Tasks[0].Status == "awaiting_report" || r.Tasks[0].Status == "failed"
+	})
+	if a := r.Tasks[0].Attempt; r.Tasks[0].Status != "awaiting_report" || a.ExitCode == nil || *a.ExitCode != 7 {
+		t.Fatalf("the exit code decided: %s", encode(r))
+	}
+	send(t, m, "attempt.report", target(r, "left"))
+	until(t, m, key, func(r *protocol.Run) bool { return r.Status == "succeeded" })
+}
