@@ -386,7 +386,10 @@ func (t *team) runLocked(c protocol.TeamCommand, by string) *protocol.Error {
 
 // tell sends a member what it does not have, until the connection ends.
 func (t *team) tell(g *guest) {
-	first := frame{Welcome: &welcome{Name: t.meta.Name, Repo: t.repo(), Routes: t.m.routes()}}
+	t.mu.Lock()
+	name, repo := t.meta.Name, t.meta.Repo
+	t.mu.Unlock()
+	first := frame{Welcome: &welcome{Name: name, Repo: repo, Routes: t.m.routes()}}
 	if g.write(first) != nil {
 		return
 	}

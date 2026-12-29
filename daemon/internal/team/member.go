@@ -1,6 +1,7 @@
 package team
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"math/rand/v2"
@@ -216,7 +217,8 @@ func brief(perr *protocol.Error) *protocol.Error {
 	if perr == nil {
 		return nil
 	}
-	return protocol.Errorf(protocol.ErrorCode(shorten(string(perr.Code), 40)), "%s", shorten(perr.Message, 300))
+	// Never without words: a command that waits counts as refused by them.
+	return protocol.Errorf(protocol.ErrorCode(shorten(string(perr.Code), 40)), "%s", cmp.Or(shorten(perr.Message, 300), "refused"))
 }
 
 // connected notes that the copy is complete and the host takes commands. It
