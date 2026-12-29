@@ -37,6 +37,9 @@ func TestWorkerEndpointRejectsUnscopedRequests(t *testing.T) {
 		{"second object", "127.0.0.1:5555", "", "Bearer token", body + body, http.StatusBadRequest},
 		{"oversize", "127.0.0.1:5555", "", "Bearer token", body + strings.Repeat(" ", 8192), http.StatusBadRequest},
 		{"target override", "127.0.0.1:5555", "", "Bearer token", `{"kind":"ask","attemptId":"other"}`, http.StatusBadRequest},
+		{"forwarded question", "127.0.0.1:5555", "", "Bearer token", `{"kind":"ask","to":"other","message":"secret"}`, http.StatusBadRequest},
+		{"forged sender", "127.0.0.1:5555", "", "Bearer token", `{"kind":"share","from":"main","to":"api"}`, http.StatusBadRequest},
+		{"other inbox", "127.0.0.1:5555", "", "Bearer token", `{"kind":"inbox","runId":"another"}`, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/v1/worker", strings.NewReader(tc.body))

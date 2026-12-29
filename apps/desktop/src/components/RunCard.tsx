@@ -40,7 +40,7 @@ export function RunCard({ host, run }: { host: Host; run: Run }) {
     run.tasks.some((t) => t.id === "join" && t.mode === "merge" && !t.attempt && ["blocked", "ready"].includes(t.status));
   const command = available ? agentCommand(host, agent, optionsFor(host, agent)) : undefined;
   const add = agent && command && canRequest(host, agent, command, !!overrides(host.config.id)[agent])
-    ? additionalEdit(run, command, line) : undefined;
+    ? additionalEdit(run, command, line, supports(host, "worker.inbox")) : undefined;
   const perform = async (action: "run.extend" | "run.cancel" | "run.start" | "run.release" | "task.retry", task?: RunTask) => {
     if (pending.current || (action === "run.extend" && !add)) return;
     pending.current = true;
@@ -94,6 +94,18 @@ export function RunCard({ host, run }: { host: Host; run: Run }) {
         </details>}
       </div>;
     })}
+    {!!run.updates?.length && <details class="add-edit worker-updates">
+      <summary>{t("Worker updates", "워커 간 공유")} · {run.updates.length}</summary>
+      {run.updates.map((u) => <p key={u.seq}>
+        <strong>{run.tasks.find((task) => task.id === u.from)?.name ?? u.from} → {run.tasks.find((task) => task.id === u.to)?.name ?? u.to}</strong>
+        {" · "}{({
+          sent: t("Sent", "전달됨"), fetched: t("Fetched", "조회됨"),
+          applied: t("Reported applied", "반영 보고"), skipped: t("Reported skipped", "제외 보고"),
+          expired: t("Expired without a report", "보고 없이 만료"),
+        })[u.state]}<br />
+        {u.message}
+      </p>)}
+    </details>}
     {command && <details class="add-edit">
       <summary>{t("Add an independent edit", "독립 작업 추가")}</summary>
       <p>{t("Edit another file from the same base with the same agent.", "기존 에이전트 설정으로 같은 기준 커밋에서 다른 파일을 수정합니다.")}</p>

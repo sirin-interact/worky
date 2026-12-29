@@ -49,7 +49,7 @@ for the complete JSON shapes.
 | --- | --- |
 | `run.subscribe` | Empty request and result. Enables coalesced `run.changed` hints with `{runId, seq}` on this connection. |
 | `run.list` | Optional `projectId` and `before` cursor. With `run.list.openOnly`, `openOnly: true` excludes released runs. Returns up to 50 summaries in `runs`, newest first by creation, and optional `next` for the next page. |
-| `run.get` | `runId` returns the whole plan, current tasks, attempts and committed `seq`. |
+| `run.get` | `runId` returns the whole plan, current tasks, attempts, optional worker `updates` and committed `seq`. |
 | `run.events` | `runId` and `afterSeq` return up to 64 consecutive events in ascending order and the current high-water `seq`. Start at zero. Use the last returned event's sequence as the next cursor. |
 | `attempt.get` | `runId` and `attemptId` return the latest recorded details of that attempt, including previous generations. |
 | `command.get` | `commandId` returns the receipt of a committed mutation. |
@@ -140,7 +140,7 @@ across restart. The owner must verify termination before resolving them.
 Workers on a loopback-capable listener also receive an ephemeral
 `WORKY_WORKER_URL` and `WORKY_WORKER_TOKEN` for local `POST /v1/worker`.
 The endpoint accepts a bearer grant, no browser origin, and a single JSON
-object with `kind` and `message`. The helper executable is in `WORKYD`. The
+object with `kind` and its arguments. The helper executable is in `WORKYD`. The
 grant identifies one process or attempt and cannot log in to the daemon.
 Worktrees do not isolate untrusted code running as the same OS account.
 
@@ -157,6 +157,40 @@ The CLI spells `ask-async` as `ask --async` and wraps `check` in JSON with
 A pending `decision.async` can coexist with a running task. An unanswered
 question prevents acceptance of the result. `WORKY_INPUTS` carries a bounded
 JSON handoff from the dependencies.
+
+### Worker inbox
+
+Daemons offering `worker.inbox` accept three additional request kinds on
+the local worker endpoint. Only a running managed worker can call these.
+Its grant identifies the run, sender and current attempt. A direct session
+or verifier cannot access this channel.
+
+| Kind | Additional fields | Plain-text result |
+| --- | --- | --- |
+| `share` | `to` (one other worker task ID), `topic`, `message` | Send event sequence number |
+| `inbox` | None | JSON with `peers` (available task IDs, names and statuses), pending `updates` and own `sent` receipts (`seq`, `to`, `state`) |
+| `ack` | `seq` (send sequence), `message` (`applied` or `skipped`) | `ok` |
+
+Each update has `seq`, `from`, `to`, `topic`, `message` and `state`. Topics are
+`interface`, `change`, `decision`, `result` and `blocker`. Send at most 512
+JSON-encoded bytes on one line. Repeating the latest identical fact for the
+same sender, recipient and topic returns its ID while retained. Queued and
+waiting recipients can receive messages without taking an execution slot.
+
+A send starts as `sent`. The first inbox request marks it `fetched`. It stays
+in the inbox until the recipient reports `applied` or `skipped`. A fetched
+message may be replayed after a connection loss. An identical acknowledgement
+is idempotent. These reports are advisory and cannot approve a commit,
+resolve a question, or bypass verification. Unhandled updates expire when
+the receiver finishes, the sender fails or the run is cancelled. A retry
+clears that task's earlier updates. The run keeps up to 32 updates, evicting
+the oldest settled one first and rejecting overflow if all are pending.
+
+The existing `run.changed` hint and `run.get` serve desktop observers.
+`worker.share`, `worker.inbox` and `worker.ack` events persist with the run.
+Reading an unchanged inbox does not advance the sequence. Trusted daemon
+clients can read the full history. Worker grants see no third-party messages,
+private prompts, raw decisions or terminal output through the inbox.
 
 ## JSON messages
 

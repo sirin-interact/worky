@@ -460,6 +460,10 @@ def check(page, root, env, remote):
     page.reload()
     page.locator(".questions").click()
     expect(page.locator(".decision h2")).to_have_text("문서에 쓸 언어를 골라 주세요.")
+    updates = progress.locator(".worker-updates")
+    updates.locator("summary").click()
+    expect(updates).to_contain_text("guide.md → README.md")
+    expect(updates).to_contain_text("GET /v2/example")
     progress.get_by_text("독립 작업 추가", exact=True).click()
     page.get_by_label("추가 작업", exact=True).fill("faq.md: 예제 추가")
     progress.get_by_role("button", name="추가", exact=True).click()
@@ -469,17 +473,20 @@ def check(page, root, env, remote):
     page.get_by_label("답변", exact=True).fill("한국어")
     click("보내기")
     wait_for_steps(4)
+    expect(updates).to_contain_text("반영 보고")
     assert progress.locator(".work-step", has_text="통합 브랜치").count() == 1
     result = progress.locator(".work-step", has_text="통합 브랜치").locator("code").last.inner_text()
     for path, marker in (("README.md", "edit-1"), ("guide.md", "edit-2"), ("faq.md", "edit-3")):
         assert git(checkout, "show", result + ":" + path).count(marker) == 1
-    assert "한국어" in git(checkout, "show", result + ":README.md")
+    readme = git(checkout, "show", result + ":README.md")
+    assert "한국어" in readme and readme.count("GET /v2/example") == 1
+    assert "GET /v2/example" not in git(checkout, "show", result + ":faq.md")
     assert not list(Path(str(checkout) + ".worktrees").glob("verify-*"))
     assert git(checkout, "rev-parse", "feat/parallel") == git(checkout, "rev-parse", "HEAD")
     assert (checkout / "one.ts").read_bytes() == external
     click("작업 폴더 예약 해제")
     expect(page.locator(".questions")).to_have_count(0)
-    print("Concurrent edits, pending decision, adding work, verification, integration and release passed")
+    print("Targeted worker update, reconnect, user decision, extra task, verification and integration passed")
 
 
 # Records a changing canvas, as the text of a WebM file. A recorder that has

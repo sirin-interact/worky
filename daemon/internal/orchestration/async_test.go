@@ -22,7 +22,7 @@ func TestAskWhileWorking(t *testing.T) {
 	m.change(j, "spawned", func(t *protocol.RunTask) { t.Status = "running" })
 	ready()
 	worker := func(kind, message string) (string, *protocol.Error) {
-		return m.Worker(t.Context(), env["WORKY_WORKER_TOKEN"], kind, message)
+		return m.Worker(t.Context(), env["WORKY_WORKER_TOKEN"], protocol.WorkerRequest{Kind: kind, Message: message})
 	}
 	ask := func() string {
 		id, err := worker("ask-async", "Which export format?")
@@ -108,14 +108,17 @@ func TestAsyncWaitCanReconnect(t *testing.T) {
 	m.change(j, "spawned", func(t *protocol.RunTask) { t.Status = "running" })
 	ready()
 	token := env["WORKY_WORKER_TOKEN"]
-	q, err := m.Worker(t.Context(), token, "ask-async", "format?")
+	q, err := m.Worker(t.Context(), token, protocol.WorkerRequest{Kind: "ask-async", Message: "format?"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	disconnected := make(chan *protocol.Error, 1)
-	go func() { _, e := m.Worker(ctx, token, "wait", q); disconnected <- e }()
+	go func() {
+		_, e := m.Worker(ctx, token, protocol.WorkerRequest{Kind: "wait", Message: q})
+		disconnected <- e
+	}()
 	until(t, m, key, func(r *protocol.Run) bool { return r.Tasks[0].Status == "waiting_input" })
 	stop()
 	if err := <-disconnected; err == nil {
@@ -124,7 +127,7 @@ func TestAsyncWaitCanReconnect(t *testing.T) {
 	p := target(m.runs[key], "left")
 	p.DecisionID, p.Choice = q, "xml"
 	send(t, m, "decision.resolve", p)
-	if got, err := m.Worker(t.Context(), token, "wait", q); err != nil || got != "xml" {
+	if got, err := m.Worker(t.Context(), token, protocol.WorkerRequest{Kind: "wait", Message: q}); err != nil || got != "xml" {
 		t.Fatal(got, err)
 	}
 	m.finish(j, result{err: context.Canceled})

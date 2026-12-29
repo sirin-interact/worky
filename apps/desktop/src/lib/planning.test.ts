@@ -47,6 +47,24 @@ test("bounded isolated workers keep the model and commit scope, merge is explici
   assert.throws(() => workerCommand(["cmd"]));
 });
 
+test("only capable managed workers get the checkpoint and receipt instructions", () => {
+  const parts = splitRequest("병렬로\n- a.md: 오타 수정\n- b.md: update examples")!;
+  const cmd = ["codex"];
+  const legacy = parallelPlan("p", "base", parts, cmd, 2);
+  assert.ok(legacy.tasks.every((t) => !t.spec?.includes("inbox")));
+  const plan = parallelPlan("p", "base", parts, cmd, 2, true);
+  for (const task of plan.tasks.slice(0, 2)) {
+    assert.match(task.spec!, /inbox/);
+    assert.match(task.spec!, /share .+blocker/);
+    assert.match(task.spec!, /ack .+applied.+skipped/);
+    assert.ok(new TextEncoder().encode(task.spec).length < 4096);
+  }
+  assert.equal(plan.tasks[2]?.spec, undefined);
+  const run = { ...plan, baseSHA: "base", status: "attention", scoped: true,
+    tasks: plan.tasks.map((t) => ({ ...t, status: "blocked" })) } as Run;
+  assert.match(additionalEdit(run, cmd, "c.md: fix typos", true)!.tasks[0]!.spec!, /inbox/);
+});
+
 test("Python syntax checking does not leave bytecode in the clean checkout", () => {
   const edits = splitRequest("In parallel\n- lib/a.py: edit\n- b.md: update usage")!;
   assert.deepEqual(edits[0]?.verify.slice(0, 2), ["python", "-c"]);

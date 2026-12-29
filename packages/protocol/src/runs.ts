@@ -57,6 +57,16 @@ export interface Run extends RunSummary {
   limit: number;
   tasks: RunTask[];
   warnings?: string[];
+  updates?: WorkerUpdate[];
+}
+
+export interface WorkerUpdate {
+  seq: number;
+  from: string;
+  to: string;
+  topic: "interface" | "change" | "decision" | "result" | "blocker";
+  message: string;
+  state: "sent" | "fetched" | "applied" | "skipped" | "expired";
 }
 
 export interface RunTask extends TaskSpec {

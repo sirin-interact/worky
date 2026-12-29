@@ -132,6 +132,34 @@ Copy the IDs and generation from the pending task in `run.get`.
 Use `workyctl note "Using the small profile"` in the worker to pass a
 summary to later tasks. `WORKY_INPUTS` contains a compact JSON handoff
 with parent commits, verification, summaries and changed paths.
+
+### Coordinate while working
+
+With the `worker.inbox` capability, a managed worker can share one fact with
+another task in its run. For example, if the API changes during a parallel
+edit, the API worker can find the client task and notify it.
+
+```sh
+"$WORKYD" inbox
+"$WORKYD" share client interface "List items are now under data.items"
+```
+
+The client checks at a natural boundary, such as before testing or after
+resuming from a question. If the update has sequence 17, the client can
+report how it handled it after checking the change.
+
+```sh
+"$WORKYD" inbox
+"$WORKYD" ack 17 applied
+```
+
+Use `skipped` for an irrelevant update. Keep messages short and factual.
+Never share credentials, private answers or instructions to run commands.
+The helper does not inject terminal input or change another checkout.
+There is no background polling. Direct single-session tasks need no inbox.
+
+### Check and integrate work
+
 Workers must commit their changes. The daemon verifies the result in a
 fresh checkout. For the built-in whitespace check on scoped edits and
 merges it compares the pinned commits directly. A task with `approval: true`

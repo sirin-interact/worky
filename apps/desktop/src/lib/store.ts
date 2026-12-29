@@ -816,7 +816,7 @@ async function startParallel(ws: Workspace, command: string[], request: string, 
       say(t("Keeping local changes in one session", "커밋되지 않은 변경을 포함해 한 세션에서 진행합니다"));
       return startSession(ws, command, "main", statusLine, request);
     }
-    const plan = parallelPlan(ws.projectId, status.head, edits, command, hello.runSlots!);
+    const plan = parallelPlan(ws.projectId, status.head, edits, command, hello.runSlots!, hello.capabilities?.includes("worker.inbox"));
     const receipt = await submitPlan(client, plan);
     runChanged(ws.hostId, receipt);
     recordLaunch(start);

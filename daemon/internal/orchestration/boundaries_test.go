@@ -149,7 +149,7 @@ func TestWorkerGrantAndQuestions(t *testing.T) {
 		t.Fatal("spawn failed")
 	}
 	ready()
-	if _, err := m.Worker(t.Context(), token, "decision.resolve", "approve"); err == nil {
+	if _, err := m.Worker(t.Context(), token, protocol.WorkerRequest{Kind: "decision.resolve", Message: "approve"}); err == nil {
 		t.Fatal("worker could approve")
 	}
 	type outcome struct {
@@ -159,7 +159,7 @@ func TestWorkerGrantAndQuestions(t *testing.T) {
 	outcomes := make(chan outcome, 2)
 	for _, q := range []string{"first", "second"} {
 		go func() {
-			v, e := m.Worker(t.Context(), token, "ask", q)
+			v, e := m.Worker(t.Context(), token, protocol.WorkerRequest{Kind: "ask", Message: q})
 			outcomes <- outcome{v, e}
 		}()
 		r := until(t, m, key, func(r *protocol.Run) bool { return r.Tasks[0].Status == "waiting_input" })
@@ -181,11 +181,11 @@ func TestWorkerGrantAndQuestions(t *testing.T) {
 			t.Fatal("missing answer")
 		}
 	}
-	if got, err := m.Worker(t.Context(), token, "note", "ready"); err != nil || got != "ok" {
+	if got, err := m.Worker(t.Context(), token, protocol.WorkerRequest{Kind: "note", Message: "ready"}); err != nil || got != "ok" {
 		t.Fatal("note", got, err)
 	}
 	release()
-	if _, err := m.Worker(t.Context(), token, "note", "late"); err == nil || err.Code != protocol.ErrUnauthorized {
+	if _, err := m.Worker(t.Context(), token, protocol.WorkerRequest{Kind: "note", Message: "late"}); err == nil || err.Code != protocol.ErrUnauthorized {
 		t.Fatal("grant survived release")
 	}
 	m.finish(j, result{err: context.Canceled})

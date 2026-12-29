@@ -119,12 +119,51 @@ type RunSummary struct {
 
 type Run struct {
 	RunSummary
-	ProjectPath string    `json:"projectPath"`
-	Base        string    `json:"base"`
-	BaseSHA     string    `json:"baseSHA"`
-	Limit       int       `json:"limit"`
-	Tasks       []RunTask `json:"tasks"`
-	Warnings    []string  `json:"warnings,omitempty"`
+	ProjectPath string         `json:"projectPath"`
+	Base        string         `json:"base"`
+	BaseSHA     string         `json:"baseSHA"`
+	Limit       int            `json:"limit"`
+	Tasks       []RunTask      `json:"tasks"`
+	Warnings    []string       `json:"warnings,omitempty"`
+	Updates     []WorkerUpdate `json:"updates,omitempty"`
+}
+
+type UpdateTopic string
+type UpdateState string
+
+const (
+	TopicInterface UpdateTopic = "interface"
+	TopicChange    UpdateTopic = "change"
+	TopicDecision  UpdateTopic = "decision"
+	TopicResult    UpdateTopic = "result"
+	TopicBlocker   UpdateTopic = "blocker"
+
+	UpdateSent    UpdateState = "sent"
+	UpdateFetched UpdateState = "fetched"
+	UpdateApplied UpdateState = "applied"
+	UpdateSkipped UpdateState = "skipped"
+	UpdateExpired UpdateState = "expired"
+)
+
+// A worker update is a targeted fact, never an instruction or an approval.
+// The sequence of the send event is its stable ID within the run.
+type WorkerUpdate struct {
+	Seq     int64       `json:"seq"`
+	From    string      `json:"from"`
+	To      string      `json:"to"`
+	Topic   UpdateTopic `json:"topic"`
+	Message string      `json:"message"`
+	State   UpdateState `json:"state"`
+}
+
+// WorkerRequest belongs to the local, grant-scoped HTTP endpoint. The
+// daemon derives the run, sender and attempt from the grant alone.
+type WorkerRequest struct {
+	Kind    string      `json:"kind"`
+	Message string      `json:"message,omitempty"`
+	To      string      `json:"to,omitempty"`
+	Topic   UpdateTopic `json:"topic,omitempty"`
+	Seq     int64       `json:"seq,omitempty"`
 }
 
 type RunTask struct {

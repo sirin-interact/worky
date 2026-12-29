@@ -58,7 +58,9 @@ func (m *Manager) register(j *job, env map[string]string) (ready, release func()
 	}
 }
 
-func (m *Manager) Worker(ctx context.Context, token, kind, message string) (string, *protocol.Error) {
+func (m *Manager) HasWorkerAPI() bool { return m.workerURL != "" }
+
+func (m *Manager) Worker(ctx context.Context, token string, req protocol.WorkerRequest) (string, *protocol.Error) {
 	m.mu.Lock()
 	g := m.grants[token]
 	m.mu.Unlock()
@@ -73,8 +75,11 @@ func (m *Manager) Worker(ctx context.Context, token, kind, message string) (stri
 		return "", conflict("attempt ended")
 	case <-g.ready:
 	}
+	kind, message := req.Kind, req.Message
 	method := "worker.note"
 	switch kind {
+	case "share", "inbox", "ack":
+		return m.collaborate(ctx, token, g, req)
 	case "ask":
 		method = protocol.MethodAttemptAsk
 	case "ask-async":

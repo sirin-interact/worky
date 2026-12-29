@@ -49,18 +49,31 @@ def main():
         name = os.environ["WORKY_TASK_ID"]
         path = {"edit-1": "README.md", "edit-2": "guide.md", "edit-3": "faq.md"}[name]
         assert sys.argv[-1] == os.environ["WORKY_TASK"] and path in sys.argv[-1]
+        def worker(*args):
+            return subprocess.check_output([os.environ["WORKYD"], *args], encoding="utf-8").strip()
+
+        assert "inbox" in sys.argv[-1]
+        inbox = json.loads(worker("inbox"))
         question = None
         if name == "edit-1" and "언어 선택" in sys.argv[-1]:
-            question = subprocess.check_output(
-                [os.environ["WORKYD"], "ask", "--async", "문서에 쓸 언어를 골라 주세요."],
-                encoding="utf-8").strip()
+            question = worker("ask", "--async", "문서에 쓸 언어를 골라 주세요.")
+        if name == "edit-2":
+            assert "edit-1" in [p["id"] for p in inbox["peers"]]
+            assert int(worker("share", "edit-1", "interface", "GET /v2/example")) > 0
+        if name == "edit-3":
+            assert not inbox["updates"] and not inbox["sent"]
         with open(path, "a", encoding="utf-8", newline="\n") as out:
             out.write("\nVerified " + name + "\n")
         if question:
-            answer = subprocess.check_output([os.environ["WORKYD"], "wait", question], encoding="utf-8").strip()
+            answer = worker("wait", question)
             assert answer == "한국어"
+            update, = json.loads(worker("inbox"))["updates"]
+            assert (update["from"], update["topic"], update["state"]) == ("edit-2", "interface", "fetched")
             with open(path, "a", encoding="utf-8", newline="\n") as out:
                 out.write(answer + "\n")
+                out.write(update["message"] + "\n")
+            worker("ack", str(update["seq"]), "applied")
+            assert not json.loads(worker("inbox"))["updates"]
         subprocess.run(["git", "add", "--", path], check=True)
         subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
                         "-c", "commit.gpgsign=false", "commit", "-m", name], check=True)

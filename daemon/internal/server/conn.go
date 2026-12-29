@@ -205,6 +205,9 @@ func (c *conn) handshake() bool {
 	}
 	if runs := c.srv.Runs; runs != nil {
 		result.Capabilities = append(result.Capabilities, protocol.OrchestrationV1, protocol.MethodRunExtend, "run.strictPaths", "run.list.openOnly")
+		if c.srv.Runs.HasWorkerAPI() {
+			result.Capabilities = append(result.Capabilities, "worker.inbox")
+		}
 		result.StoreID = runs.StoreID()
 		result.RunSlots = runs.Capacity()
 	}

@@ -276,6 +276,11 @@ func taskAction(r *protocol.Run, t *protocol.RunTask, ev *protocol.RunEvent, p p
 		if t.Status != "failed" {
 			return conflict("only a failed task can retry")
 		}
+		// Leave the history in run.events. Receipts belong to the old
+		// attempt and must not suppress new messages on the retry.
+		r.Updates = slices.DeleteFunc(r.Updates, func(u protocol.WorkerUpdate) bool {
+			return u.From == t.ID || u.To == t.ID
+		})
 		t.Status, t.Reason = "ready", ""
 	case protocol.MethodAttemptReport:
 		if !canReport(t) || head == "" || pendingQuestion(t) {

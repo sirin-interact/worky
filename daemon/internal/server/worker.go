@@ -10,8 +10,8 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
-// Only a local process holding the live attempt's grant can ask a question
-// or submit a short summary. The normal daemon bearer is not valid here.
+// Questions and task updates require a local process with a live grant.
+// The normal daemon bearer is not valid here.
 func (s *server) worker(w http.ResponseWriter, r *http.Request) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -19,14 +19,15 @@ func (s *server) worker(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	var p struct {
-		Kind    string `json:"kind"`
-		Message string `json:"message"`
-	}
+	var p protocol.WorkerRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil || dec.Decode(new(any)) != io.EOF {
 		http.Error(w, "invalid message", http.StatusBadRequest)
+		return
+	}
+	if (p.Kind != "share" && (p.To != "" || p.Topic != "")) || (p.Kind != "ack" && p.Seq != 0) {
+		http.Error(w, "unexpected worker arguments", http.StatusBadRequest)
 		return
 	}
 	var answer string
@@ -34,7 +35,7 @@ func (s *server) worker(w http.ResponseWriter, r *http.Request) {
 	if key, direct := strings.CutPrefix(token, "direct:"); direct {
 		answer, perr = s.Sessions.Question(r.Context(), key, p.Kind, p.Message)
 	} else {
-		answer, perr = s.Runs.Worker(r.Context(), token, p.Kind, p.Message)
+		answer, perr = s.Runs.Worker(r.Context(), token, p)
 	}
 	if perr != nil {
 		status := http.StatusConflict

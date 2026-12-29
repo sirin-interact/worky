@@ -46,7 +46,8 @@ func run() error {
   run.extend | task.retry | attempt.report | attempt.ask | attempt.resolveUnknown | decision.resolve
     These methods take a JSON params file. Use - for stdin.
   session.list | session.answer sessionId decisionId "answer"
-  ask [--async] "question" | check ID | wait ID | note "summary" (from a worker)`)
+  ask [--async] "question" | check ID | wait ID | note "summary" (from a worker)
+  share TASK TOPIC "fact" | inbox | ack SEQ applied|skipped (managed workers)`)
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -55,7 +56,7 @@ func run() error {
 		return errors.New("method required")
 	}
 	method := flag.Arg(0)
-	if method == "ask" || method == "note" || method == "check" || method == "wait" || os.Getenv("WORKY_ATTEMPT_ID") != "" || os.Getenv("WORKY_WORKER_TOKEN") != "" {
+	if slices.Contains([]string{"ask", "note", "check", "wait", "share", "inbox", "ack"}, method) || os.Getenv("WORKY_ATTEMPT_ID") != "" || os.Getenv("WORKY_WORKER_TOKEN") != "" {
 		return workercli.Run(method, flag.Args()[1:])
 	}
 	params, mutate, err := arguments(method, flag.Args()[1:])
