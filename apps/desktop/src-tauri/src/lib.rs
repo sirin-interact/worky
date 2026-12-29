@@ -1,5 +1,7 @@
 // Keep session ownership in workyd, even when it shipped with the desktop app.
 mod desktop;
+#[cfg(windows)]
+mod minimised;
 use std::path::PathBuf;
 use tauri::Manager;
 
@@ -98,6 +100,12 @@ pub fn run() {
             desktop::choose_directory,
             desktop::forget_host_secret
         ])
+        .on_window_event(|_window, _event| {
+            #[cfg(windows)]
+            if matches!(_event, tauri::WindowEvent::Resized(_)) {
+                minimised::follow(_window);
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
