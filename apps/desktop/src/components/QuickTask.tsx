@@ -41,7 +41,7 @@ export function QuickTask({ ws }: { ws: Workspace }) {
           e.preventDefault();
           if (!e.repeat) void submit();
         }} />
-      {parallel && <small>{parallelHint(parallel.length)}</small>}
+      {parallel && <ParallelHint count={parallel.length} />}
       <div>
         <button type="button" class="btn quiet s" aria-haspopup="menu" disabled={disabled} onClick={(e) => openMenu(e.currentTarget,
           available.map((a) => ({ label: a.label, hint: startsWith(ws.host, a.id), checked: a === agent, onPick: () => setPref("launcher", a.id) })))}>
@@ -53,7 +53,8 @@ export function QuickTask({ ws }: { ws: Workspace }) {
   );
 }
 
-export function parallelHint(count: number) {
-  return t(`Up to ${count} separate edits. Commits stay on isolated branches. Local changes keep this in one session.`,
-    `작업 ${count}개를 별도 브랜치에서 커밋하고 검증합니다. 미커밋 변경이 있으면 한 세션에서 진행합니다.`);
+export function ParallelHint({ count }: { count: number }) {
+  return <small title={t("Each is committed and checked on its own branch. With uncommitted changes they stay in one session.",
+    "각각 별도 브랜치에서 커밋하고 검증합니다. 커밋하지 않은 변경이 있으면 한 세션에서 진행합니다.")}>
+    {t(`${count} edits on separate branches`, `작업 ${count}개를 별도 브랜치에서 진행`)}</small>;
 }

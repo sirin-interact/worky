@@ -19,7 +19,7 @@ import { branchError, messageFor } from "../lib/validation.ts";
 import { AccountPick } from "./Accounts.tsx";
 import { close, Field, Frame, hostDetail, Select, Suggest } from "./Form.tsx";
 import { AgentMark, Icon } from "./Icons.tsx";
-import { parallelHint } from "./QuickTask.tsx";
+import { ParallelHint } from "./QuickTask.tsx";
 import { openMenu } from "./Menu.tsx";
 
 const SHELLS = ["pwsh", "powershell", "cmd", "bash", "zsh", "fish", "nu", "sh"];
@@ -240,7 +240,7 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
             e.preventDefault();
             if (!e.repeat && prompt) void submit();
           }} />
-        {accepts && parallel && <small>{parallelHint(parallel.length)}</small>}
+        {accepts && parallel && <ParallelHint count={parallel.length} />}
       </Field>}
     </Frame>
   );

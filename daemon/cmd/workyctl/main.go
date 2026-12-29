@@ -56,8 +56,15 @@ func run() error {
 		return errors.New("method required")
 	}
 	method := flag.Arg(0)
-	if slices.Contains([]string{"ask", "note", "check", "wait", "share", "inbox", "ack"}, method) || os.Getenv("WORKY_ATTEMPT_ID") != "" || os.Getenv("WORKY_WORKER_TOKEN") != "" {
+	grant := os.Getenv("WORKY_WORKER_TOKEN")
+	direct := strings.HasPrefix(grant, "direct:")
+	if slices.Contains([]string{"ask", "note", "check", "wait", "share", "inbox", "ack"}, method) || os.Getenv("WORKY_ATTEMPT_ID") != "" || grant != "" && !direct {
 		return workercli.Run(method, flag.Args()[1:])
+	}
+	// An agent in a session of its user can plan runs like any other client.
+	// A question it asked is not its own to answer.
+	if direct && method == protocol.MethodSessionAnswer {
+		return errors.New("answer from another terminal or the desktop")
 	}
 	params, mutate, err := arguments(method, flag.Args()[1:])
 	if err != nil {

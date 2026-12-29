@@ -107,8 +107,7 @@ export function RunCard({ host, run }: { host: Host; run: Run }) {
       </p>)}
     </details>}
     {command && <details class="add-edit">
-      <summary>{t("Add an independent edit", "독립 작업 추가")}</summary>
-      <p>{t("Edit another file from the same base with the same agent.", "기존 에이전트 설정으로 같은 기준 커밋에서 다른 파일을 수정합니다.")}</p>
+      <summary title={t("Another file, from the same base with the same agent", "같은 기준 커밋과 에이전트로 다른 파일 수정")}>{t("Add an independent edit", "독립 작업 추가")}</summary>
       <div class="decision-actions">
         <input class="box grow" aria-label={t("Additional edit", "추가 작업")} value={line} disabled={busy}
           placeholder={t("docs/faq.md: Add an example", "docs/faq.md: 예제 추가")}
