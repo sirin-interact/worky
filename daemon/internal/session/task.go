@@ -119,12 +119,13 @@ func agentCommand(command []string, task *string) (program, args []string, perr 
 		return command[:1], command[1:], nil
 	}
 	prompt := strings.TrimSpace(*task)
-	if len(command) != 1 || !slices.Contains(TaskAgents(), command[0]) || prompt == "" || strings.ContainsRune(prompt, 0) {
+	if len(command) == 0 || !slices.Contains(TaskAgents(), command[0]) || prompt == "" || strings.ContainsRune(prompt, 0) {
 		return nil, nil, protocolError(protocol.ErrInvalidRequest, "expected one available task agent and a non-empty task")
 	}
 	if program = taskProgram(command[0]); program == nil {
 		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%s is unavailable", command[0])
 	}
+	args = slices.Clone(command[1:])
 	if command[0] == "gemini" {
 		args = append(args, "--prompt-interactive")
 	}
