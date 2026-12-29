@@ -80,11 +80,11 @@ export function RightPanel() {
   return (
     <aside class="right" aria-label={t("Files and changes", "파일과 변경 사항")} style={{ width: panels.value.right + "px" }}>
       <div class="bar" data-tauri-drag-region="">
-        {VIEWS.map((v) => {
+        <div class="views">{VIEWS.map((v) => {
           const on = view === v.id;
           return <button key={v.id} type="button" class={classes("view-tab", on && "front")} aria-label={v.label()} aria-pressed={on} title={`${v.label()} (${v.keys})`} onClick={() => choose(v.id)}>
-            <Icon name={v.icon} />{on && <span class="cut">{v.label()}</span>}{v.id === "git" && !!count && <span class="num">{count}</span>}</button>;
-        })}
+            <Icon name={v.icon} />{v.id === "git" && !!count && <span class="num">{count}</span>}</button>;
+        })}</div>
       </div>
       {view === "files" && <Files key={key} ws={ws} />}
       {view === "files" && outline && <Outline file={file} />}

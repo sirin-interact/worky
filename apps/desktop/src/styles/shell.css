@@ -75,11 +75,29 @@
 .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .quota { display: flex; align-items: center; gap: 7px; flex: none; height: 30px; padding: 0 8px; border-radius: var(--r); color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .quota:hover { background: var(--hov); color: var(--text); }
+.quota[aria-expanded="true"] { color: var(--text); }
+/* Known to be there, with nothing read from it yet. */
+.quota.none:not(:hover, [aria-expanded="true"]) { opacity: 0.45; }
 .quota-bar { width: 44px; height: 4px; overflow: hidden; border-radius: 2px; background: var(--sel); }
 .quota-bar span { display: block; height: 100%; border-radius: 2px; }
 /* With several of them the numbers alone have to do. */
 .quota:has(~ .quota) .quota-bar, .quota ~ .quota .quota-bar { display: none; }
 .quota:has(~ .quota), .quota ~ .quota { padding: 0 6px; gap: 5px; }
+
+/* All of it, over the line that opened it. */
+.usage {
+  position: fixed; z-index: 40; display: flex; flex-direction: column; width: min(336px, calc(100vw - 20px)); max-height: calc(100vh - 70px); padding: 5px; overflow-y: auto;
+  border-radius: var(--r3); background: var(--raise); box-shadow: var(--pop); outline: none; animation: rise 0.12s var(--ease);
+}
+.usage header { display: flex; align-items: center; gap: 8px; flex: none; height: 36px; padding: 0 2px 0 10px; color: var(--text); }
+.usage .aside { color: var(--dim); font-size: 12.5px; }
+.usage section { flex: none; padding-bottom: 6px; }
+.usage .row { flex: none; color: var(--text); font-size: 13.5px; }
+.usage-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) 36px 96px; align-items: center; column-gap: 8px; height: 24px; padding: 0 12px 0 39px; color: var(--muted); font-size: 12.5px; }
+.usage-row .quota-bar { width: auto; }
+.usage-row > :nth-child(3) { color: var(--text); text-align: right; }
+.usage-row > :nth-child(4) { color: var(--dim); text-align: right; }
+.usage-note { padding: 0 12px 4px 39px; color: var(--dim); font-size: 12.5px; line-height: 18px; }
 
 /* ---- Tabs ---- */
 .workbench { position: relative; display: flex; flex: 1; min-width: 0; }
@@ -91,10 +109,10 @@
 .divider .resize-handle { right: 0; }
 .tabs { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; height: 100%; }
 .tabs-list { display: flex; gap: 2px; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.tab { display: flex; align-items: center; flex: none; height: 32px; border-radius: var(--r); color: var(--muted); transition: background 0.1s var(--ease), color 0.1s var(--ease); }
+.tab { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; height: 32px; border-radius: var(--r); color: var(--muted); transition: background 0.1s var(--ease), color 0.1s var(--ease); }
 .tab:hover { background: var(--hov); color: var(--text); }
-.tab.front { background: var(--sel); color: var(--text); }
-.tab-main { display: flex; align-items: center; gap: 8px; height: 100%; max-width: 230px; padding: 0 12px; border-radius: var(--r); font-size: 13.5px; }
+.tab.front { flex: none; background: var(--sel); color: var(--text); }
+.tab-main { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 64px; height: 100%; max-width: 230px; padding: 0 12px; border-radius: var(--r); font-size: 13.5px; }
 .tab-close { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin: 0 7px 0 -5px; border-radius: var(--r1); color: var(--muted); }
 .tab-close > * { grid-area: 1 / 1; }
 .tab-close i { display: none; }
@@ -103,6 +121,8 @@
 .tab-close.dirty svg { visibility: hidden; }
 .tab-close.dirty:is(:hover, :focus-visible) i { visibility: hidden; }
 .tab-close.dirty:is(:hover, :focus-visible) svg { visibility: visible; }
+/* Where the tools of the tabs end and those of the right panel begin. */
+.bar-rule { flex: none; width: 1px; height: 16px; margin-left: 7px; background: var(--edge); }
 .crumbs { display: flex; align-items: center; gap: 2px; flex: none; max-width: 240px; padding-left: 0; }
 .crumb { display: flex; align-items: center; gap: 6px; min-width: 0; height: 32px; margin-right: 6px; padding: 0 9px; border-radius: var(--r); color: var(--muted); font-size: 13.5px; }
 .crumb:hover { background: var(--hov); color: var(--text); }
@@ -141,12 +161,13 @@ button.account:hover { background: var(--hov); color: var(--text); }
 .right { position: relative; display: flex; flex-direction: column; flex: none; min-width: 0; }
 .right > .bar { padding: 0 4px 0 10px; }
 .native .right > .bar { padding-right: 112px; }
-.view-tab { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; height: 32px; padding: 0 8px; border-radius: var(--r); color: var(--muted); font-size: 13.5px; }
+/* The three views keep their places, whichever is open. */
+.views { display: flex; gap: 2px; flex: none; padding: 2px; border-radius: var(--r); background: var(--hov); }
+.view-tab { display: flex; align-items: center; justify-content: center; gap: 6px; flex: none; min-width: 34px; height: 28px; padding: 0 9px; border-radius: 5px; color: var(--muted); transition: background 0.1s var(--ease), color 0.1s var(--ease); }
 .view-tab:hover { color: var(--text); }
-.view-tab:not(.front):hover { background: var(--hov); }
-.view-tab.front { flex: 0 1 auto; padding: 0 12px; background: var(--sel); color: var(--text); }
-.view-tab .num { font-size: 13px; }
-.view-tab:not(.front) .num { margin-left: -3px; color: var(--dim); }
+.view-tab.front { background: var(--chosen); color: var(--text); }
+.view-tab .num { color: var(--dim); font-size: 12.5px; }
+.view-tab.front .num { color: var(--text); }
 .finder { display: flex; align-items: center; gap: 2px; flex: none; padding: 2px 10px 8px; }
 .list { display: flex; flex-direction: column; gap: 1px; flex: 1; min-height: 0; padding: 0 10px 10px; }
 .list > * { flex: none; }

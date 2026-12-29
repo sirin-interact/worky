@@ -30,7 +30,7 @@ import { useEffect, useRef } from "preact/hooks";
 
 import { cursorInfo, editorSearch, lineEdits } from "../lib/docViews.ts";
 import { t } from "../lib/i18n.ts";
-import { docs, keepState, keptState, rememberScroll, restoreScroll, revealed, saveAll, saveDoc, savedText, takeReveal } from "../lib/docs.ts";
+import { currentText, difference, docs, keepState, keptState, rememberScroll, restoreScroll, revealed, saveAll, saveDoc, savedText, takeReveal, writers } from "../lib/docs.ts";
 import { prefs } from "../lib/preferences.ts";
 import { current, frontTab } from "../lib/store.ts";
 import type { EditedLines } from "../lib/patch.ts";
@@ -192,11 +192,19 @@ export function CodeEditor({ docKey, wrap = false, onEdit }: Props) {
     const onScroll = () => rememberScroll(shown.current, editor.scrollDOM);
     const find = () => { editor.focus(); openSearchPanel(editor); };
     editorSearch.set(docKey, find);
+    // What is written in the document view goes through here, so that the two stay one text.
+    const write = (text: string) => {
+      if (shown.current !== docKey) return false;
+      editor.dispatch({ changes: difference(editor.state.sliceDoc(), text) });
+      return true;
+    };
+    writers.set(docKey, write);
     editor.dom.addEventListener("focusin", onFocus);
     editor.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       if (shown.current) keepState(shown.current, editor.state);
       if (editorSearch.get(docKey) === find) editorSearch.delete(docKey);
+      if (writers.get(docKey) === write) writers.delete(docKey);
       editor.scrollDOM.removeEventListener("scroll", onScroll);
       editor.dom.removeEventListener("focusin", onFocus);
       editor.destroy();
@@ -225,7 +233,7 @@ export function CodeEditor({ docKey, wrap = false, onEdit }: Props) {
     editor.setState(
       kept ??
         EditorState.create({
-          doc: savedText(docKey),
+          doc: currentText(docKey),
           // The numbers come before the arrows that fold.
           extensions: [gutter({ class: "cm-edits", markers: (view) => view.state.field(edits) }), options.of(editorOptions(wrap)), baseExtensions(docKey)],
         }),

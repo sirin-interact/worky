@@ -799,8 +799,10 @@ already lets it run any command, so limiting paths would protect nothing.
 - `fs.list` gives a directory's entries, sorted by name. An entry is
   `{ name, type, link }`. `type` is `file`, `dir` or `other`. `link` is true
   for a symbolic link or a Windows junction, and `type` is then what it leads
-  to, or `other` when it leads nowhere. `truncated` is true when the
-  directory has more entries than fit in one message.
+  to, or `other` when it leads nowhere. A directory that holds a Git
+  checkout also has `repo: true`, and `branch` when it is on one. Older
+  daemons leave both out. `truncated` is true when the directory has more
+  entries than fit in one message.
 - `fs.list` and `fs.stat` return `path` as the daemon spells it, with
   repeated and trailing separators gone.
 - `fs.stat` follows a link. `mtime` is RFC 3339, UTC.

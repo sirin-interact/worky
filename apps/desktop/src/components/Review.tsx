@@ -51,7 +51,7 @@ export function DiffView({ hunks, path }: { hunks: Hunk[]; path: string }) {
         const rows = hunk.rows.slice(0, left);
         left -= rows.length;
         return <section key={i}>
-          {hunk.title ? <h3 class="cut">{hunk.title}</h3> : i > 0 && <h3 />}
+          {(hunk.title || i > 0) && <h3><span class="cut">{hunk.title}</span></h3>}
           {rows.map((row, n) => {
             const sign = signOf(row);
             return <div key={n} class={classes("diff-row", sign === "+" && "added", sign === "−" && "removed")}>

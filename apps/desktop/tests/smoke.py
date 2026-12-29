@@ -195,7 +195,7 @@ def check(page, root, env, remote):
     sync_action("원격을 추가")
     assert Path(git(root / "새 프로젝트", "remote", "get-url", "origin")).samefile(bare)
     page.keyboard.press("Escape")
-    page.locator(".side-foot").get_by_role("button", name="프로젝트 추가").click()
+    page.keyboard.press("Control+o")
     page.get_by_role("tab", name="저장소 복제").click()
     page.get_by_label("저장소 주소", exact=True).fill(str(bare))
     page.get_by_label("폴더 이름", exact=True).fill(checkout.name)
@@ -335,6 +335,28 @@ def check(page, root, env, remote):
     # The page brought its style, and its script did not run.
     assert frame.locator("h1").evaluate("el => getComputedStyle(el).color") == "rgb(1, 2, 3)"
     assert not page.evaluate("window.ran")
+    # What is written on a Markdown page goes into its text, and the rest of the text stays as it was.
+    page.locator('.node[title="note.md"]').click()
+    page.locator(".md-body p").first.click()
+    page.keyboard.press("End")
+    page.keyboard.type(" and more")
+    page.locator(".md-body input[type=checkbox]").click()
+    page.locator(".tab.front .tab-close.dirty").wait_for()
+    page.keyboard.press("Control+s")
+    expect(page.locator(".tab-close.dirty")).to_have_count(0)
+    assert (checkout / "note.md").read_text(encoding="utf-8") == "# Note\n\nfirst line\nsecond and more\n\n* [x] box\n\nLast.\n"
+    click("나란히 보기")
+    page.locator(".md-body p").last.click()
+    page.keyboard.press("End")
+    page.keyboard.type(" Both.")
+    expect(page.locator(".cm-content")).to_contain_text("Last. Both.")
+    page.locator(".cm-content").click()
+    page.keyboard.press("Control+End")
+    page.keyboard.type("\n## From the source\n")
+    expect(page.locator(".md-body h2")).to_have_text("From the source")
+    page.keyboard.press("Control+s")
+    expect(page.locator(".tab-close.dirty")).to_have_count(0)
+    click("미리보기")
     print("Previews of documents, pictures, tables, data, notebooks, video, sound, fonts, PDF and pages passed")
 
     fixtures = root / "agent-fixtures"
@@ -352,7 +374,11 @@ def check(page, root, env, remote):
 
     # What an agent has used shows without being asked for, as far as it is known.
     expect(page.locator(".quota.codex")).to_contain_text("37%")
-    expect(page.locator(".quota.claude")).to_contain_text("—")
+    expect(page.locator(".quota.claude.none")).to_have_count(1)
+    page.locator(".quota.codex").click()
+    expect(page.locator(".usage")).to_contain_text("37%")
+    page.keyboard.press("Escape")
+    expect(page.locator(".usage")).to_have_count(0)
     agents()
     for label in ("Claude Code", "Codex CLI", "Gemini CLI"):
         row = page.locator(".agent-entry > button").filter(has_text=label)
@@ -481,9 +507,17 @@ def check(page, root, env, remote):
     # Text that was not sent is asked about, and the answer can be no.
     page.locator(".group.main .xterm-helper-textarea").focus()
     page.keyboard.insert_text("half a sentence")
-    page.wait_for_timeout(2500)
-    account.click()
-    page.get_by_role("menuitemradio", name="me@example.com").click()
+    # Claude counts as busy until it has started and its output has stopped,
+    # which takes longer on a machine that has other things to do.
+    for _ in range(20):
+        page.wait_for_timeout(2500)
+        account.click()
+        page.get_by_role("menuitemradio", name="me@example.com").click()
+        expect(page.locator(".dialog")).to_contain_text("보내지 않은 글은 사라집니다")
+        if "하던 일을 멈출까요?" not in page.locator(".dialog").inner_text():
+            break
+        page.locator(".dialog footer").get_by_role("button", name="취소").click()
+        expect(page.locator(".dialog")).to_have_count(0)
     expect(page.locator(".dialog")).to_contain_text("보내지 않은 글을 버릴까요?")
     shot("unsent")
     page.locator(".dialog footer").get_by_role("button", name="취소").click()
@@ -691,6 +725,7 @@ def samples(folder):
     (folder / "dot.png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0))
                                      + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
     (folder / "shape.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></svg>', encoding="utf-8")
+    (folder / "note.md").write_text("# Note\n\nfirst line\nsecond\n\n* [ ] box\n\nLast.\n", encoding="utf-8", newline="\n")
     (folder / "cells.csv").write_text("이름,값\n" + '"a, b",1\n' * 3000, encoding="utf-8")
     (folder / "data.json").write_text('{"kind": "workspace", "items": [1, 2]}', encoding="utf-8")
     (folder / "page.css").write_text("h1 { color: rgb(1, 2, 3) }", encoding="utf-8")

@@ -256,8 +256,10 @@
       "result": {
         "entries": [
           {
+            "branch?": "string",
             "link": "boolean",
             "name": "string",
+            "repo?": "boolean",
             "type": {
               "oneOf": [
                 "dir",

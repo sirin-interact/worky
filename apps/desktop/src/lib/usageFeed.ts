@@ -35,7 +35,7 @@ export function recordGemini(host: Host, percent: number, minutes: number) {
   const id = host.config.id;
   if (!showsUsage(id, "gemini") || !host.ready || hostOf(id)?.clientId !== host.clientId) return;
   const at = Date.now();
-  const row = { percent, label: "Gemini", resetsAt: at + 60000 * minutes };
+  const row = { percent, label: t("Quota", "한도"), resetsAt: at + 60000 * minutes };
   const entry: Reading = { source: "screen", at, rows: [row] };
   readings.value = { ...readings.peek(), [id]: { ...readings.peek()[id], gemini: entry } };
 }

@@ -51,6 +51,7 @@
   --edge: color-mix(in oklab, var(--text) 15%, transparent);
   --hov: color-mix(in oklab, var(--text) 5%, transparent);
   --sel: color-mix(in oklab, var(--text) 9%, transparent);
+  --chosen: color-mix(in oklab, var(--text) 13%, transparent);
 }
 [data-theme="paper"] { --card: #fdfcf9; }
 
