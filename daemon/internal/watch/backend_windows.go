@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"log/slog"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -192,13 +193,12 @@ func (b *winBackend) open(path string, recursive bool) (*winRoot, error) {
 	r.ov.HEvent = completed
 	// The system notes changes from the first read on, so the read is asked
 	// for before anyone is told the directory is watched.
-	if err := r.ask(); err != nil {
-		windows.CloseHandle(handle)
-		windows.CloseHandle(stop)
-		windows.CloseHandle(completed)
+	asked := make(chan error)
+	go b.read(r, asked)
+	if err := <-asked; err != nil {
+		r.closed()
 		return nil, &pathError{op: "watch", path: path, err: err}
 	}
-	go b.read(r)
 	return r, nil
 }
 
@@ -221,12 +221,23 @@ func (e *pathError) Error() string { return e.op + " " + e.path + ": " + e.err.E
 func (e *pathError) Unwrap() error { return e.err }
 
 // read passes on the changes in an open directory until it is told to stop
-// or the directory goes. A read has been asked for when it starts.
-func (b *winBackend) read(r *winRoot) {
+// or the directory goes. It says in asked what became of the first read.
+//
+// It has a thread of its own. A read belongs to the thread that asked for it:
+// it is dropped when that thread ends, and canceling it hangs for as long as
+// that thread waits for something else, such as the output of a terminal.
+func (b *winBackend) read(r *winRoot, asked chan<- error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	defer close(r.done)
 	defer windows.CloseHandle(r.ov.HEvent)
 	defer windows.CloseHandle(r.handle)
 
+	err := r.ask()
+	asked <- err
+	if err != nil {
+		return
+	}
 	for {
 		which, err := windows.WaitForMultipleObjects([]windows.Handle{r.ov.HEvent, r.stop}, false, windows.INFINITE)
 		if err != nil || which != windows.WAIT_OBJECT_0 {
