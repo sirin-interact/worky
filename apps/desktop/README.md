@@ -111,13 +111,15 @@ takes one more file and edit instruction with the same launcher settings,
 up to four edits in total. It uses the original base and includes the new
 result in the pending merge. The original workers and answers stay in place.
 
+![Adding an edit while a worker waits for a decision and has an incoming update](docs/pending-decision.png)
+
 On a daemon with `worker.inbox`, **Worker updates** shows facts sent between
 parallel tasks. Workers are prompted to check at startup, after an answer
 and before committing. The CLI must cooperate. A fetched update stays
 pending until the recipient reports it as applied or skipped. An expired
 update was never confirmed. Worky verifies the resulting files separately.
 
-![Adding an edit while a worker waits for a decision](docs/pending-decision.png)
+![The recipient reported applying the API update and all four checks passed](docs/worker-updates.png)
 
 Your starting branch stays where it was. Review and
 merge the result yourself. **Release worktrees** removes reservations and
