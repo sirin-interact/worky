@@ -191,10 +191,11 @@ func (b *winBackend) open(path string, recursive bool) (*winRoot, error) {
 		buf:       make([]byte, notifyBuffer),
 	}
 	r.ov.HEvent = completed
-	// Changes count from the first read. Do not return until it is armed.
-	ready := make(chan error, 1)
-	go b.read(r, ready)
-	if err := <-ready; err != nil {
+	// The system notes changes from the first read on, so the read is asked
+	// for before anyone is told the directory is watched.
+	asked := make(chan error)
+	go b.read(r, asked)
+	if err := <-asked; err != nil {
 		r.closed()
 		return nil, &pathError{op: "watch", path: path, err: err}
 	}
@@ -219,11 +220,13 @@ type pathError struct {
 func (e *pathError) Error() string { return e.op + " " + e.path + ": " + e.err.Error() }
 func (e *pathError) Unwrap() error { return e.err }
 
-// read passes on changes until it is told to stop or the directory goes.
-func (b *winBackend) read(r *winRoot, ready chan<- error) {
-	// Keep every read and its cancellation on the reader's thread. If the
-	// thread that issued a read is reused for blocking terminal I/O,
-	// CancelIoEx can wait for that unrelated operation to finish.
+// read passes on the changes in an open directory until it is told to stop
+// or the directory goes. It says in asked what became of the first read.
+//
+// It has a thread of its own. A read belongs to the thread that asked for it:
+// it is dropped when that thread ends, and canceling it hangs for as long as
+// that thread waits for something else, such as the output of a terminal.
+func (b *winBackend) read(r *winRoot, asked chan<- error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	defer close(r.done)
@@ -231,7 +234,7 @@ func (b *winBackend) read(r *winRoot, ready chan<- error) {
 	defer windows.CloseHandle(r.handle)
 
 	err := r.ask()
-	ready <- err
+	asked <- err
 	if err != nil {
 		return
 	}

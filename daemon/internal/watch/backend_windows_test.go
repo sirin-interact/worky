@@ -8,48 +8,51 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The thread adding a project can next be used for a blocking terminal read.
-// Removing the project must not wait for the terminal to produce output.
-func TestStopWhileCallerReadsPipe(t *testing.T) {
-	w := testWatcher(t)
-	var in, out windows.Handle
-	if err := windows.CreatePipe(&in, &out, nil, 0); err != nil {
-		t.Fatal(err)
-	}
-	defer windows.CloseHandle(in)
-
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	x, err := w.Add(t.TempDir(), "", func(Change) {})
+// Any thread of the process can start a watch, and then wait for something else
+// for hours, such as the output of a terminal. Windows does not cancel what a
+// thread has asked for while it waits like that.
+func TestStopWhileTheThreadThatAddedWaits(t *testing.T) {
+	w, err := New()
 	if err != nil {
-		windows.CloseHandle(out)
 		t.Fatal(err)
 	}
-
-	// Allow ReadFile to start before requesting cancellation.
-	stopped := make(chan struct{})
-	time.AfterFunc(50*time.Millisecond, func() {
-		x.Stop()
-		close(stopped)
-	})
-	// Release the pipe even if Stop is stuck so the test can clean up.
-	result := make(chan bool, 1)
+	var out, in windows.Handle
+	if err := windows.CreatePipe(&out, &in, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	added := make(chan *Watch)
+	over := make(chan struct{})
 	go func() {
-		defer windows.CloseHandle(out)
-		select {
-		case <-stopped:
-			result <- true
-		case <-time.After(waitLimit):
-			result <- false
+		defer close(over)
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		x, err := w.Add(dir, "", func(Change) {})
+		if err != nil {
+			t.Error(err)
+		}
+		added <- x
+		var n uint32
+		_ = windows.ReadFile(out, make([]byte, 1), &n, nil)
+	}()
+	x := <-added
+	time.Sleep(200 * time.Millisecond) // until it waits
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		if x != nil {
+			x.Stop()
 		}
 	}()
-	var buf [1]byte
-	var n uint32
-	if err := windows.ReadFile(in, buf[:], &n, nil); err != windows.ERROR_BROKEN_PIPE {
-		t.Fatalf("reading the closed pipe: %v", err)
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Error("the watch does not stop")
 	}
-	if !<-result {
-		t.Error("stopping a watch waited for an unrelated read on the caller's thread")
-	}
+	windows.CloseHandle(in)
+	<-over
+	windows.CloseHandle(out)
 	<-stopped
+	w.Close()
 }
