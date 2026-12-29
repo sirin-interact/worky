@@ -1382,6 +1382,11 @@
           },
           "model": "string",
           "name": "string",
+          "question?": {
+            "id": "string",
+            "message": "string",
+            "waiting": "boolean"
+          },
           "rows": "number",
           "sizeOwner": {
             "nullable": "string"
