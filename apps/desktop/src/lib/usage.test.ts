@@ -32,7 +32,7 @@ test("Codex rate limit windows show actual reset times", () => {
     secondary: { usedPercent: 43.8, windowDurationMins: 10080, resetsAt: now + 176400000 },
   } } }, now);
   assert.deepEqual(result.map((r) => r.percent), [0, 44]);
-  assert.deepEqual(result.map((r) => remaining(r, now)), ["1h 5m", "2d 1h"]);
+  assert.deepEqual(result.map((r) => remaining(r, now)), ["1시간 5분", "2일 1시간"]);
 });
 
 test("Claude status line windows drop expired data and preserve zero", () => {

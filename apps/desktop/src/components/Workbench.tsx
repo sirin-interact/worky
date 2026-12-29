@@ -187,6 +187,7 @@ function TabBar({ ws, group, pane, front, last }: { ws: Workspace; group: Tab[];
           onClick={() => split ? mergePanes(ws) : front && moveTab(ws, front.id, "side")}><Icon name="columns-2" /></button>
         <button type="button" class="ib" title={t("Task menu", "작업 메뉴")} aria-label={t("Task menu", "작업 메뉴")} onClick={more}><Icon name="ellipsis" /></button>
         {!panels.value.right && <button type="button" class="ib" title={t("Show the right panel (Ctrl+Alt+B)", "오른쪽 패널 열기 (Ctrl+Alt+B)")} aria-label={t("Show the right panel", "오른쪽 패널 열기")} onClick={toggleRight}><Icon name="panel-right" /></button>}
+        {!!panels.value.right && <span class="bar-rule" />}
       </>}
     </div>
   );

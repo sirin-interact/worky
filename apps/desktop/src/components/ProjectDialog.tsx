@@ -1,4 +1,4 @@
-import type { FsListResult, Project, Repository } from "@worky/protocol";
+import type { FsListResult, HostOS, Project, Repository } from "@worky/protocol";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { many, t } from "../lib/i18n.ts";
@@ -22,48 +22,77 @@ const modes: [SetupMode, () => string, IconName][] = [
 interface BrowserState {
   path: string;
   listing?: FsListResult;
-  repository?: Repository;
   error?: string;
+}
+interface RepositoryState {
+  path: string;
+  repository?: Repository;
   gitError?: string;
   inspected?: boolean;
 }
 
-function useFolder(host: Host, path: string, inspect: boolean, turn: number) {
+function useFolder(host: Host, path: string, turn: number) {
   const [state, set] = useState<BrowserState>({ path: "" });
   useEffect(() => {
     let live = true;
-    const update = (next: Partial<BrowserState>) => {
-      if (live) set((old) => ({ ...old, ...next, path }));
-    };
     set({ path });
     if (!host.ready) {
-      update({ error: t("The device is disconnected.", "기기와의 연결이 끊겼습니다.") });
+      set({ path, error: t("The device is disconnected.", "기기와의 연결이 끊겼습니다.") });
       return;
     }
     if (!absolutePath(path, host.os)) {
-      update({ error: t("Enter the whole path of a folder.", "폴더의 전체 경로를 입력하세요.") });
+      set({ path, error: t("Enter the whole path of a folder.", "폴더의 전체 경로를 입력하세요.") });
       return;
     }
     const timer = window.setTimeout(async () => {
       try {
-        const client = clientOf(host.config.id);
-        const listing = await client.request("fs.list", { path });
-        if (!live) return;
-        update({ listing });
-        if (inspect && supports(host, "project.inspect")) {
-          try {
-            const repository = await client.request("project.inspect", { path });
-            update({ repository, inspected: true });
-          } catch (err) {
-            if (err instanceof RequestError && err.code === "not_a_repository") update({ inspected: true });
-            else update({ gitError: messageFor(err), inspected: true });
-          }
-        } else update({ inspected: true });
-      } catch (err) { update({ error: messageFor(err) }); }
+        const listing = await clientOf(host.config.id).request("fs.list", { path });
+        if (live) set({ path, listing });
+      } catch (err) { if (live) set({ path, error: messageFor(err) }); }
     }, 165);
     return () => { live = false; clearTimeout(timer); };
-  }, [path, host.config.id, host.clientId, host.ready, inspect, turn]);
+  }, [path, host.config.id, host.clientId, host.ready, turn]);
   return state.path === path ? state : { path } as BrowserState;
+}
+
+/** What Git says of a folder: the one that is open, or the one picked in it. */
+function useRepository(host: Host, path: string, wanted: boolean, turn: number) {
+  const [state, set] = useState<RepositoryState>({ path: "" });
+  useEffect(() => {
+    let live = true;
+    set({ path });
+    if (!wanted || !host.ready || !absolutePath(path, host.os)) return;
+    if (!supports(host, "project.inspect")) {
+      set({ path, inspected: true });
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      try {
+        const repository = await clientOf(host.config.id).request("project.inspect", { path });
+        if (live) set({ path, repository, inspected: true });
+      } catch (err) {
+        if (!live) return;
+        set(err instanceof RequestError && err.code === "not_a_repository" ? { path, inspected: true } : { path, gitError: messageFor(err), inspected: true });
+      }
+    }, 165);
+    return () => { live = false; clearTimeout(timer); };
+  }, [path, host.config.id, host.clientId, host.ready, wanted, turn]);
+  return state.path === path ? state : { path } as RepositoryState;
+}
+
+/** The steps down to a folder, from home where it lies under it. */
+function trail(path: string, home: string, os: HostOS): { label: string; path: string }[] {
+  const steps: { label: string; path: string }[] = [];
+  if (!absolutePath(path, os)) return steps;
+  for (let at: string | null = path; at; at = parent(at, os)) {
+    if (home && samePath(at, home, os)) {
+      steps.unshift({ label: t("Home", "홈"), path: at });
+      break;
+    }
+    steps.unshift({ label: baseName(at), path: at });
+  }
+  // The last few say where one is. The rest is a step away.
+  return steps.length > 4 ? [{ label: "…", path: steps.at(-4)!.path }, ...steps.slice(-3)] : steps;
 }
 
 export function revealProject(host: Host, project: Project, preferred?: string) {
@@ -105,13 +134,20 @@ function FolderPicker({ host, available, changeHost, initial }: {
   const [submitting, setSubmitting] = useState(false);
   const submitLock = useRef(false);
   const listingRef = useRef<HTMLDivElement>(null);
-  const folder = useFolder(host, path, mode === "open", turn);
-  const { listing, repository: repo } = folder;
+  // In a folder that is open, one of its folders can be picked without going into it.
+  const [picked, setPicked] = useState("");
+  const [typing, setTyping] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const folder = useFolder(host, path, turn);
+  const { listing } = folder;
+  const target = mode === "open" && picked ? join(path, picked, os) : path;
+  const found = useRepository(host, target, mode === "open", turn);
+  const repo = found.repository;
   const up = parent(path, os);
   const inspect = supports(host, "project.inspect");
   const resolvedSource = repositorySource(source, os, host.home);
   const destName = name.trim() || (mode === "clone" ? repoName(resolvedSource) : "");
-  const dest = mode === "open" ? path : join(path, destName, os);
+  const dest = mode === "open" ? target : join(path, destName, os);
   const entries = (listing?.entries ?? []).filter((e) => e.type === "dir" && e.name !== ".git" &&
     (hidden || !e.name.startsWith(".")) && e.name.toLowerCase().includes(query.trim().toLowerCase()));
   const duplicate = repo && projects.value[id]?.find((p) => samePath(p.path, repo.root, os));
@@ -122,7 +158,7 @@ function FolderPicker({ host, available, changeHost, initial }: {
   const invalidBranch = creating && branchError(branch.trim());
   const compatible = mode === "open" || supports(host, mode === "clone" ? "project.clone" : "project.init");
   const canSubmit = host.ready && !!listing && compatible && !invalidName && !invalidSource && !invalidBranch &&
-    (mode !== "open" || !inspect || !!repo || (!!folder.inspected && !folder.gitError && init && !!up));
+    (mode !== "open" || !inspect || !!repo || (!!found.inspected && !found.gitError && init && !!parent(target, os)));
   const selectPath = (value: string, push = true, typing = false) => {
     if (push && value !== path && listing) setBack((prev) => [...prev, path].slice(-30));
     setInput(typing ? value : tilde(value, host.home, os));
@@ -130,11 +166,15 @@ function FolderPicker({ host, available, changeHost, initial }: {
       const field = pathField.current;
       if (field) field.scrollLeft = field.scrollWidth;
     });
+    setTyping(typing);
+    setPicked("");
     setInit(false);
     setQuery("");
     setError("");
     listingRef.current?.scrollTo(0, 0);
   };
+  const enter = (name: string) => selectPath(join(path, name, os));
+  const pick = (name: string) => { setPicked(name); setInit(false); setError(""); };
   const browseNative = async () => {
     setBusy(true);
     try {
@@ -152,7 +192,7 @@ function FolderPicker({ host, available, changeHost, initial }: {
       const { project } = mode === "clone"
         ? await client.request("project.clone", { source: resolvedSource, path: dest })
         : creating ? await client.request("project.init", { path: dest, existing: mode === "open", branch: branch.trim() })
-          : await client.request("project.add", { path });
+          : await client.request("project.add", { path: target });
       const single = repo?.worktree || project.path;
       save(historyKey, [single, ...recent.filter((item) => !samePath(item, single, os))].slice(0, 8));
       revealProject(host, project, single);
@@ -171,45 +211,79 @@ function FolderPicker({ host, available, changeHost, initial }: {
     : folder.error ? { bad: true, text: "" }
     : mode !== "open" ? invalidSource ? { text: source ? t("Enter an HTTPS or SSH address, or a path on this device.", "HTTPS나 SSH 주소 또는 이 기기의 경로를 입력하세요.") : "", bad: !!source }
       : destName && (invalidName || invalidBranch) ? { bad: true, text: invalidName || invalidBranch || "" } : { text: destName ? tilde(dest, host.home, os) : "" }
-    : !folder.inspected ? { text: "" }
+    : !found.inspected ? { text: "" }
     : repo ? { good: true, text: [duplicate?.name || baseName(repo.root), repo.worktree && (repo.branch ?? t("Detached HEAD", "분리된 HEAD")), duplicate ? t("Already added", "이미 추가됨") : repo.count > 1 && many(repo.count, "worktree", "worktrees", "워크트리 #개")].filter(Boolean).join(" · ") }
-    : folder.gitError ? { bad: true, text: folder.gitError } : { text: inspect ? t("Not a Git repository", "Git 저장소가 아닌 폴더") : "" };
+    : found.gitError ? { bad: true, text: found.gitError } : { text: inspect ? t("Not a Git repository", "Git 저장소가 아닌 폴더") : "" };
+  const steps = trail(path, host.home, os);
+  const veiled = !typing && steps.length > 0;
+  const known = (name: string) => !!projects.value[id]?.some((p) => samePath(p.path, join(path, name, os), os));
+  const line = <div class={classes("project-status", status.bad && "bad", "good" in status && "good")} aria-live="polite">
+    {status.text && <><Icon name={status.bad ? "triangle-alert" : "good" in status ? "check" : "folder"} size={15} /><span class="cut" title={status.text}>{status.text}</span></>}
+    {mode === "open" && listing && found.inspected && !repo && !found.gitError && parent(target, os) && supports(host, "project.init") &&
+      <button type="button" class="link" onClick={() => setInit(!init)}>{init ? t("Cancel", "취소") : t("Start one here", "여기에 저장소 만들기")}</button>}
+  </div>;
   return <Frame title={t("Add project", "프로젝트 추가")} size="project" action={action} busy={submitting || busy} error={error}
-    busyText={mode === "clone" && submitting ? t("Cloning…", "복제 중…") : t("Working…", "처리 중…")} disabled={!canSubmit} onSubmit={() => void submit()}
-    footer={available.length > 1 ? <div class="footer-host"><HostSelect available={available} host={host} change={changeHost} /></div> : undefined}>
+    busyText={mode === "clone" && submitting ? t("Cloning…", "복제 중…") : t("Working…", "처리 중…")} disabled={!canSubmit} onSubmit={() => void submit()} footer={line}>
     <div class="pick" role="tablist">{modes.map(([v, label, icon]) => <button type="button" role="tab" key={v} aria-pressed={mode === v} aria-selected={mode === v}
-      onClick={() => { setMode(v); setError(""); setInit(false); setName(""); }}><Icon name={icon} size={15} />{label()}</button>)}</div>
+      onClick={() => { setMode(v); setError(""); setInit(false); setName(""); setPicked(""); }}><Icon name={icon} size={15} />{label()}</button>)}</div>
     {mode === "clone" && <label class="box"><Icon name="link" color="var(--sky)" /><input data-first aria-label={t("Repository address", "저장소 주소")} placeholder="https://github.com/owner/repository.git" autoComplete="off" spellcheck={false}
       class="mono" value={source} onInput={(e) => { setSource(e.currentTarget.value); setError(""); }} /></label>}
-    <div class="box path-box">
-      <button type="button" class="ib s" aria-label={t("Back", "이전 폴더")} title={t("Back", "이전 폴더")} disabled={!back.length} onClick={() => { selectPath(back.at(-1)!, false); setBack(back.slice(0, -1)); }}><Icon name="arrow-left" size={15} /></button>
-      <button type="button" class="ib s" aria-label={t("Up", "상위 폴더")} title={t("Up", "상위 폴더")} disabled={!up} onClick={() => up && selectPath(up)}><Icon name="arrow-up" size={15} /></button>
-      <input data-first={mode !== "clone" || undefined} type="text" class="mono" ref={pathField} title={path} aria-label={mode === "open" ? t("Folder", "폴더") : t("Where to put it", "저장할 위치")} value={input} spellcheck={false}
-        autoComplete="off" onInput={(e) => selectPath(e.currentTarget.value, false, true)}
-        onKeyDown={(e) => { if (!e.isComposing && e.key === "Enter" && !canSubmit) { e.preventDefault(); refresh((n) => n + 1); } }} />
-      <button type="button" class="ib s" aria-label={t("Refresh", "새로 고침")} title={t("Refresh", "새로 고침")} onClick={() => refresh((n) => n + 1)}><Icon name="refresh-cw" size={14} /></button>
-      {nativeWindow && host.config.local && <button type="button" class="ib s" aria-label={t("Browse…", "찾아보기…")} title={t("Browse…", "찾아보기…")} onClick={() => void browseNative()}><Icon name="folder-open" size={15} /></button>}
+    <div class="path-row">
+      <div class="box path-box">
+        <button type="button" class="ib s" aria-label={t("Back", "이전 폴더")} title={t("Back", "이전 폴더")} disabled={!back.length} onClick={() => { selectPath(back.at(-1)!, false); setBack(back.slice(0, -1)); }}><Icon name="arrow-left" size={15} /></button>
+        <button type="button" class="ib s" aria-label={t("Up", "상위 폴더")} title={t("Up", "상위 폴더")} disabled={!up} onClick={() => up && selectPath(up)}><Icon name="arrow-up" size={15} /></button>
+        {/* The path is there to be typed over. Until it is, its steps lie on it. */}
+        <div class="path-line">
+          <input data-first={mode !== "clone" || undefined} type="text" class={classes("mono", veiled && "veiled")} ref={pathField} title={path} aria-label={mode === "open" ? t("Folder", "폴더") : t("Where to put it", "저장할 위치")} value={input} spellcheck={false}
+            autoComplete="off" onInput={(e) => selectPath(e.currentTarget.value, false, true)} onMouseDown={() => setTyping(true)} onBlur={() => setTyping(false)}
+            onKeyDown={(e) => {
+              if (e.isComposing) return;
+              if (e.key === "Enter" && !canSubmit) { e.preventDefault(); refresh((n) => n + 1); }
+              else if (/^(Arrow|Home|End|Backspace|Delete)/.test(e.key)) setTyping(true);
+            }} />
+          {veiled && <div class="trail">{steps.map((step, i) => <span key={step.path}>
+            {i > 0 && <Icon name="chevron-right" size={13} color="var(--dim)" />}
+            <button type="button" tabIndex={-1} class={classes("cut", i === steps.length - 1 && "here")} title={step.path} onClick={() => selectPath(step.path)}>{step.label}</button>
+          </span>)}</div>}
+        </div>
+        <button type="button" class="ib s" aria-label={t("Find in this folder", "현재 폴더에서 찾기")} title={t("Find in this folder", "현재 폴더에서 찾기")} aria-pressed={finding || !!query} onClick={() => { setFinding(!(finding || !!query)); setQuery(""); }}><Icon name="search" size={15} /></button>
+        <button type="button" class="ib s" aria-label={t("Hidden folders", "숨김 폴더 표시")} title={t("Hidden folders", "숨김 폴더 표시")} aria-pressed={hidden} onClick={() => setHidden(!hidden)}><Icon name="eye" size={15} /></button>
+        <button type="button" class="ib s" aria-label={t("Refresh", "새로 고침")} title={t("Refresh", "새로 고침")} onClick={() => refresh((n) => n + 1)}><Icon name="refresh-cw" size={14} /></button>
+      </div>
+      {nativeWindow && host.config.local && <button type="button" class="btn line" onClick={() => void browseNative()}><Icon name="folder-open" size={15} />{t("Browse…", "찾아보기…")}</button>}
     </div>
     <div class="browser">
       <div class="places scroll">
+        {available.length > 1 && <HostSelect available={available} host={host} change={changeHost} />}
         {host.home && place(host.home, t("Home", "홈"), "house")}
         {host.roots.map((item) => place(item, item, "hard-drive"))}
+        {!!recent.length && <span class="heading">{t("Recent", "최근")}</span>}
         {recent.map((item) => place(item, baseName(item), "history"))}
       </div>
       <div class="folders">
-        <label class="box s"><Icon name="search" size={15} color="var(--dim)" /><input placeholder={t("Find in this folder", "현재 폴더에서 찾기")} value={query} aria-label={t("Find in this folder", "현재 폴더에서 찾기")} spellcheck={false}
+        {(finding || !!query) && <label class="box s"><Icon name="search" size={15} color="var(--dim)" /><input placeholder={t("Find in this folder", "현재 폴더에서 찾기")} value={query} aria-label={t("Find in this folder", "현재 폴더에서 찾기")} spellcheck={false}
+          ref={(el) => { if (el && !el.dataset.met) { el.dataset.met = "1"; el.focus(); } }}
           onInput={(e) => setQuery(e.currentTarget.value)} onKeyDown={(e) => {
             if (e.isComposing) return;
-            if (e.key === "Enter") { e.preventDefault(); if (entries[0]) selectPath(join(path, entries[0].name, os)); }
-            if (e.key === "Escape" && query) { e.preventDefault(); setQuery(""); }
-          }} />
-          <button type="button" class="ib s" aria-label={t("Hidden folders", "숨김 폴더 표시")} title={t("Hidden folders", "숨김 폴더 표시")} aria-pressed={hidden} onClick={() => setHidden(!hidden)}><Icon name="eye" size={15} /></button>
-        </label>
+            if (e.key === "Enter") { e.preventDefault(); if (entries[0]) enter(entries[0].name); }
+            if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setQuery(""); setFinding(false); }
+          }} /></label>}
         <div class="folder-items scroll" ref={listingRef}>
           {folder.error ? <p class="note">{folder.error}</p>
             : listing && !entries.length ? <p class="note">{query ? t("No matching folders", "일치하는 폴더가 없습니다") : t("No folders in it", "하위 폴더가 없습니다")}</p>
-            : entries.map((entry) => <button type="button" class="row" key={entry.name} title={entry.name} onClick={() => selectPath(join(path, entry.name, os))}>
-              <Icon name="folder" size={15} color="var(--muted)" /><span class="cut grow">{entry.name}</span>{entry.link && <Icon name="link" size={13} color="var(--dim)" />}</button>)}
+            : entries.map((entry) => {
+              const on = mode === "open" && picked === entry.name;
+              // Where a folder is to be added, a click picks it. Elsewhere there is nothing to pick but the place.
+              return <div class={classes("row entry", on && "on")} key={entry.name} title={entry.name}>
+                <button type="button" class="entry-main" aria-pressed={mode === "open" ? on : undefined}
+                  onClick={() => mode === "open" ? pick(entry.name) : enter(entry.name)} onDblClick={() => enter(entry.name)}
+                  onKeyDown={(e) => { if (e.key === "ArrowRight") { e.preventDefault(); enter(entry.name); } }}>
+                  <Icon name="folder" size={15} color="var(--muted)" /><span class="cut grow">{entry.name}</span>{entry.link && <Icon name="link" size={13} color="var(--dim)" />}
+                  {entry.repo && <span class="aside repo"><Icon name="git-branch" size={13} color="var(--mint)" /><span class="cut">{entry.branch ?? t("Detached", "분리됨")}</span>{known(entry.name) && <span>{t("Added", "추가됨")}</span>}</span>}
+                </button>
+                <button type="button" class="ib s entry-in" tabIndex={-1} aria-label={t(`Open ${entry.name}`, `${entry.name} 열기`)} title={t("Open", "열기")} onClick={() => enter(entry.name)}><Icon name="chevron-right" size={14} /></button>
+              </div>;
+            })}
           {listing?.truncated && <p class="note">{t("There are more than can be shown.", "폴더가 너무 많아 일부만 표시합니다.")}</p>}
         </div>
       </div>
@@ -219,11 +293,6 @@ function FolderPicker({ host, available, changeHost, initial }: {
         onInput={(e) => { setName(e.currentTarget.value); setError(""); }} /></Field>}
       {creating && <Field label={t("First branch", "기본 브랜치")}><input aria-label={t("First branch", "기본 브랜치")} class="box mono" value={branch} spellcheck={false} onInput={(e) => setBranch(e.currentTarget.value)} /></Field>}
     </div>}
-    <div class={classes("project-status", status.bad && "bad", "good" in status && "good")} aria-live="polite">
-      {status.text && <><Icon name={status.bad ? "triangle-alert" : "good" in status ? "check" : "folder"} size={15} /><span class="cut" title={status.text}>{status.text}</span></>}
-      {mode === "open" && listing && folder.inspected && !repo && !folder.gitError && up && supports(host, "project.init") &&
-        <button type="button" class="link" onClick={() => setInit(!init)}>{init ? t("Cancel", "취소") : t("Start one here", "여기에 저장소 만들기")}</button>}
-    </div>
   </Frame>;
 }
 

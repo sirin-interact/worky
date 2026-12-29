@@ -178,13 +178,12 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
             items={all.map((m) => ({ label: m.project.name, hint: hostDetail(m.host), disabled: !m.host.ready, checked: m === member,
               onPick: () => { setMemberId(m.host.config.id + "/" + m.project.id); setBase(""); setError(""); setAccount(undefined); setOptions(optionsFor(m.host, agent)); } }))} />
         </Field>
-        <Field label={t("Branch", "브랜치")}>
+        <Field label={t("Branch", "브랜치")} aside={workspace ? undefined : known ? <span class="base">{t("Existing", "기존 브랜치")}</span>
+          : <button type="button" class="base" title={t("Starting point", "시작 지점")} onClick={(e) => openMenu(e.currentTarget, baseItems)}>
+            <span>{t("From ", "")}</span><span class="cut">{base || main}</span><span>{t("", "에서 분기")}</span><Icon name="chevron-down" size={12} /></button>}>
           {workspace ? <div class="box"><Icon name="git-branch" color="var(--mint)" /><span class="cut">{task?.branch}</span></div> :
             <Suggest first label={t("Branch", "브랜치")} value={branch} change={(v) => { setBranch(v); setError(""); }} icon={<Icon name="git-branch" color="var(--mint)" />} placeholder="feat/login" bad={!!name && !!problem}
-              fresh={{ hint: t("New branch", "새 브랜치"), icon: <Icon name="plus" size={14} color="var(--dim)" /> }} options={suggested}
-              aside={known ? <span class="aside">{t("Existing", "기존 브랜치")}</span>
-                : <button type="button" class="aside base" title={t("Starting point", "시작 지점")} onClick={(e) => openMenu(e.currentTarget, baseItems)}>
-                  <span class="cut">{t(`From ${base || main}`, `${base || main}에서 분기`)}</span></button>} />}
+              fresh={{ hint: t("New branch", "새 브랜치"), icon: <Icon name="plus" size={14} color="var(--dim)" /> }} options={suggested} />}
         </Field>
       </div>
       <Field label={t("Agent", "에이전트")} aside={<AccountPick host={host} agent={agent} projectId={repo.id} value={account} change={setAccount} />}>

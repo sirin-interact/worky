@@ -195,7 +195,7 @@ def check(page, root, env, remote):
     sync_action("원격을 추가")
     assert Path(git(root / "새 프로젝트", "remote", "get-url", "origin")).samefile(bare)
     page.keyboard.press("Escape")
-    page.locator(".side-foot").get_by_role("button", name="프로젝트 추가").click()
+    page.keyboard.press("Control+o")
     page.get_by_role("tab", name="저장소 복제").click()
     page.get_by_label("저장소 주소", exact=True).fill(str(bare))
     page.get_by_label("폴더 이름", exact=True).fill(checkout.name)
@@ -352,7 +352,11 @@ def check(page, root, env, remote):
 
     # What an agent has used shows without being asked for, as far as it is known.
     expect(page.locator(".quota.codex")).to_contain_text("37%")
-    expect(page.locator(".quota.claude")).to_contain_text("—")
+    expect(page.locator(".quota.claude.none")).to_have_count(1)
+    page.locator(".quota.codex").click()
+    expect(page.locator(".usage")).to_contain_text("37%")
+    page.keyboard.press("Escape")
+    expect(page.locator(".usage")).to_have_count(0)
     agents()
     for label in ("Claude Code", "Codex CLI", "Gemini CLI"):
         row = page.locator(".agent-entry > button").filter(has_text=label)

@@ -22,9 +22,9 @@ function object(input: unknown): Record<string, unknown> {
 function duration(minutes: unknown, fallback: string) {
   if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes <= 0) return fallback;
   if (minutes === 10080) return t("week", "주간");
-  if (minutes % 1440 === 0) return minutes / 1440 + "d";
-  if (minutes % 60 === 0) return minutes / 60 + "h";
-  return minutes + "m";
+  if (minutes % 1440 === 0) return minutes / 1440 + t("d", "일");
+  if (minutes % 60 === 0) return minutes / 60 + t("h", "시간");
+  return minutes + t("m", "분");
 }
 
 /** Accept only explicit usage. Missing or expired windows must never look like 0% usage. */
@@ -43,7 +43,7 @@ export function readLimits(input: unknown, now = Date.now()): LimitWindow[] {
       ? reset * (reset < 1e12 ? 1000 : 1) : undefined;
     if (resetsAt !== undefined && resetsAt <= now) return [];
     const label = typeof entry.label === "string" ? entry.label.slice(0, 12)
-      : duration(entry.windowDurationMins, index ? t("week", "주간") : "5h");
+      : duration(entry.windowDurationMins, index ? t("week", "주간") : t("5h", "5시간"));
     return [{ percent: Math.round(percent), label, resetsAt }];
   });
 }
@@ -64,8 +64,9 @@ export function geminiQuota(screen: string) {
 export function remaining(window: LimitWindow, now: number): string {
   if (!window.resetsAt) return window.label;
   const minutes = Math.ceil((window.resetsAt - now) / 60000);
-  if (minutes < 60) return Math.max(0, minutes) + "m";
+  const [d, h, m] = [t("d", "일"), t("h", "시간"), t("m", "분")];
+  if (minutes < 60) return Math.max(0, minutes) + m;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return hours + "h" + (minutes % 60 ? " " + minutes % 60 + "m" : "");
-  return Math.floor(hours / 24) + "d" + (hours % 24 ? " " + hours % 24 + "h" : "");
+  if (hours < 24) return hours + h + (minutes % 60 ? " " + minutes % 60 + m : "");
+  return Math.floor(hours / 24) + d + (hours % 24 ? " " + hours % 24 + h : "");
 }

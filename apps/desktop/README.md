@@ -35,7 +35,9 @@ whatever runs in it.
 1. Choose **Add project** to browse the selected device, create a repository,
    initialize a folder or clone from HTTPS, SSH or an absolute path on the
    device. Git handles authentication. Embedded passwords are rejected. A
-   directory inside a linked worktree opens that worktree.
+   directory inside a linked worktree opens that worktree. In the list, a
+   folder that is a Git checkout shows its branch. A click picks a folder, and
+   a double-click or its arrow goes into it.
 2. Use **+** on a project to create a task: a branch, and an agent or a shell
    to start in it. An agent can be given a model, an effort and a mode, as far
    as its CLI takes them. What is not picked is not passed, so the CLI's own
@@ -183,8 +185,9 @@ test a distribution instead of building the daemon from source.
 The bottom of the task list shows how much of their limits the installed agents
 have used. It reads small JSON snapshots from the selected device's home folder at
 `~/.worky/usage/{claude,codex,gemini}.json` every minute and when the window
-becomes visible. Claude Code and Codex show a dash until there is a reading,
-Gemini only appears with one.
+becomes visible. Claude Code and Codex show a dimmed mark until there is a
+reading, Gemini only appears with one. A click opens every limit of each agent
+with the time until it resets.
 
 **Settings → Agents** has a switch for each agent, all on at first. The app
 looks for installed agents by itself, also while it is open.
