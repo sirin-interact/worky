@@ -394,6 +394,13 @@ func (c *conn) dispatch(req protocol.Request) (result any, then func(), perr *pr
 		}
 		return protocol.SessionResult{Session: s.Info()}, nil, nil
 
+	case protocol.MethodSessionSleep:
+		params, perr := decode[protocol.SessionSleepParams](req)
+		if perr == nil {
+			perr = sessions.SetSleepAfter(params.Minutes)
+		}
+		return empty{}, nil, perr
+
 	case protocol.MethodTerminalAttach:
 		params, perr := decode[protocol.TerminalAttachParams](req)
 		if perr != nil {
@@ -409,6 +416,7 @@ func (c *conn) dispatch(req protocol.Request) (result any, then func(), perr *pr
 		ch, head := newChannel(id, s, s.Log, params.FromOffset, params.Backlog)
 		c.channels[id] = ch
 		c.mu.Unlock()
+		s.Look(1)
 		// The client learns the channel id from the response, so no frame
 		// for the channel may be sent before it.
 		return protocol.TerminalAttachResult{Channel: id, Head: head}, func() { c.activate(ch) }, nil
@@ -485,6 +493,7 @@ func (c *conn) detach(id uint32) bool {
 // removeLocked forgets a channel. The caller holds c.mu.
 func (c *conn) removeLocked(ch *channel) {
 	delete(c.channels, ch.id)
+	ch.sess.Look(-1)
 	if !ch.active {
 		return
 	}

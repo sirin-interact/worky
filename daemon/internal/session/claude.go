@@ -21,16 +21,19 @@ func claudeStatusLine(exe string) string {
 	return "\"" + escaped + "\" usage claude"
 }
 
-// readStatusLine returns the status line set in one of Claude's settings files,
-// if any. The files are only read, never changed.
-func readStatusLine(path ...string) map[string]any {
-	var settings struct {
-		StatusLine map[string]any `json:"statusLine"`
-	}
+// claudeSettings is what matters here of one of Claude's settings files.
+type claudeSettings struct {
+	StatusLine    map[string]any `json:"statusLine"`
+	RemoteControl bool           `json:"remoteControlAtStartup"`
+}
+
+// readSettings returns what one of Claude's settings files says, if it is
+// there. The files are only read, never changed.
+func readSettings(path ...string) (settings claudeSettings) {
 	if data, err := os.ReadFile(filepath.Join(path...)); err == nil {
 		_ = json.Unmarshal(data, &settings)
 	}
-	return settings.StatusLine
+	return settings
 }
 
 // envClaudeConfig names the directory Claude keeps everything in.
@@ -47,14 +50,14 @@ func userStatusLine(config string) map[string]any {
 		}
 		dir = filepath.Join(home, ".claude")
 	}
-	return readStatusLine(dir, "settings.json")
+	return readSettings(dir, "settings.json").StatusLine
 }
 
 // projectStatusLine reports whether the project in cwd brings a status line. Its
 // command can be anybody's. It is for Claude to run once the user trusts the
 // project, so Worky neither replaces nor repeats it.
 func projectStatusLine(cwd string) bool {
-	return readStatusLine(cwd, ".claude", "settings.local.json") != nil || readStatusLine(cwd, ".claude", "settings.json") != nil
+	return readSettings(cwd, ".claude", "settings.local.json").StatusLine != nil || readSettings(cwd, ".claude", "settings.json").StatusLine != nil
 }
 
 // addUsage has a status line keep the usage limits on the side. It shows what

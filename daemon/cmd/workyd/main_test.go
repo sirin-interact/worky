@@ -103,7 +103,7 @@ func TestReport(t *testing.T) {
 		}
 		return *p
 	}
-	for _, tt := range []struct{ hook, want string }{ // state, conversation, model, limited
+	for _, tt := range []struct{ hook, want string }{ // state, conversation, model, limited, settled
 		{`{"hook_event_name":"SessionStart","source":"startup","session_id":"x"}`, "|x||"},
 		{`{"hook_event_name":"SessionStart","source":"fork","session_id":"y","model":"opus"}`, "||opus|"},
 		{`{"hook_event_name":"UserPromptSubmit","session_id":"y"}`, "working|y||"},
@@ -112,6 +112,9 @@ func TestReport(t *testing.T) {
 		{`{"hook_event_name":"Stop","session_id":"y"}`, "done|||false"},
 		{`{"hook_event_name":"Stop","background_tasks":[]}`, "done|||false"},
 		{`{"hook_event_name":"Stop","background_tasks":[{"id":"1"}]}`, "working|||false"},
+		{`{"hook_event_name":"Stop","background_tasks":[],"session_crons":[]}`, "done|||false, settled"},
+		{`{"hook_event_name":"Stop","background_tasks":[{"id":"1"}],"session_crons":[]}`, "working|||false"},
+		{`{"hook_event_name":"Stop","background_tasks":[],"session_crons":[{"id":"1"}]}`, "done|||false"},
 		{`{"hook_event_name":"StopFailure","error":"rate_limit"}`, "done|||true"},
 		{`{"hook_event_name":"StopFailure","error":"server_error"}`, "done|||false"},
 		{`{"hook_event_name":"SessionStart","source":"fork"}`, ""},
@@ -129,6 +132,9 @@ func TestReport(t *testing.T) {
 				limited = strconv.FormatBool(*r.Limited)
 			}
 			sent += text((*string)(r.State)) + "|" + text(r.Conversation) + "|" + text(r.Model) + "|" + limited
+			if r.Settled != nil && *r.Settled {
+				sent += ", settled"
+			}
 		}
 		if sent != tt.want {
 			t.Errorf("%s: sent %q, want %q", tt.hook, sent, tt.want)

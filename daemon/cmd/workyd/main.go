@@ -388,6 +388,7 @@ func run(ctx context.Context, o *options) error {
 	defer sessions.Shutdown()
 	sessions.SetEnvironment(environment)
 	sessions.SetHold(outputHold)
+	go sessions.Doze(ctx)
 	if executable, err := os.Executable(); err == nil {
 		sessions.SetReporting("http://"+localAddr(ln.Addr())+"/v1/report/", executable)
 	}

@@ -113,7 +113,9 @@ func (s *Session) observe(p []byte) (changed bool) {
 	if s.closed {
 		return false
 	}
-	if title, ok := s.scan.write(p); ok && title != s.info.Title {
+	// Windows titles a new console with the path of its program, which says less
+	// than what a conversation that goes on was about.
+	if title, ok := s.scan.write(p); ok && title != s.info.Title && !(s.spec.resume && filepath.IsAbs(title)) {
 		s.info.Title = title
 		if s.titleTimer == nil {
 			s.titleTimer = time.AfterFunc(titleEvery, s.flushTitle)

@@ -73,8 +73,10 @@ func hooked(stdin io.Reader) (body protocol.Report, err error) {
 		Source string `json:"source"`
 		Model  string `json:"model"`
 		Error  string `json:"error"`
-		// What goes on in the background when a turn is over.
-		Tasks []json.RawMessage `json:"background_tasks"`
+		// What goes on in the background when a turn is over, and what is
+		// scheduled. Older versions do not tell.
+		Tasks     []json.RawMessage `json:"background_tasks"`
+		Scheduled []json.RawMessage `json:"session_crons"`
 	}
 	if err := json.NewDecoder(stdin).Decode(&input); err != nil {
 		return body, err
@@ -102,6 +104,10 @@ func hooked(stdin io.Reader) (body protocol.Report, err error) {
 		}
 		limited := input.Event == "StopFailure" && input.Error == "rate_limit"
 		body.Limited = &limited
+		if input.Tasks != nil && input.Scheduled != nil && len(input.Tasks)+len(input.Scheduled) == 0 {
+			settled := true
+			body.Settled = &settled
+		}
 	default:
 		return body, nil
 	}

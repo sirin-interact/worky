@@ -96,6 +96,9 @@ export interface Session {
   conversation?: string;
   /** The agent's last turn ended because its account had reached a limit. */
   limited?: boolean;
+  /** The daemon ended the agent because it had nothing to do. The session is
+   * exited, and goes on with `session.restart` and `resume`. */
+  asleep?: boolean;
 }
 
 /** Body of `POST /v1/report/<key>`. What is left out stays as it was. */
@@ -107,6 +110,8 @@ export interface Report {
   conversation?: string;
   /** Whether the last turn ended because the account had reached a limit. */
   limited?: boolean;
+  /** Goes with the state: nothing is left in the background or scheduled. */
+  settled?: boolean;
 }
 
 /** A git repository the daemon has been told about. */
@@ -394,6 +399,8 @@ export interface HostInfo {
   claudeStatusLine?: string;
   programs: Record<string, string>;
   shell: string;
+  /** Minutes an agent rests before it is put to sleep, or 0 for never. */
+  sleepAfter?: number;
 }
 
 export interface Repository {
@@ -452,6 +459,7 @@ export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMe
   "session.rename": { params: { sessionId: string; name: string }; result: Empty };
   "session.restart": { params: SessionRestartParams; result: { session: Session } };
   "session.close": { params: { sessionId: string }; result: Empty };
+  "session.sleepAfter": { params: { minutes: number }; result: Empty };
   "terminal.attach": { params: TerminalAttachParams; result: TerminalAttachResult };
   "terminal.detach": { params: { channel: number }; result: Empty };
   "terminal.resize": { params: TerminalResizeParams; result: Empty };

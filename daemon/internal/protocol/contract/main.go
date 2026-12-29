@@ -34,6 +34,7 @@ var methods = map[string][2]any{
 	p.MethodSessionRename:         {p.SessionRenameParams{}, none{}},
 	p.MethodSessionRestart:        {p.SessionRestartParams{}, p.SessionResult{}},
 	p.MethodSessionClose:          {p.SessionIDParams{}, none{}},
+	p.MethodSessionSleep:          {p.SessionSleepParams{}, none{}},
 	p.MethodTerminalAttach:        {p.TerminalAttachParams{}, p.TerminalAttachResult{}},
 	p.MethodTerminalDetach:        {p.TerminalDetachParams{}, none{}},
 	p.MethodTerminalResize:        {p.TerminalResizeParams{}, none{}},

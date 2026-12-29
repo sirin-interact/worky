@@ -100,6 +100,7 @@ type Manager struct {
 	env        Environment
 	accounts   Accounts
 	hold       time.Duration
+	sleepAfter int // in minutes, see SetSleepAfter
 }
 
 // Environment sees to the environment that programs inherit from this
@@ -120,6 +121,7 @@ func NewManager(logOptions termlog.Options) *Manager {
 		sessions:   make(map[string]*Session),
 		closing:    make(map[*Session]struct{}),
 		subs:       make(map[uint64]func(string, any)),
+		sleepAfter: defaultSleepAfter,
 	}
 }
 
@@ -201,12 +203,14 @@ func (m *Manager) SetEnvironment(env Environment) {
 // HostInfo tells about this machine, with what its user installed a moment ago.
 func (m *Manager) HostInfo() protocol.HostInfo {
 	m.mu.Lock()
-	env := m.env
+	env, sleepAfter := m.env, m.sleepAfter
 	m.mu.Unlock()
 	if env != nil {
 		env.Touch()
 	}
-	return HostInfo()
+	info := HostInfo()
+	info.SleepAfter = &sleepAfter
+	return info
 }
 
 // SetHold sets how long the output of a new session is held back while no
@@ -826,6 +830,12 @@ type Session struct {
 
 	reported time.Time // when the program last reported a state
 
+	// See sleep.go.
+	settled bool      // the program said that nothing goes on by itself
+	viewers int       // how many clients show the session
+	left    time.Time // when one last began or stopped to
+	dozing  bool      // the program ends to go on later
+
 	// What the output says about the session. See activity.go.
 	scan       titleScanner
 	quiet      *time.Timer // fires when the output has stopped
@@ -852,9 +862,12 @@ func (s *Session) begin(run *process, argv []string) {
 	s.info.Conversation, s.info.Limited = s.spec.conversation, false
 	s.typing = typing{}
 	s.info.Status, s.info.ExitCode = protocol.StatusRunning, nil
-	s.info.State, s.info.StateAt, s.info.Model = nil, nil, ""
-	s.info.Title = ""
-	s.scan, s.task = titleScanner{}, ""
+	s.info.Asleep, s.dozing, s.settled = false, false, false
+	s.info.State, s.info.StateAt = nil, nil
+	s.scan = titleScanner{}
+	if !s.spec.resume { // or it is still about the same, with the same model
+		s.info.Title, s.info.Model, s.task = "", "", ""
+	}
 	s.setActivity(protocol.ActivityBusy)
 	run.wrote()
 	s.stopTimers()
@@ -1010,6 +1023,9 @@ func (e *effects) add(more effects) {
 // case: macOS throws away what nobody read when a program ends. The caller
 // holds s.mu.
 func (s *Session) take(p []byte) (e effects) {
+	if s.dozing {
+		return e // a farewell would be all there is to see
+	}
 	if s.holding && len(s.held)+len(p) <= maxHeld {
 		s.held = append(s.held, p...)
 		return e
@@ -1229,11 +1245,14 @@ drain:
 	}
 	s.info.Status = protocol.StatusExited
 	s.info.Question = nil
-	s.info.State, s.info.StateAt = nil, nil
+	// One that sleeps still has the state it was put to sleep in.
+	if s.info.Asleep = s.dozing; !s.dozing {
+		s.info.State, s.info.StateAt = nil, nil
+	}
 	if s.info.Activity != protocol.ActivityIdle {
 		s.setActivity(protocol.ActivityIdle)
 	}
-	if state := run.cmd.ProcessState; state != nil {
+	if state := run.cmd.ProcessState; state != nil && !s.dozing {
 		code := state.ExitCode()
 		s.info.ExitCode = &code
 	}

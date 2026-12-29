@@ -44,10 +44,12 @@ type stored struct {
 	Account    string            `json:"account,omitempty"`
 	// Conversation is what the agent talked about, by its ID.
 	Conversation string `json:"conversation,omitempty"`
+	Asleep       bool   `json:"asleep,omitempty"`
 }
 
 type storedFile struct {
-	Sessions []stored `json:"sessions"`
+	Sessions   []stored `json:"sessions"`
+	SleepAfter *int     `json:"sleepAfter,omitempty"`
 }
 
 // Open returns a Manager with the sessions saved in file, all of them exited.
@@ -58,6 +60,9 @@ func Open(file string, logOptions termlog.Options) (*Manager, error) {
 	saved, err := statefile.Load[storedFile](file)
 	if err != nil {
 		return nil, err
+	}
+	if saved.SleepAfter != nil {
+		m.sleepAfter = *saved.SleepAfter
 	}
 	for _, st := range saved.Sessions {
 		if st.ID == "" || !validSize(st.Cols, st.Rows) || len(st.Command) == 0 {
@@ -100,6 +105,7 @@ func (m *Manager) restore(st stored) *Session {
 			Account:    st.Account,
 
 			Conversation: st.Conversation,
+			Asleep:       st.Asleep,
 		},
 	}
 	if !st.Shell {
@@ -122,7 +128,7 @@ func (s *Session) stored() stored {
 		Cols: s.info.Cols, Rows: s.info.Rows, ExitCode: s.info.ExitCode,
 		CreatedAt: s.info.CreatedAt, Title: s.info.Title, ActivityAt: s.info.ActivityAt,
 		Offset: s.reserved, StatusLine: s.spec.statusLine, Account: s.spec.account,
-		Conversation: s.spec.conversation,
+		Conversation: s.spec.conversation, Asleep: s.info.Asleep,
 	}
 }
 
@@ -145,7 +151,10 @@ func (m *Manager) save() {
 	if m.file == "" || m.frozen {
 		return
 	}
-	out := storedFile{Sessions: []stored{}}
+	m.mu.Lock()
+	sleepAfter := m.sleepAfter
+	m.mu.Unlock()
+	out := storedFile{Sessions: []stored{}, SleepAfter: &sleepAfter}
 	for _, s := range m.all() {
 		// The scheduler owns recovery. Worker environments contain one-use
 		// credentials and must never become restartable terminal sessions.

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
@@ -176,6 +177,13 @@ type typing struct {
 	mention bool // it ends in the name of a file, for which Enter can stand too
 	entered bool // nothing was typed since Enter
 	last    rune
+
+	// What only this Claude knows, see alone.
+	line    string // how the text begins that is in the input
+	command bool   // a line was sent that Claude may have taken as a command
+	tuned   bool   // so it did, or a key changed a setting
+	mode    bool   // Shift+Tab was pressed since the last message
+	moded   bool   // and at any time
 }
 
 // Typed notes what a user types. Whether there is text that was not sent can
@@ -217,14 +225,20 @@ func (t *typing) add(text string, state protocol.State) protocol.State {
 	}
 	if pasted, ok := strings.CutPrefix(text, "\x1b[200~"); ok {
 		// Lines in it do not send it.
-		_, text, _ = strings.Cut(pasted, "\x1b[201~")
+		pasted, text, _ = strings.Cut(pasted, "\x1b[201~")
 		t.unsent, t.entered = true, false
+		t.typed(pasted)
 	}
 	if strings.HasPrefix(text, "\x1b") {
 		// Escape, Shift+Tab and a click can answer. The others are keys such as
 		// an arrow.
 		if waiting && (text == "\x1b" || text == "\x1b[Z" || strings.HasPrefix(text, "\x1b[<0;") && strings.HasSuffix(text, "M")) {
 			return protocol.StateWorking
+		}
+		if text == "\x1b[Z" {
+			t.mode, t.moded = true, true
+		} else if text == "\x1bp" || text == "\x1bt" || text == "\x1bo" {
+			t.tuned = true // Alt with these is for the model, thinking and fast mode
 		}
 		return state
 	}
@@ -238,25 +252,45 @@ func (t *typing) add(text string, state protocol.State) protocol.State {
 			if !t.mention && t.last != '\\' {
 				t.unsent = false
 			}
+			if t.last != '\\' {
+				t.enter()
+			}
 			t.mention, t.entered = false, t.last != '\\'
 		case r == '\x03': // Ctrl+C
-			t.unsent, t.mention = false, false
+			t.unsent, t.mention, t.line = false, false, ""
+		case r == '\x7f' && t.line != "":
+			_, size := utf8.DecodeLastRuneInString(t.line)
+			t.line = t.line[:len(t.line)-size]
 		case r == ' ':
 			t.mention = false
+			t.typed(" ")
 		case working && !t.unsent && len(text) == 1 && unicode.IsDigit(r):
 			// Claude tells a question only once it has waited for a while, so
 			// this can be the answer to one.
 		case typed:
 			t.unsent, t.mention, t.entered = true, t.mention || r == '@', false
+			t.typed(string(r))
 		}
 		t.last = r
 	}
 	return state
 }
 
+// typed notes text that goes to the input. The beginning is enough.
+func (t *typing) typed(text string) {
+	if t.command {
+		// What was sent before did not become a message.
+		t.command, t.tuned = false, true
+	}
+	if len(t.line) < 64 {
+		t.line += text
+	}
+}
+
 // sent notes that Claude was sent something.
 func (t *typing) sent() {
 	t.spoken = true
+	t.command, t.mode = false, false
 	if t.entered {
 		t.unsent, t.mention = false, false
 	}
@@ -347,6 +381,11 @@ func (m *Manager) Move(p protocol.SessionMoveParams) (*Session, *protocol.Error)
 func (s *Session) movable(force bool) (conversation string, perr *protocol.Error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.carries(force)
+}
+
+// carries does the work of movable. The caller holds s.mu.
+func (s *Session) carries(force bool) (conversation string, perr *protocol.Error) {
 	info := &s.info
 	switch {
 	case info.Managed != nil:
