@@ -74,7 +74,19 @@ def daemon(binary, origin, config, env):
             proc.wait(timeout=15)
 
 
-def check(page, root, env):
+def listen(page):
+    """Collects what the page's daemons send it in binary frames."""
+    heard = bytearray()
+
+    def add(payload):
+        if isinstance(payload, bytes):
+            heard.extend(payload)
+
+    page.on("websocket", lambda ws: ws.on("framereceived", add))
+    return heard
+
+
+def check(page, root, env, heard):
     source = root / "source"
     checkout = root / "한글 작업"
     source.mkdir()
@@ -196,6 +208,27 @@ def check(page, root, env):
     expect(task).to_contain_text("feat/smoke")
     assert "feat/smoke" in git(checkout, "worktree", "list", "--porcelain")
     page.locator(".xterm-screen").first.wait_for()
+
+    # What a program puts out while the window is minimised arrives when the
+    # terminal is seen again, and not before.
+    def hide(hidden):
+        page.evaluate("""hidden => {
+            Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+            document.dispatchEvent(new Event("visibilitychange"));
+        }""", hidden)
+
+    page.locator(".group.main .xterm-helper-textarea").focus()
+    page.keyboard.insert_text("sleep 3; echo late-$((40+2))")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(1000)
+    hide(True)
+    page.wait_for_timeout(4000)
+    assert b"late-42" not in heard
+    hide(False)
+    deadline = time.monotonic() + 30
+    while b"late-42" not in heard and time.monotonic() < deadline:
+        page.wait_for_timeout(200)
+    assert b"late-42" in heard
     task.click(button="right")
     menu("이름 바꾸기")
     page.get_by_label("이름", exact=True).fill("연기 시험")
@@ -735,12 +768,13 @@ def main():
                 page.set_default_timeout(45000)
                 expect.set_options(timeout=30000)
                 errors = []
-                page.on("pageerror", lambda exc: errors.append(exc))
+                page.on("pageerror", lambda exc: errors.append(exc.stack or exc))
+                heard = listen(page)
                 page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
                 query = urlencode({"daemon": f"ws://{local[0]}/v1/ws", "token": local[1]})
                 page.goto(origin + "/?" + query)
                 try:
-                    check(page, root, env)
+                    check(page, root, env, heard)
                 except Exception:
                     if folder := os.environ.get("WORKY_SHOTS"):
                         page.screenshot(path=str(Path(folder) / "failure.png"))

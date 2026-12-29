@@ -195,10 +195,12 @@ export function TerminalView({ host, session }: Props) {
     };
 
     let attachedTo = "";
+    let turn = 0; // what an attachment before this one still brings is not for us
     const attach = () => {
       const connection = client.hello?.clientId ?? "";
-      if (disposed || client.state !== "open" || attachedTo === connection) return;
+      if (disposed || document.hidden || client.state !== "open" || attachedTo === connection) return;
       attachedTo = connection;
+      const mine = ++turn;
       channel = -1; // a channel of an earlier connection means nothing now
       const sessionId = latest.current.session.id;
       // After a lost connection the stream goes on from where it stopped.
@@ -206,9 +208,9 @@ export function TerminalView({ host, session }: Props) {
       inflight.length = 0;
       readQuota.cancel();
       replayEnd = Infinity;
-      client.attach(params, onFrame).then(
+      client.attach(params, (f) => { if (mine === turn) onFrame(f); }).then(
         (result) => {
-          if (disposed) {
+          if (disposed || mine !== turn) {
             client.detach(result.channel);
             return;
           }
@@ -219,11 +221,27 @@ export function TerminalView({ host, session }: Props) {
           if (latest.current.session.sizeOwner === null) takeSize();
         },
         (error: RequestError) => {
+          if (mine !== turn) return;
           attachedTo = "";
           if (error.code !== "disconnected") term.write(`\r\n\x1b[31m${error.message}\x1b[0m\r\n`);
         },
       );
     };
+
+    // In a minimised window the browser lets the terminal parse only now and
+    // then, and output would pile up. The daemon keeps it anyway, so the
+    // terminal lets go and carries on from there when it is seen again.
+    const onVisible = () => {
+      if (!document.hidden) {
+        term.write(EMPTY, attach); // after what is still to be parsed
+        return;
+      }
+      turn++;
+      if (channel >= 0) client.detach(channel);
+      channel = -1;
+      attachedTo = "";
+    };
+    document.addEventListener("visibilitychange", onVisible);
 
     /**
      * Makes the session the size of this view, on behalf of the user. An ended
@@ -350,6 +368,7 @@ export function TerminalView({ host, session }: Props) {
       readQuota.cancel();
       observer.disconnect();
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
       stopTheme();
       hooks.forEach((h) => h.dispose());
       if (channel >= 0) client.detach(channel);
