@@ -8,6 +8,7 @@ const (
 	MethodAccountRename     = "account.rename"
 	MethodAccountRemove     = "account.remove"
 	MethodAccountSetDefault = "account.setDefault"
+	MethodAccountUsage      = "account.usage"
 	MethodSessionMove       = "session.move"
 
 	EventAccountChanged = "account.changed"
@@ -15,7 +16,7 @@ const (
 
 var AccountMethods = []string{
 	MethodAccountList, MethodAccountAdd, MethodAccountRename, MethodAccountRemove, MethodAccountSetDefault,
-	MethodSessionMove,
+	MethodAccountUsage, MethodSessionMove,
 }
 
 // Agent is a program that can be signed in to several accounts side by side.
@@ -77,6 +78,17 @@ type AccountAddParams struct {
 
 type AccountResult struct {
 	Account Account `json:"account"`
+}
+
+type AccountIDParams struct {
+	AccountID string `json:"accountId"`
+}
+
+// AccountUsage says how much of its limits an account has used.
+type AccountUsage struct {
+	RateLimits
+	// At is when that was so, or nil when nothing is known. RFC 3339, UTC.
+	At *string `json:"at"`
 }
 
 type AccountRenameParams struct {

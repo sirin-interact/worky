@@ -311,8 +311,9 @@ left out when it is not known. `session.restart` can go on with it once somethin
 has been said in it.
 
 `limited` is `true` when the last turn of the session's Claude ended because its
-provider would not take more. As a rule its account has reached a limit. It goes
-away when the next turn starts, and when the agent is started again.
+provider would not take more. As a rule its account has reached a limit, which
+`account.usage` tells. It goes away when the next turn starts, and when the
+agent is started again.
 
 `worktree` is the `path` of the worktree that `cwd` is in, character for
 character as that worktree's entry in its project has it. It is `null` when
@@ -987,6 +988,7 @@ stay, to tell whose it was.
 | `account.rename` | `{ accountId, name }` | `{}` |
 | `account.remove` | `{ accountId, force? }` | `{}` |
 | `account.setDefault` | `{ agent, accountId?, projectId? }` | `{}` |
+| `account.usage` | `{ accountId }` | `{ primary, secondary, at }` |
 | `session.move` | `{ sessionId, account, force? }` | `{ session }` |
 
 - `account.list` answers with what is known. The agents are asked about the
@@ -1008,6 +1010,14 @@ stay, to tell whose it was.
   is dropped. `defaults` has the ones for everywhere, by agent, and `projects`
   has those of projects, by the project's id and then by agent.
 
+- `account.usage` tells how much of its limits an account has used. `primary` is
+  the one for some hours and `secondary` the one for the week, each `null` when it
+  is not known, with `usedPercent` and, where known, `windowDurationMins` and
+  `resetsAt`, a Unix time in seconds. `at` is when that was so, or `null` when
+  nothing is known. Codex is asked at that moment, and asks its provider. Claude
+  is not: it says so while it works in a session that was created with
+  `claudeStatusLine`. What it said last can be old, so show `at`, and nothing for
+  a window whose `resetsAt` has passed.
 - `session.move` has a session go on with its conversation in another account.
   The daemon ends the Claude in it, the same way as `session.close` does, and
   starts one that resumes the conversation with the options of the one before.

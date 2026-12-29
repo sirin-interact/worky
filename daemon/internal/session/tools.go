@@ -161,16 +161,22 @@ var usageSlot = make(chan struct{}, 1)
 // ReadCodex queries only on an explicit client request. No account, token or
 // session payload is forwarded.
 func ReadCodex(parent context.Context) (protocol.RateLimits, *protocol.Error) {
-	var empty protocol.RateLimits
 	select {
 	case usageSlot <- struct{}{}:
 		defer func() { <-usageSlot }()
 	default:
-		return empty, protocol.Errorf(protocol.ErrBusy, "a Codex usage request is in progress")
+		return protocol.RateLimits{}, protocol.Errorf(protocol.ErrBusy, "a Codex usage request is in progress")
 	}
+	return ReadCodexAs(parent, Login{})
+}
+
+// ReadCodexAs does the same for one of several accounts, and leaves it to the
+// caller how many run at a time.
+func ReadCodexAs(parent context.Context, login Login) (protocol.RateLimits, *protocol.Error) {
+	var empty protocol.RateLimits
 	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 	defer cancel()
-	answer, err := askCodex(ctx, Login{}, `"method":"account/rateLimits/read"`)
+	answer, err := askCodex(ctx, login, `"method":"account/rateLimits/read"`)
 	if errors.Is(err, exec.ErrNotFound) {
 		return empty, protocol.Errorf(protocol.ErrNotFound, "Codex CLI not found")
 	}

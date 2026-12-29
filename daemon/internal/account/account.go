@@ -15,7 +15,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"os"
@@ -56,6 +55,7 @@ type Options struct {
 	// Ask and SignOut stand in for the agents in tests.
 	Ask     func(ctx context.Context, agent protocol.Agent, login session.Login) (session.Identity, error)
 	SignOut func(ctx context.Context, agent protocol.Agent, login session.Login) error
+	Limits  func(ctx context.Context, login session.Login) (protocol.RateLimits, *protocol.Error)
 }
 
 // Manager owns the accounts.
@@ -113,6 +113,9 @@ func Open(o Options) (*Manager, error) {
 	}
 	if o.SignOut == nil {
 		o.SignOut = session.SignOut
+	}
+	if o.Limits == nil {
+		o.Limits = session.ReadCodexAs
 	}
 	saved, err := statefile.Load[stored](o.File)
 	if err != nil {
@@ -694,18 +697,4 @@ func (m *Manager) loginOf(a *account) session.Login {
 		login.Drop = codexPrivate
 	}
 	return login
-}
-
-// UsageFile returns where the usage limits are kept that Claude told its status
-// line: those of an account, or of the user's own when id is "". home is the
-// user's home directory.
-func UsageFile(home, id string) (string, error) {
-	name := "claude.json"
-	if id != "" {
-		if !validID(id) {
-			return "", fmt.Errorf("no account %q", id)
-		}
-		name = "claude-" + id + ".json"
-	}
-	return filepath.Join(home, ".worky", "usage", name), nil
 }

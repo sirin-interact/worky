@@ -106,6 +106,34 @@
       },
       "result": {}
     },
+    "account.usage": {
+      "params": {
+        "accountId": "string"
+      },
+      "result": {
+        "at": {
+          "nullable": "string"
+        },
+        "primary": {
+          "nullable": {
+            "resetsAt?": "number",
+            "usedPercent": {
+              "nullable": "number"
+            },
+            "windowDurationMins?": "number"
+          }
+        },
+        "secondary": {
+          "nullable": {
+            "resetsAt?": "number",
+            "usedPercent": {
+              "nullable": "number"
+            },
+            "windowDurationMins?": "number"
+          }
+        }
+      }
+    },
     "attempt.ask": {
       "params": {
         "attemptId": "string",

@@ -97,6 +97,7 @@ var methods = map[string][2]any{
 	p.MethodAccountRename:         {p.AccountRenameParams{}, none{}},
 	p.MethodAccountRemove:         {p.AccountRemoveParams{}, none{}},
 	p.MethodAccountSetDefault:     {p.AccountSetDefaultParams{}, none{}},
+	p.MethodAccountUsage:          {p.AccountIDParams{}, p.AccountUsage{}},
 	p.MethodSessionMove:           {p.SessionMoveParams{}, p.SessionResult{}},
 }
 
