@@ -20,7 +20,10 @@ import { arrange, neighbor, placeTab, type Pane, type PaneLayout } from "./layou
 import { baseName, samePath } from "./paths.ts";
 import { load, save } from "./util.ts";
 import { canIntegrateClaude } from "./usage.ts";
-import { agentCommand, forgetProfile, launcherCommand, optionsFor, prefs, settings, showsUsage } from "./preferences.ts";
+import { agentCommand, forgetProfile, launcherCommand, optionsFor, overrides, prefs, settings, showsUsage } from "./preferences.ts";
+import { parallelPlan, splitRequest, type Edit } from "./planning.ts";
+import { runChanged, submitPlan, watchRuns } from "./runs.ts";
+import { canRequest, recordLaunch } from "./requests.ts";
 import { endpoint, messageFor } from "./validation.ts";
 import { changed, reconnected, watchDir, type Listener } from "./watch.ts";
 
@@ -45,6 +48,8 @@ export interface Host {
   roots: string[];
   info?: HostInfo;
   capabilities: string[];
+  taskAgents?: string[];
+  runSlots?: number;
   version: string;
   ready: boolean;
   /** When it was last connected, if ever, as Date.now() has it. */
@@ -151,6 +156,7 @@ export const now = signal(Date.now());
 export const notice = signal<{ text: string; failed: boolean; code?: string } | null>(null);
 
 export type Dialog =
+  | { kind: "decisions" }
   | { kind: "workspace"; project?: string }
   | { kind: "project"; mode?: "open" | "new" | "clone" }
   | { kind: "host"; hostId?: string }
@@ -249,7 +255,8 @@ async function loadHost(hostId: string): Promise<void> {
   if (!hello) return;
   const live = () => client === clients.get(hostId) && client.hello === hello;
   patchHost(hostId, { os: hello.host.os, hostname: hello.host.hostname, clientId: hello.clientId,
-    version: hello.daemon.version, capabilities: hello.capabilities ?? [] });
+    version: hello.daemon.version, capabilities: hello.capabilities ?? [], taskAgents: hello.taskAgents, runSlots: hello.runSlots });
+  watchRuns(hostId, client, report);
   const changes = new Map<string, Project | null>();
   projectChanges.set(hostId, changes);
   void readPrograms(hostId).catch(() => {});
@@ -289,6 +296,7 @@ const closedWhileLoading = new Map<string, Set<string>>();
 function onEvent(hostId: string, message: EventMessage): void {
   const list = sessions.value[hostId] ?? [];
   switch (message.event) {
+    case "run.changed": runChanged(hostId, message.data); break;
     case "session.created":
     case "session.updated": {
       const next = message.data.session;
@@ -353,6 +361,7 @@ function connect(config: HostConfig, missingToken = false): void {
         save("lastOpen", lastOpen);
       }
       patchHost(config.id, { state, detail, ready: false, lastOpen: lastOpen[config.id] });
+      if (state !== "open") watchRuns(config.id);
       if (state === "open") {
         // What was known before the connection dropped may be out of date.
         sessions.value = { ...sessions.value, [config.id]: [] };
@@ -373,6 +382,7 @@ function connect(config: HostConfig, missingToken = false): void {
 }
 
 function forget(hostId: string): void {
+  watchRuns(hostId);
   clients.get(hostId)?.stop();
   clients.delete(hostId);
   closedWhileLoading.delete(hostId);
@@ -791,25 +801,61 @@ export function nextWaiting(): void {
   if (next.agent) showTab(next, "s:" + next.agent.id);
 }
 
+export function parallelEdits(host: Host, request: string) {
+  return supports(host, "run.strictPaths") && (host.runSlots ?? 0) >= 2 ? splitRequest(request) : undefined;
+}
+
+async function startParallel(ws: Workspace, command: string[], request: string, edits: Edit[], statusLine: boolean) {
+  const start = performance.now();
+  try {
+    const client = clientOf(ws.hostId);
+    const hello = client.hello;
+    const status = await client.request("git.status", { path: ws.path });
+    if (!hello || client.hello !== hello) throw new Error(t("Reconnect first.", "먼저 다시 연결하세요."));
+    if (!status.head || status.truncated || status.files.length) {
+      say(t("Keeping local changes in one session", "커밋되지 않은 변경을 포함해 한 세션에서 진행합니다"));
+      return startSession(ws, command, "main", statusLine, request);
+    }
+    const plan = parallelPlan(ws.projectId, status.head, edits, command, hello.runSlots!);
+    const receipt = await submitPlan(client, plan);
+    runChanged(ws.hostId, receipt);
+    recordLaunch(start);
+    say(t("Started in separate branches", "별도 브랜치에서 작업을 시작했습니다"));
+    return true;
+  } catch (error) {
+    report(error);
+    return false;
+  }
+}
+
 /** Only launches made from the agent picker can enable CLI integrations.
  * Manual commands, shell sessions and existing --settings are left intact. */
 export function startLauncher(
-  ws: Workspace, id: string, target: Pane | "dock" = "main", command = agentCommand(ws.host, id, optionsFor(ws.host, id)),
+  ws: Workspace, id: string, target: Pane | "dock" = "main", command = agentCommand(ws.host, id, optionsFor(ws.host, id)), task?: string,
 ) {
+  if (task && !canRequest(clientOf(ws.hostId).hello, id, command, !!overrides(ws.hostId)[id])) {
+    report(new Error(t("This launcher cannot start a request.", "이 실행 설정으로 요청을 보낼 수 없습니다.")));
+    return Promise.resolve(false);
+  }
   const statusLine = id === "claude" && showsUsage(ws.hostId, "claude") &&
     !!ws.host.info?.claudeStatusLine && canIntegrateClaude(command);
-  return startSession(ws, command, target, statusLine);
+  const edits = task ? parallelEdits(ws.host, task) : undefined;
+  if (edits && command && task) return startParallel(ws, command, task, edits, statusLine);
+  return startSession(ws, command, target, statusLine, task);
 }
 
-export async function startSession(ws: Workspace, command?: string[], target: Pane | "dock" = "main", statusLine = false): Promise<void> {
+export async function startSession(ws: Workspace, command?: string[], target: Pane | "dock" = "main", statusLine = false, task?: string): Promise<boolean> {
   try {
+    const start = performance.now();
     const result = await clientOf(ws.hostId).request("session.create", {
+      ...(task ? { task } : {}),
       cwd: ws.path,
       cols: 100,
       rows: 30,
       command: command ?? launcherCommand(ws.hostId, "shell"),
       ...(statusLine ? { claudeStatusLine: true } : {}),
     });
+    if (task) recordLaunch(start);
     const created = result.session;
     if (!sessions.peek()[ws.hostId]?.some((s) => s.id === created.id)) {
       onEvent(ws.hostId, { event: "session.created", data: result });
@@ -817,8 +863,10 @@ export async function startSession(ws: Workspace, command?: string[], target: Pa
     const id = "s:" + created.id;
     if (target === "main" || current.peek()?.key !== ws.key) showTab(ws, id);
     else moveTab(ws, id, target);
+    return true;
   } catch (error) {
     report(error);
+    return false;
   }
 }
 

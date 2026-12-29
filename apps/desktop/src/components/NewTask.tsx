@@ -3,20 +3,22 @@
 // not have stays in its place, dimmed.
 
 import type { GitBranch } from "@worky/protocol";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { LAUNCHERS, shellName } from "../lib/agents.ts";
 import { josa, t } from "../lib/i18n.ts";
 import { installed, startsWith } from "../lib/launch.ts";
 import { abilities, COMMON_EFFORTS, fit, type Options } from "../lib/options.ts";
-import { agentCommand, optionsFor, prefs, rememberOptions, setPref } from "../lib/preferences.ts";
+import { canRequest } from "../lib/requests.ts";
+import { agentCommand, optionsFor, overrides, prefs, rememberOptions, setPref } from "../lib/preferences.ts";
 import {
-  allWorkspaces, clientOf, closedProjects, current, dialog, filter, groups, projects, query, select, startLauncher, workspaceKey, type WorkspaceRef,
+  allWorkspaces, clientOf, closedProjects, current, dialog, filter, groups, parallelEdits, projects, query, select, startLauncher, workspaceKey, type WorkspaceRef,
 } from "../lib/store.ts";
 import { ago, joinCommand, splitCommand } from "../lib/util.ts";
 import { branchError, messageFor } from "../lib/validation.ts";
 import { close, Field, Frame, hostDetail, Select, Suggest } from "./Form.tsx";
 import { AgentMark, Icon } from "./Icons.tsx";
+import { parallelHint } from "./QuickTask.tsx";
 import { openMenu } from "./Menu.tsx";
 
 const SHELLS = ["pwsh", "powershell", "cmd", "bash", "zsh", "fish", "nu", "sh"];
@@ -46,6 +48,8 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
   const [lowered, setLowered] = useState<{ from: string; to: string }>();
   const [shell, setShell] = useState("");
   const [edited, setEdited] = useState<string | null>(null);
+  const [request, setRequest] = useState("");
+  const submitted = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -77,7 +81,12 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
   const name = branch.trim();
   const known = branches.find((b) => !b.remote && b.name === name);
   const main = repo.worktrees.find((w) => w.main)?.branch ?? "HEAD";
-  const problem = !host.ready ? t("The device is disconnected.", "기기와의 연결이 끊겼습니다.")
+  const prompt = request.trim();
+  const parallel = parallelEdits(host, prompt);
+  const accepts = edited === null && canRequest(host, agent, command, !!overrides(hostId)[agent]);
+  const problem = prompt && !accepts ? t("Use a built-in agent or clear the request.", "기본 에이전트를 선택하거나 요청을 비우세요.")
+    : workspace && !task ? t("This task is no longer available.", "이 작업을 더 이상 사용할 수 없습니다.")
+    : !host.ready ? t("The device is disconnected.", "기기와의 연결이 끊겼습니다.")
     : workspace ? ""
     : empty ? t("Make the first commit in this project first.", "프로젝트에 첫 커밋을 먼저 만드세요.")
     : name && (branchError(name) || (repo.worktrees.some((w) => w.branch === name) ? t("Another task uses this branch.", "다른 작업에서 사용 중인 브랜치입니다.") : ""));
@@ -107,17 +116,18 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
   };
 
   const submit = async () => {
-    if (busy || problem || (!workspace && !name)) return;
+    if (submitted.current || busy || problem || (!workspace && !name)) return;
     const run = edited === null ? command : splitCommand(edited);
     if (edited !== null && !run?.length) return setError(t("Enter a command.", "명령을 입력하세요."));
+    submitted.current = true;
+    setBusy(true);
     setPref("launcher", agent);
     if (agent !== "shell") rememberOptions(hostId, agent, options);
     if (task) {
-      close();
-      void startLauncher(task, agent, "main", run);
+      if (await startLauncher(task, agent, "main", run, prompt)) close();
+      else { submitted.current = false; setBusy(false); }
       return;
     }
-    setBusy(true);
     setError("");
     try {
       const { worktree } = await clientOf(hostId).request("worktree.create", {
@@ -134,8 +144,9 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
       select({ hostId, projectId: repo.id, path: worktree.path });
       close();
       const ws = allWorkspaces.peek().find((w) => w.key === key);
-      if (ws) await startLauncher(ws, agent, "main", run);
+      if (ws) await startLauncher(ws, agent, "main", run, prompt);
     } catch (e) {
+      submitted.current = false;
       setError(messageFor(e));
       setBusy(false);
     }
@@ -215,6 +226,19 @@ export function NewTask({ project, workspace }: { project?: string; workspace?: 
             onClick={() => change({ ...options, ultracode: undefined, effort: effort === step && !options.ultracode ? undefined : step })}>{step}</button>
         ))}</div>
       </Field>
+      {(!!host.taskAgents?.length || request) && <Field label={t("Request", "작업 요청")} aside={<span>{t("Optional", "선택")}</span>}>
+        <textarea class="box" rows={3} value={request} aria-label={t("Request", "작업 요청")} data-first={workspace && accepts ? "" : undefined}
+          disabled={!accepts && !request}
+          placeholder={accepts ? t("Describe the change, or leave blank to open a terminal", "요청을 입력하거나 비워 두고 터미널만 열 수 있어요")
+            : t("Choose a supported agent to send a request", "요청을 보내려면 지원하는 에이전트를 선택하세요")}
+          onInput={(e) => setRequest(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+            e.preventDefault();
+            if (!e.repeat && prompt) void submit();
+          }} />
+        {accepts && parallel && <small>{parallelHint(parallel.length)}</small>}
+      </Field>}
     </Frame>
   );
 }

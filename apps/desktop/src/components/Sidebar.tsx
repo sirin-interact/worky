@@ -16,6 +16,7 @@ import {
 } from "../lib/store.ts";
 import { findProject, focusField, leftWidth, panels, projectSearch, toggleLeft } from "../lib/ui.ts";
 import { ago, classes } from "../lib/util.ts";
+import { DecisionButton } from "./Decisions.tsx";
 import { ResizeHandle } from "./Chrome.tsx";
 import { hostName } from "./Form.tsx";
 import { AgentMark, Icon, StateMark } from "./Icons.tsx";
@@ -205,6 +206,7 @@ export function Sidebar() {
         <button type="button" class="ib" aria-label={t("Filter", "필터")} title={t("Filter", "필터")} aria-pressed={filter.value !== "all"} onClick={filterMenu}><Icon name="list-filter" /></button>
       </div>}
       <LostHosts />
+      <DecisionButton />
       <div class="side-list" data-compact={prefs.value.compact || undefined}>
         {all.map((group) => <ProjectFolder key={group.name} group={group} />)}
         {!!all.length && none && (text || filter.value !== "all") && <p class="note">{t("No matching tasks", "일치하는 작업이 없습니다")}</p>}

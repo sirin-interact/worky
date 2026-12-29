@@ -10,6 +10,7 @@ import { classes } from "../lib/util.ts";
 import { endpoint, messageFor, privateRoute } from "../lib/validation.ts";
 import { close, Field, Frame, hostName } from "./Form.tsx";
 import { FileMark, Icon } from "./Icons.tsx";
+import { Decisions } from "./Decisions.tsx";
 import { NewTask } from "./NewTask.tsx";
 import { ProjectDialog } from "./ProjectDialog.tsx";
 import { SyncDialog } from "./SyncDialog.tsx";
@@ -121,6 +122,7 @@ export function DialogLayer() {
   if (!d) return null;
   switch (d.kind) {
     case "save-changes": return <SaveChanges data={d} />;
+    case "decisions": return <Decisions />;
     case "workspace": return <NewTask project={d.project} />;
     case "launch": return <NewTask workspace={d.workspace} />;
     case "project": return <ProjectDialog mode={d.mode} />;

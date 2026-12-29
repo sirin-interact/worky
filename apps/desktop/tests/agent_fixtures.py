@@ -12,10 +12,24 @@ def install(root, env, workyd):
     folder = root / "agent-fixtures"
     folder.mkdir()
     env.update(WORKY_FIXTURES=str(folder), WORKY_TEST_DAEMON=str(workyd),
+               CLAUDE_CONFIG_DIR=str(root / ".claude"), CODEX_HOME=str(root / ".codex"),
                PATH=str(folder) + os.pathsep + env["PATH"],
                TEMP=str(folder), TMP=str(folder), TMPDIR=str(folder))
     for name in ("claude", "codex", "gemini"):
         if os.name == "nt":
+            # Direct tasks on Windows require a native executable or a known
+            # npm entry point. Exercise the same safe argument path as a real CLI.
+            entry = folder / "node_modules" / {
+                "codex": "@openai/codex/bin/codex.js",
+                "claude": "@anthropic-ai/claude-code/cli.js",
+                "gemini": "@google/gemini-cli/dist/index.js",
+            }[name]
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            command = json.dumps([sys.executable, "-u", str(Path(__file__).resolve()), name])
+            entry.write_text("const [python,...args] = " + command + ";\n" +
+                             "const child = require('node:child_process').spawnSync(python, "
+                             "args.concat(process.argv.slice(2)), {stdio: 'inherit'});\n"
+                             "process.exit(child.status ?? 1);\n", encoding="utf-8")
             path = folder / (name + ".cmd")
             path.write_text(f'@echo off\n"{sys.executable}" -u "{__file__}" {name} %*\n',
                             encoding="utf-8")
@@ -27,9 +41,47 @@ def install(root, env, workyd):
 
 
 def main():
-    folder = Path(os.environ["WORKY_FIXTURES"])
     cli = sys.argv[1]
-    if cli == "codex":
+    if "WORKY_ATTEMPT_ID" in os.environ:
+        # Only the scoped CLI fixtures in the isolated test repository reach
+        # here. Managed workers deliberately do not inherit WORKY_FIXTURES.
+        assert cli == "codex" and sys.argv[2] == "exec"
+        name = os.environ["WORKY_TASK_ID"]
+        path = {"edit-1": "README.md", "edit-2": "guide.md", "edit-3": "faq.md"}[name]
+        assert sys.argv[-1] == os.environ["WORKY_TASK"] and path in sys.argv[-1]
+        question = None
+        if name == "edit-1" and "언어 선택" in sys.argv[-1]:
+            question = subprocess.check_output(
+                [os.environ["WORKYD"], "ask", "--async", "문서에 쓸 언어를 골라 주세요."],
+                encoding="utf-8").strip()
+        with open(path, "a", encoding="utf-8", newline="\n") as out:
+            out.write("\nVerified " + name + "\n")
+        if question:
+            answer = subprocess.check_output([os.environ["WORKYD"], "wait", question], encoding="utf-8").strip()
+            assert answer == "한국어"
+            with open(path, "a", encoding="utf-8", newline="\n") as out:
+                out.write(answer + "\n")
+        subprocess.run(["git", "add", "--", path], check=True)
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                        "-c", "commit.gpgsign=false", "commit", "-m", name], check=True)
+        return
+    folder = Path(os.environ["WORKY_FIXTURES"])
+    if sys.argv[-1].endswith("내보내기 요청 & %PATH%"):
+        request = sys.argv[-1]
+        assert request.startswith("요청 범위만")
+        ctl = os.environ["WORKYD"]
+
+        def call(*args):
+            return subprocess.check_output([ctl, *args], encoding="utf-8").strip()
+
+        question = call("ask", "--async", "파일 형식을 선택해 주세요.")
+        assert json.loads(call("check", question)) == {"pending": True}
+        # The same process does useful work while the decision is still open.
+        (folder / "continued").write_text(json.dumps(sys.argv[2:-1]), encoding="utf-8")
+        answer = call("wait", question)
+        assert answer == "CSV & %PATH%", answer
+        (folder / "resumed").write_text(answer, encoding="utf-8")
+    elif cli == "codex":
         assert sys.argv[2:] == ["app-server"]
         assert json.loads(input())["method"] == "initialize"
         print('{"id":1,"result":{}}')

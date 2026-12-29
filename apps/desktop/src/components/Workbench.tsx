@@ -246,6 +246,10 @@ function SessionStrips({ ws, session }: { ws: Workspace; session: Session }) {
       <span class="grow">{host.state === "connecting" && !host.detail ? t(`Connecting to ${hostName(host)}…`, `${hostName(host)}에 연결하는 중…`) : t(`The connection to ${hostName(host)} was lost`, josa(hostName(host), "과의", "와의") + " 연결이 끊겼습니다")}</span>
       <button type="button" class="btn s" onClick={() => reconnectHost(host.config.id)}>{t("Reconnect", "다시 연결")}</button></div>
   );
+  if (session.question) return <div class="strip warn in-sheet" role="status">
+    <span class="grow cut">{session.question.message}</span>
+    <button type="button" class="btn s" onClick={() => (dialog.value = { kind: "decisions" })}>{t("Answer", "답변하기")}</button>
+  </div>;
   if (session.status !== "exited") return null;
   return (
     <div class="strip in-sheet" role="status"><Icon name="circle-stop" size={17} color="var(--muted)" />

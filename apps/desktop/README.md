@@ -69,6 +69,54 @@ preserves UTF-8 BOM and CRLF, and uploads large saves in chunks. Automatic
 saving is off by default. If a file disappears while you edit, restoring it
 uses an exclusive create to protect any replacement.
 
+### Start with a request
+
+Type a request in an empty task or in the agent options dialog. Enter
+starts it and Shift+Enter inserts a line. Built-in launchers keep your
+model and effort settings. An ordinary request starts one interactive
+session in the chosen worktree. Custom commands and shells still open
+as terminals.
+
+If a worker asks through Worky, open **Your decisions**. **Still working**
+means it can continue independently. **Waiting** means the answer is now
+needed. A waiting worker may have to regain an execution slot after you
+answer. Approving a verified commit is a separate action. Prompts from
+the CLI itself stay in its terminal.
+
+For independent edits, start with `In parallel` or `병렬로 처리해줘` and list
+two to four edits with exact repository-relative paths on separate lines.
+
+```text
+In parallel
+- README.md: Correct the project description
+- docs/guide.md: Add the first-run instructions
+```
+
+![Choosing a launcher for two independent edits](docs/parallel-request.png)
+
+The hint above **Start** shows when the request qualifies. Worky uses up
+to two slots. It keeps a single interactive session for a dirty worktree,
+a single-slot device, dependencies, ambiguous instructions and unsupported
+files. The built-in checks cover whitespace for documentation, syntax for
+JavaScript and Python, and package tests for Go. They cannot judge the
+meaning of an edit.
+
+Parallel edits run the selected CLI noninteractively. Use a trusted
+project and a CLI already configured to edit and commit in its worktree.
+Worky does not raise its permissions. No commit, edits outside the
+specified path or a failing check stop that result from being integrated.
+Open **Parallel tasks** for verification details, retries and the
+integration branch. Before the merge starts, **Add an independent edit**
+takes one more file and edit instruction with the same launcher settings,
+up to four edits in total. It uses the original base and includes the new
+result in the pending merge. The original workers and answers stay in place.
+
+![Adding an edit while a worker waits for a decision](docs/pending-decision.png)
+
+Your starting branch stays where it was. Review and
+merge the result yourself. **Release worktrees** removes reservations and
+keeps the branches, files and history.
+
 ### Other devices
 
 **Settings → Devices** connects to a daemon on another machine by address and
