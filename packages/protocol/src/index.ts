@@ -5,3 +5,4 @@ export * from "./accounts.ts";
 export * from "./frames.ts";
 export * from "./runs.ts";
 export * from "./team.ts";
+export * from "./devices.ts";

@@ -16,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/sirin-interact/worky/daemon/internal/auth"
+	"github.com/sirin-interact/worky/daemon/internal/device"
 	"github.com/sirin-interact/worky/daemon/internal/files"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/session"
@@ -52,6 +53,8 @@ type conn struct {
 	cancel  context.CancelFunc
 
 	remote    string // where the client is, for the log
+	byKey     bool   // a device that was let in by its key, and shows no token
+	own       bool   // an app or a command on this machine
 	clientID  string
 	runListen atomic.Bool
 	runHints  map[string]int64 // latest seq while a hint is queued, under mu
@@ -91,10 +94,13 @@ func (s *server) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(maxHello)
 
 	ctx, cancel := context.WithCancel(r.Context())
+	_, byKey := device.From(r.Context())
 	c := &conn{
 		srv:      s,
 		ws:       ws,
 		remote:   r.RemoteAddr,
+		byKey:    byKey,
+		own:      !byKey && fromHere(r),
 		ctx:      ctx,
 		cancel:   cancel,
 		control:  make(chan outgoing, controlQueue),
@@ -127,6 +133,9 @@ func (c *conn) serve() {
 	}
 	if c.srv.Teams != nil {
 		defer c.srv.Teams.Subscribe(forward)()
+	}
+	if c.srv.Devices != nil && c.own {
+		defer c.srv.Devices.Subscribe(forward)()
 	}
 	if c.srv.Runs != nil {
 		c.runHints = make(map[string]int64)
@@ -178,7 +187,7 @@ func (c *conn) handshake() bool {
 			Code: protocol.ErrInvalidRequest, Message: "malformed hello",
 		})
 	}
-	if !auth.Equal(params.Token, c.srv.Token) {
+	if !c.byKey && !auth.Equal(params.Token, c.srv.Token) {
 		slog.Warn("a client came with a wrong token", "remote", c.remote)
 		return reject(protocol.CloseUnauthorized, &protocol.Error{
 			Code: protocol.ErrUnauthorized, Message: "wrong token",
@@ -208,6 +217,9 @@ func (c *conn) handshake() bool {
 	}
 	if c.srv.Teams != nil {
 		result.Capabilities = append(result.Capabilities, protocol.TeamMethods...)
+	}
+	if c.srv.Devices != nil && c.own {
+		result.Capabilities = append(result.Capabilities, protocol.DeviceMethods...)
 	}
 	if runs := c.srv.Runs; runs != nil {
 		result.Capabilities = append(result.Capabilities, protocol.OrchestrationV1, protocol.MethodRunExtend, "run.strictPaths", "run.list.openOnly")
@@ -246,7 +258,8 @@ func (c *conn) sendThen(v any, then func()) {
 func (c *conn) readLoop() {
 	for {
 		typ, data, err := c.ws.Read(c.ctx)
-		if err != nil {
+		// What came before the end is not looked at after it.
+		if err != nil || c.ctx.Err() != nil {
 			return
 		}
 		if typ == websocket.MessageBinary {

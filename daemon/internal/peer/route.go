@@ -1,0 +1,96 @@
+package peer
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"net"
+	"slices"
+	"strings"
+	"time"
+)
+
+// A route is a way to another daemon: "tcp://" and an address. Other kinds can
+// be added, such as one through a relay. A relay would only pass the bytes on:
+// what goes over a route is encrypted between the two daemons. A daemon leaves
+// out the routes it does not know.
+var dialers = map[string]func(ctx context.Context, address string) (net.Conn, error){
+	"tcp": func(ctx context.Context, address string) (net.Conn, error) {
+		return (&net.Dialer{KeepAlive: 30 * time.Second}).DialContext(ctx, "tcp", address)
+	},
+}
+
+const (
+	maxRoutes = 12
+	// DialLimit is how long reaching another daemon may take.
+	DialLimit = 10 * time.Second
+	// How long one route is ahead of the next.
+	dialGap = 200 * time.Millisecond
+)
+
+// Dial reaches the daemon with the given key over whichever route is first.
+// Nothing is said to any other that answers there.
+func (i *Identity) Dial(ctx context.Context, key string, routes []string) (*Link, error) {
+	ctx, cancel := context.WithTimeout(ctx, DialLimit)
+	defer cancel()
+	type result struct {
+		conn *tls.Conn
+		err  error
+	}
+	results := make(chan result)
+	tried := 0
+	for _, route := range routes {
+		scheme, address, _ := strings.Cut(route, "://")
+		connect := dialers[scheme]
+		if connect == nil || tried == maxRoutes {
+			continue
+		}
+		wait := time.Duration(tried) * dialGap
+		tried++
+		go func() {
+			conn, err := func() (*tls.Conn, error) {
+				select {
+				case <-time.After(wait):
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				raw, err := connect(ctx, address)
+				if err != nil {
+					return nil, err
+				}
+				conn := tls.Client(raw, i.config(key))
+				if err := conn.HandshakeContext(ctx); err != nil {
+					raw.Close()
+					return nil, err
+				}
+				return conn, nil
+			}()
+			select {
+			case results <- result{conn, err}:
+			case <-ctx.Done():
+				if conn != nil {
+					conn.Close()
+				}
+			}
+		}()
+	}
+	err := errors.New("no way to the host is known")
+	for ; tried > 0; tried-- {
+		select {
+		case r := <-results:
+			if r.err == nil {
+				return newLink(r.conn), nil
+			}
+			err = r.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return nil, err
+}
+
+// CleanRoutes bounds what another daemon says about where it is.
+func CleanRoutes(routes []string) []string {
+	routes = slices.DeleteFunc(slices.Clone(routes), func(r string) bool { return len(r) > 255 || !strings.Contains(r, "://") })
+	return routes[:min(len(routes), maxRoutes)]
+}

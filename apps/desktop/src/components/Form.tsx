@@ -16,27 +16,11 @@ export function close() {
   if (open?.kind === "confirm" || open?.kind === "save-changes") open.resolve(false);
 }
 
-interface FrameProps {
-  title: string;
-  /** What the main button says. Without one there is nothing to do but close. */
-  action?: string;
-  danger?: boolean;
-  busy?: boolean;
-  busyText?: string;
-  error?: string;
-  disabled?: boolean;
-  onSubmit?: () => void;
-  /** How large it is, for one that must not follow its contents. */
-  size?: "task" | "project" | "sync" | "sign-in";
-  /** Beside the buttons. */
-  footer?: ComponentChildren;
-  children?: ComponentChildren;
-}
-
-export function Frame({ title, action, danger, busy, busyText, error, disabled, onSubmit, size, footer, children }: FrameProps) {
+/** Keeps the focus in a dialog, and closes it with Escape unless it is busy. */
+export function useModal(busy = false) {
   const box = useRef<HTMLDivElement>(null);
-  const locked = useRef(!!busy);
-  locked.current = !!busy;
+  const locked = useRef(busy);
+  locked.current = busy;
   useLayoutEffect(() => {
     const was = document.activeElement as HTMLElement | null;
     const root = box.current!;
@@ -68,6 +52,28 @@ export function Frame({ title, action, danger, busy, busyText, error, disabled, 
       if (was?.isConnected) was.focus({ preventScroll: true });
     };
   }, []);
+  return box;
+}
+
+interface FrameProps {
+  title: string;
+  /** What the main button says. Without one there is nothing to do but close. */
+  action?: string;
+  danger?: boolean;
+  busy?: boolean;
+  busyText?: string;
+  error?: string;
+  disabled?: boolean;
+  onSubmit?: () => void;
+  /** How large it is, for one that must not follow its contents. */
+  size?: "task" | "project" | "sync" | "sign-in";
+  /** Beside the buttons. */
+  footer?: ComponentChildren;
+  children?: ComponentChildren;
+}
+
+export function Frame({ title, action, danger, busy, busyText, error, disabled, onSubmit, size, footer, children }: FrameProps) {
+  const box = useModal(!!busy);
   return (
     <div class="scrim" onMouseDown={(e) => { if (!busy && e.target === e.currentTarget) close(); }}>
       <div class={classes("dialog", size && "for-" + size)} ref={box} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>

@@ -230,10 +230,12 @@ export function TerminalView({ host, session }: Props) {
      * session has no use for that unless the user is starting it again.
      */
     const takeSize = (starting = false) => {
-      if (channel < 0 || (!starting && latest.current.session.status !== "running")) return;
+      // A program that asked for it is told that the focus is gone, also when
+      // that is because this view goes away.
+      if (!mount.current || channel < 0 || (!starting && latest.current.session.status !== "running")) return;
       // What fits is measured without the scaling a borrowed size needs.
-      mount.current!.style.transform = "";
-      mount.current!.style.width = "";
+      mount.current.style.transform = "";
+      mount.current.style.width = "";
       const want = fit.proposeDimensions();
       layout();
       if (!want || !Number.isFinite(want.cols) || want.cols < 2 || want.rows < 1) return;

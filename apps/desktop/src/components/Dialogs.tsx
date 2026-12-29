@@ -4,57 +4,18 @@ import { docs, saveAll, unsavedKeys } from "../lib/docs.ts";
 import { josa, t } from "../lib/i18n.ts";
 import { renameEntry } from "../lib/operations.ts";
 import { baseName } from "../lib/paths.ts";
-import { addHost, allWorkspaces, clientOf, dialog, hostOf, say, workspaceKey, type Dialog } from "../lib/store.ts";
-import { nativeWindow } from "../lib/ui.ts";
+import { allWorkspaces, clientOf, dialog, hostOf, workspaceKey, type Dialog } from "../lib/store.ts";
 import { classes } from "../lib/util.ts";
-import { endpoint, messageFor, privateRoute } from "../lib/validation.ts";
+import { messageFor } from "../lib/validation.ts";
 import { SignIn } from "./Accounts.tsx";
-import { close, Field, Frame, hostName } from "./Form.tsx";
-import { FileMark, Icon } from "./Icons.tsx";
+import { AddDevice, DeviceLink, RenameDevice } from "./DeviceDialogs.tsx";
+import { close, Frame, hostName } from "./Form.tsx";
+import { FileMark } from "./Icons.tsx";
 import { Decisions } from "./Decisions.tsx";
 import { NewTask } from "./NewTask.tsx";
 import { ProjectDialog } from "./ProjectDialog.tsx";
 import { SyncDialog } from "./SyncDialog.tsx";
 import { ItemDialog, JoinTeam, Members } from "./TeamDialogs.tsx";
-
-/** True for an address whose traffic others on the way could read. */
-function exposed(address: string): boolean {
-  try { return !privateRoute(endpoint(address)); } catch { return false; }
-}
-
-function HostDialog({ hostId }: { hostId?: string }) {
-  const original = hostId ? hostOf(hostId)?.config : null;
-  const [label, setLabel] = useState(original?.label ?? "");
-  const [address, setAddress] = useState(original?.url ?? "");
-  const [token, setToken] = useState("");
-  const [remember, setRemember] = useState(nativeWindow && (original?.remember ?? true));
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [reveal, setReveal] = useState(false);
-  const submit = async () => {
-    try {
-      setBusy(true);
-      setError("");
-      await addHost(label, address, token.trim() || original?.token || "", remember, hostId);
-      close();
-      say(t("Device connected", "기기를 연결했습니다"));
-    } catch (e) { setError(messageFor(e)); setBusy(false); }
-  };
-  return <Frame title={original ? t("Edit connection", "연결 정보 수정") : t("Connect a device", "기기 연결")} action={t("Connect", "연결")} busy={busy} busyText={t("Connecting…", "연결 중…")} error={error}
-    disabled={!address.trim() || (!token.trim() && !original?.token)} onSubmit={() => void submit()}
-    footer={nativeWindow && <label class="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.currentTarget.checked)} />{t("Remember the token", "토큰 기억")}</label>}>
-    <Field label={t("Address", "주소")} aside={exposed(address) && <span class="warned">{t("Not encrypted", "암호화되지 않는 연결")}</span>}>
-      <input data-first={!original || undefined} type="text" class="box mono" aria-label={t("Address", "주소")} placeholder="100.64.0.2:7433" value={address} readOnly={!!original}
-        spellcheck={false} autoComplete="off" onInput={(e) => setAddress(e.currentTarget.value)} />
-    </Field>
-    <Field label={t("Token", "토큰")}>
-      <div class="box"><input data-first={original ? true : undefined} ref={(input) => { if (input) input.type = reveal ? "text" : "password"; }} type="password" aria-label={t("Token", "토큰")} class="mono" autoComplete="new-password" spellcheck={false}
-        placeholder={original?.token ? "••••••••" : ""} value={token} onInput={(e) => setToken(e.currentTarget.value)} />
-        <button type="button" class="ib s" aria-label={t("Show the token", "토큰 보기")} title={t("Show the token", "토큰 보기")} aria-pressed={reveal} onClick={() => setReveal(!reveal)}><Icon name="eye" size={15} /></button></div>
-    </Field>
-    <Field label={t("Name (optional)", "이름 (선택)")}><input class="box" aria-label={t("Name", "이름")} placeholder="dev-box" value={label} maxLength={64} onInput={(e) => setLabel(e.currentTarget.value)} /></Field>
-  </Frame>;
-}
 
 type Naming = Extract<Dialog, { kind: "rename" | "file-rename" | "title" }>;
 
@@ -130,7 +91,9 @@ export function DialogLayer() {
     case "workspace": return <NewTask project={d.project} />;
     case "launch": return <NewTask workspace={d.workspace} />;
     case "project": return <ProjectDialog mode={d.mode} />;
-    case "host": return <HostDialog hostId={d.hostId} />;
+    case "host": return <AddDevice hostId={d.hostId} />;
+    case "device-link": return <DeviceLink />;
+    case "device-rename": return <RenameDevice data={d} />;
     case "title":
     case "file-rename":
     case "rename": return <RenameDialog data={d} />;

@@ -249,6 +249,106 @@
         "seq": "number"
       }
     },
+    "device.connect": {
+      "params": {
+        "link": "string"
+      },
+      "result": {
+        "device": {
+          "addedAt": "string",
+          "connected": "boolean",
+          "id": "string",
+          "name": "string",
+          "os?": {
+            "oneOf": [
+              "darwin",
+              "linux",
+              "windows"
+            ]
+          },
+          "seenAt": "string"
+        }
+      }
+    },
+    "device.link": {
+      "params": {},
+      "result": {
+        "expiresAt": "string",
+        "link": "string",
+        "qr": [
+          "string"
+        ]
+      }
+    },
+    "device.list": {
+      "params": {},
+      "result": {
+        "allowed": [
+          {
+            "addedAt": "string",
+            "connected": "boolean",
+            "id": "string",
+            "name": "string",
+            "os?": {
+              "oneOf": [
+                "darwin",
+                "linux",
+                "windows"
+              ]
+            },
+            "seenAt": "string"
+          }
+        ],
+        "known": [
+          {
+            "addedAt": "string",
+            "connected": "boolean",
+            "id": "string",
+            "name": "string",
+            "os?": {
+              "oneOf": [
+                "darwin",
+                "linux",
+                "windows"
+              ]
+            },
+            "seenAt": "string"
+          }
+        ],
+        "linkUntil": "string"
+      }
+    },
+    "device.remove": {
+      "params": {
+        "deviceId": "string",
+        "side": {
+          "oneOf": [
+            "allowed",
+            "known"
+          ]
+        }
+      },
+      "result": {}
+    },
+    "device.rename": {
+      "params": {
+        "deviceId": "string",
+        "name": "string",
+        "side": {
+          "oneOf": [
+            "allowed",
+            "known"
+          ]
+        }
+      },
+      "result": {}
+    },
+    "device.unlink": {
+      "params": {
+        "link": "string"
+      },
+      "result": {}
+    },
     "fs.list": {
       "params": {
         "path": "string"
@@ -647,48 +747,6 @@
           "map": "string"
         },
         "shell": "string"
-      }
-    },
-    "network.list": {
-      "params": {},
-      "result": {
-        "interfaces": [
-          {
-            "addresses": [
-              "string"
-            ],
-            "error": "string",
-            "fixed": "boolean",
-            "id": "string",
-            "name": "string",
-            "shared": "boolean",
-            "tailscale": "boolean"
-          }
-        ],
-        "port": "number"
-      }
-    },
-    "network.share": {
-      "params": {
-        "interfaces": [
-          "string"
-        ]
-      },
-      "result": {
-        "interfaces": [
-          {
-            "addresses": [
-              "string"
-            ],
-            "error": "string",
-            "fixed": "boolean",
-            "id": "string",
-            "name": "string",
-            "shared": "boolean",
-            "tailscale": "boolean"
-          }
-        ],
-        "port": "number"
       }
     },
     "project.add": {
@@ -2023,6 +2081,57 @@
         "map": {
           "map": "string"
         }
+      }
+    },
+    "device.changed": {
+      "allowed": [
+        {
+          "addedAt": "string",
+          "connected": "boolean",
+          "id": "string",
+          "name": "string",
+          "os?": {
+            "oneOf": [
+              "darwin",
+              "linux",
+              "windows"
+            ]
+          },
+          "seenAt": "string"
+        }
+      ],
+      "known": [
+        {
+          "addedAt": "string",
+          "connected": "boolean",
+          "id": "string",
+          "name": "string",
+          "os?": {
+            "oneOf": [
+              "darwin",
+              "linux",
+              "windows"
+            ]
+          },
+          "seenAt": "string"
+        }
+      ],
+      "linkUntil": "string"
+    },
+    "device.joined": {
+      "device": {
+        "addedAt": "string",
+        "connected": "boolean",
+        "id": "string",
+        "name": "string",
+        "os?": {
+          "oneOf": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        "seenAt": "string"
       }
     },
     "fs.changed": {

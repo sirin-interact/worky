@@ -101,7 +101,7 @@ func TestLaunchdPlist(t *testing.T) {
 func TestGivenFlags(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	o, err := parseOptions([]string{"-config-dir", "here", "-share=tailscale", "-token-file", "secret"}, new(bytes.Buffer))
+	o, err := parseOptions([]string{"-config-dir", "here", "-share=tailscale", "-team-share=tailscale", "-token-file", "secret"}, new(bytes.Buffer))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,9 @@ func TestGivenFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret, _ := filepath.Abs("secret")
-	want := []string{"-config-dir=" + here, "-share=tailscale", "-token-file=" + secret}
+	// -share does nothing. Services that were installed with it start all the
+	// same, and new ones do without.
+	want := []string{"-config-dir=" + here, "-team-share=tailscale", "-token-file=" + secret}
 	if !slices.Equal(o.given, want) {
 		t.Errorf("got %q, want %q", o.given, want)
 	}

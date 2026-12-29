@@ -71,8 +71,9 @@ main() {
 	esac
 	case $("$bin/workyd" status 2>&1 || true) in
 	*"is not running"*)
-		echo "To have the system run it, reachable over Tailscale:"
-		echo "  $bin/workyd service install -share tailscale"
+		echo "To have the system run it, and to connect another device with it:"
+		echo "  $bin/workyd service install"
+		echo "  $bin/workyd link"
 		;;
 	*)
 		echo "A daemon that runs is still the old one. Restarting it ends the programs in its sessions:"
