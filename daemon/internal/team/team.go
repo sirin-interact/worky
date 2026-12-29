@@ -73,7 +73,7 @@ type Manager struct {
 	work   sync.WaitGroup
 
 	id        atomic.Pointer[identity]
-	strangers chan struct{}
+	strangers map[string]int // by address, under mu
 	whole     chan struct{}
 
 	// emitMu is held while an event is sent, so subscribers get events in the
@@ -111,6 +111,7 @@ type meta struct {
 	Routes     []string               `json:"routes,omitempty"`
 	As         string                 `json:"as,omitempty"`
 	JoinSecret string                 `json:"joinSecret,omitempty"`
+	HostSeenAt string                 `json:"hostSeenAt,omitempty"`
 	Pending    []protocol.TeamPending `json:"pending,omitempty"`
 }
 
@@ -126,6 +127,7 @@ type team struct {
 	// Of a list that is kept here.
 	guests   map[string]*guest
 	presence int64 // changes with who is connected
+	recent   []string
 
 	// Of a copy.
 	follower *follower
@@ -146,7 +148,7 @@ func Open(o Options) (*Manager, error) {
 		return nil, err
 	}
 	m := &Manager{
-		Options: o, strangers: make(chan struct{}, maxStrangers), whole: make(chan struct{}, maxWhole),
+		Options: o, strangers: make(map[string]int), whole: make(chan struct{}, maxWhole),
 		subs: make(map[uint64]func(string, any)),
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
@@ -189,11 +191,15 @@ func Open(o Options) (*Manager, error) {
 		}
 	}
 	for _, t := range m.teams {
-		if !t.meta.Host && t.store != nil {
-			t.mu.Lock()
+		t.mu.Lock()
+		switch {
+		case t.store == nil:
+		case t.meta.Host:
+			t.runPending() // of a list that was taken over just before the end
+		default:
 			t.follow()
-			t.mu.Unlock()
 		}
+		t.mu.Unlock()
 	}
 	return m, nil
 }
@@ -220,7 +226,7 @@ func (t *team) save(next meta) error {
 		return err
 	}
 	t.meta = next
-	return nil
+	return syncDir(t.dir())
 }
 
 func (t *team) repo() string {
@@ -363,7 +369,7 @@ func (t *team) changed() {
 func (t *team) info() protocol.Team {
 	info := protocol.Team{
 		ID: t.id, Name: t.meta.Name, Repo: t.meta.Repo, ProjectID: t.meta.ProjectID, Host: t.meta.Host, Status: t.status,
-		Me: t.m.me(), Online: slices.Clone(t.online), Pending: slices.Clone(t.meta.Pending), Limit: maxSize,
+		Me: t.m.me(), HostSeenAt: t.meta.HostSeenAt, Online: slices.Clone(t.online), Pending: slices.Clone(t.meta.Pending), Limit: maxSize,
 	}
 	if t.meta.Host {
 		info.Status, info.Online = protocol.TeamOpen, t.onlineLocked()
@@ -502,6 +508,7 @@ func (m *Manager) add(t *team, s *state, about meta) (protocol.TeamResult, *prot
 	}
 	if err != nil {
 		_ = os.RemoveAll(t.dir())
+		m.rest()
 		return protocol.TeamResult{}, protocol.Errorf(protocol.ErrIO, "%v", err)
 	}
 	m.mu.Lock()
@@ -601,15 +608,9 @@ func (t *team) moveTo(inv invitation, p protocol.TeamJoinParams) *protocol.Error
 		return protocol.Errorf(protocol.ErrInUse, "this device keeps the list of this team itself")
 	}
 	t.unfollow()
+	defer t.m.rest()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.store == nil {
-		fresh, err := createStore(t.dir(), blank(), false)
-		if err != nil {
-			return protocol.Errorf(protocol.ErrIO, "%v", err)
-		}
-		t.store = fresh
-	}
 	next := t.meta
 	next.Host, next.Secret, next.SecretUntil = false, "", time.Time{}
 	next.HostKey, next.Routes, next.JoinSecret = inv.Host, inv.Routes, inv.Secret
@@ -617,11 +618,23 @@ func (t *team) moveTo(inv invitation, p protocol.TeamJoinParams) *protocol.Error
 		next.As = name
 	}
 	if err := t.save(next); err != nil {
+		if !t.meta.Host && t.store != nil {
+			t.follow() // the one there was
+		}
 		return protocol.Errorf(protocol.ErrIO, "%v", err)
+	}
+	// After it is said that the list is somewhere else: a blank one here must
+	// not be taken for it.
+	if t.store == nil {
+		fresh, err := createStore(t.dir(), blank(), false)
+		if err != nil {
+			return protocol.Errorf(protocol.ErrIO, "%v", err)
+		}
+		t.store = fresh
 	}
 	t.store.durable = false
 	for _, g := range t.guests {
-		g.Close()
+		g.cut()
 	}
 	return nil
 }
@@ -735,7 +748,7 @@ func (m *Manager) Leave(p protocol.TeamIDParams) *protocol.Error {
 	t.mu.Lock()
 	conn, lost := t.conn, t.lost
 	t.mu.Unlock()
-	if conn != nil && conn.write(frame{Leave: true}) == nil {
+	if conn != nil && conn.write(frame{said: said{Leave: true}}) == nil {
 		select {
 		case <-lost: // the host has heard it
 		case <-time.After(3 * time.Second):
@@ -756,9 +769,10 @@ func (m *Manager) drop(t *team) *protocol.Error {
 		t.store.close()
 	}
 	for _, g := range t.guests {
-		g.Close()
+		g.cut()
 	}
 	t.mu.Unlock()
+	m.rest()
 	m.emit(protocol.EventTeamRemoved, func() any { return protocol.TeamIDParams{TeamID: t.id} })
 	// Without this file it is no team, should the rest be in use.
 	err := statefile.Remove(filepath.Join(t.dir(), metaName))
@@ -806,12 +820,14 @@ func (m *Manager) Host(p protocol.TeamIDParams) (protocol.TeamResult, *protocol.
 		t.mu.Lock()
 		t.follow()
 		t.mu.Unlock()
+		m.rest()
 		return none, perr
 	}
 	t.changed()
 	return t.result(), nil
 }
 
+// takeOver makes the copy the list. The caller has ended the following.
 func (t *team) takeOver() *protocol.Error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -824,31 +840,65 @@ func (t *team) takeOver() *protocol.Error {
 		}
 	}
 	t.store.durable = true
-	if err := t.store.commit(d); err != nil {
+	// An addition whose answer was lost must not bring back what is gone.
+	if err := t.store.replace(d, slices.Clone(t.store.tombs)); err != nil {
 		t.store.durable = false
 		return protocol.Errorf(protocol.ErrIO, "%v", err)
 	}
 	next := t.meta
-	next.Host, next.HostKey, next.Routes, next.JoinSecret, next.Pending = true, "", nil, "", nil
+	next.Host, next.HostKey, next.Routes, next.JoinSecret, next.HostSeenAt = true, "", nil, "", ""
 	next.Secret, next.SecretUntil = newSecret(), time.Now().Add(inviteFor)
-	waiting := t.meta.Pending
 	if err := t.save(next); err != nil {
 		t.store.durable = false
 		return protocol.Errorf(protocol.ErrIO, "%v", err)
 	}
-	// What waited for the old host.
-	var refused []protocol.TeamPending
-	for _, p := range waiting {
-		if perr := t.runLocked(p.Command, t.m.me()); perr != nil {
+	t.runPending()
+	return nil
+}
+
+// runPending carries out what waited for a host, now that the list is kept
+// here. What was refused before stays refused. The caller holds t.mu.
+func (t *team) runPending() {
+	if t.unsent() < 0 {
+		return
+	}
+	next := t.meta
+	next.Pending = nil
+	for _, p := range t.meta.Pending {
+		if p.Error == "" {
+			perr := t.runLocked(p.Command, t.m.me())
+			if perr == nil {
+				continue
+			}
 			p.Error = perr.Message
-			refused = append(refused, p)
+		}
+		next.Pending = append(next.Pending, p)
+	}
+	if err := t.save(next); err != nil {
+		slog.Warn("a team's waiting changes could not be saved", "team", t.id, "err", err)
+	}
+}
+
+// rest closes the port when no list is kept here any more. The caller holds
+// setupMu, and no team's mu.
+func (m *Manager) rest() {
+	for _, t := range m.all() {
+		t.mu.Lock()
+		host := t.meta.Host
+		t.mu.Unlock()
+		if host {
+			return
 		}
 	}
-	if len(refused) > 0 {
-		next.Pending = refused
-		_ = t.save(next)
+	m.netMu.Lock()
+	defer m.netMu.Unlock()
+	if m.sharer != nil {
+		m.sharer.Close()
 	}
-	return nil
+	if m.ln != nil {
+		m.ln.Close()
+	}
+	m.sharer, m.ln = nil, nil
 }
 
 // listen serves the lists kept here to other machines, and to nobody but
@@ -926,6 +976,9 @@ func (m *Manager) routes() []string {
 	if perr != nil {
 		return routes
 	}
+	// There is room for some only, and nobody else can reach those that
+	// connect containers and machines within this one.
+	slices.SortStableFunc(status.Interfaces, func(a, b protocol.NetworkInterface) int { return inner(a.Name) - inner(b.Name) })
 	for _, i := range status.Interfaces {
 		if !i.Shared {
 			continue
@@ -935,4 +988,13 @@ func (m *Manager) routes() []string {
 		}
 	}
 	return routes[:min(len(routes), maxRoutes)]
+}
+
+func inner(name string) int {
+	for _, prefix := range []string{"br-", "docker", "veth", "virbr", "vEthernet"} {
+		if strings.HasPrefix(name, prefix) {
+			return 1
+		}
+	}
+	return 0
 }

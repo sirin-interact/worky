@@ -39,7 +39,11 @@ export function branchFor(title: string, used: Iterable<string>): string {
   const words = title.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "");
   const name = [...words].slice(0, 40).join("").replace(/-+$/, "") || "task";
   // Windows takes no two folders whose names differ in case only.
-  const taken = new Set([...used].map((branch) => branch.toLowerCase()));
+  // And to git, a branch fix/login has a folder where a branch fix would be.
+  const taken = new Set([...used].flatMap((branch) => {
+    const parts = branch.toLowerCase().split("/");
+    return parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+  }));
   for (let n = 1; ; n++) {
     const candidate = n === 1 ? name : name + "-" + n;
     if (!taken.has(candidate)) return candidate;

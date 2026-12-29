@@ -4,7 +4,7 @@ import { useEffect, useState } from "preact/hooks";
 
 import { t } from "../lib/i18n.ts";
 import { ask, clientOf, dialog, now, report, say, type Dialog } from "../lib/store.ts";
-import { send } from "../lib/teamActions.ts";
+import { newId, send } from "../lib/teamActions.ts";
 import { lists, showTeam, teamKey, teamOf, type TeamRef } from "../lib/teams.ts";
 import { ago } from "../lib/util.ts";
 import { messageFor } from "../lib/validation.ts";
@@ -67,7 +67,7 @@ export function Members({ hostId, teamId }: TeamRef) {
       const here = team.online.includes(m.id);
       return <div key={m.id} class="row">
         <span class="dot" style={{ background: here ? "var(--done)" : "var(--dim)" }} /><span class="cut grow">{m.name}{m.id === team.me && <span class="where">{t("Me", "나")}</span>}{m.host && <span class="where">{t("Host", "팀장")}</span>}</span>
-        <span class="aside">{here ? t("Online", "접속 중") : ago(m.seenAt, now.value)}</span>
+        <span class="aside">{here ? t("Online", "접속 중") : ago(m.host && team.hostSeenAt || m.seenAt, now.value)}</span>
         {host && m.id !== team.me && <button type="button" class="ib s" aria-label={t(`Remove ${m.name}`, `${m.name} 내보내기`)} title={t("Remove", "내보내기")} onClick={() => void remove(m.id, m.name)}><Icon name="x" size={14} /></button>}
       </div>;
     })}</div>
@@ -81,10 +81,11 @@ export function ItemDialog({ data }: { data: Extract<Dialog, { kind: "team-item"
   const [body, setBody] = useState(old?.body ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [id] = useState(newId);
   const submit = async () => {
     setBusy(true);
     try {
-      await send(data, old ? { kind: "edit", itemId: old.id, title, body, expect: old.textRev } : { kind: "add", title, body });
+      await send(data, old ? { kind: "edit", itemId: old.id, title, body, expect: old.textRev } : { kind: "add", title, body }, old ? undefined : id);
       close();
     } catch (e) { setError(messageFor(e)); setBusy(false); }
   };

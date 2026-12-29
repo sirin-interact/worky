@@ -141,7 +141,7 @@ func (t *team) session(ctx context.Context, ready func()) *protocol.Error {
 	l := newLink(conn)
 	defer l.Close()
 	defer context.AfterFunc(ctx, func() { l.Close() })()
-	if l.write(frame{Hello: &hi}) != nil {
+	if l.write(frame{said: said{Hello: &hi}}) != nil {
 		return nil
 	}
 
@@ -170,7 +170,7 @@ func (t *team) session(ctx context.Context, ready func()) *protocol.Error {
 			return nil
 		}
 		if f.Refused != nil {
-			return f.Refused
+			return brief(f.Refused)
 		}
 		if f.Welcome != nil {
 			t.welcomed(f.Welcome)
@@ -188,6 +188,8 @@ func (t *team) session(ctx context.Context, ready func()) *protocol.Error {
 			news = true
 		}
 		if f.Online != nil {
+			f.Online = slices.DeleteFunc(f.Online, func(id string) bool { return !known(id) })
+			f.Online = f.Online[:min(len(f.Online), 2*maxMembers)]
 			t.mu.Lock()
 			t.online = f.Online
 			t.mu.Unlock()
@@ -203,10 +205,18 @@ func (t *team) session(ctx context.Context, ready func()) *protocol.Error {
 			delete(t.calls, f.Reply.ID)
 			t.mu.Unlock()
 			if call != nil {
-				call <- f.Reply.Error
+				call <- brief(f.Reply.Error)
 			}
 		}
 	}
+}
+
+// brief shortens what a host says is wrong, which is shown and can be kept.
+func brief(perr *protocol.Error) *protocol.Error {
+	if perr == nil {
+		return nil
+	}
+	return protocol.Errorf(protocol.ErrorCode(shorten(string(perr.Code), 40)), "%s", shorten(perr.Message, 300))
 }
 
 // connected notes that the copy is complete and the host takes commands. It
@@ -229,6 +239,12 @@ func (t *team) disconnected(l *link) {
 	}
 	close(t.lost)
 	t.conn, t.online, t.calls = nil, nil, make(map[string]chan *protocol.Error)
+	// The copy cannot tell when the host was there last.
+	next := t.meta
+	next.HostSeenAt = stamp(time.Now())
+	if err := t.save(next); err != nil && !t.closed {
+		slog.Warn("when a team's host was seen could not be saved", "team", t.id, "err", err)
+	}
 }
 
 // welcomed keeps what the host says about itself. It may be found elsewhere
@@ -265,18 +281,10 @@ func (t *team) copy(d *protocol.TeamDelta) error {
 	if empty(d) && d.Rev == t.store.rev {
 		return nil
 	}
-	for i := range d.Items {
-		if d.Items[i].Notes == nil {
-			d.Items[i].Notes = []protocol.TeamNote{}
-		}
-	}
-	if err := t.store.commit(d); err != nil {
+	if err := t.store.admit(d); err != nil {
 		return err
 	}
-	if t.store.size > 2*maxSize {
-		return errTooMuch
-	}
-	return nil
+	return t.store.commit(d)
 }
 
 // waits says that a command can be handed in later. For the others it matters
@@ -337,7 +345,7 @@ func (t *team) call(c protocol.TeamCommand) (answered bool, perr *protocol.Error
 	t.calls[c.ID] = answer
 	t.mu.Unlock()
 
-	if l.write(frame{Command: &c}) != nil {
+	if l.write(frame{said: said{Command: &c}}) != nil {
 		l.Close()
 	}
 	timer := time.NewTimer(answerLimit)

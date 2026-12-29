@@ -85,6 +85,8 @@ export interface Team {
   /** Whether this daemon keeps the list. */
   host: boolean;
   status: "open" | "connecting" | "offline" | "removed" | "damaged";
+  /** When this daemon lost its last connection to the host. */
+  hostSeenAt?: string;
   /** This daemon's id among the members. */
   me: string;
   online: string[];

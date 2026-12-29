@@ -2,6 +2,7 @@ package team
 
 import (
 	"bufio"
+	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -58,12 +59,17 @@ type reply struct {
 	Error *protocol.Error `json:"error,omitempty"`
 }
 
-// frame is a message of either end. An empty one is a ping, or its answer.
-type frame struct {
-	// From a member.
+// said is what a member says. A host reads nothing else, as a list can take
+// much more memory than the text it comes in.
+type said struct {
 	Hello   *hello                `json:"hello,omitempty"`
 	Command *protocol.TeamCommand `json:"command,omitempty"`
 	Leave   bool                  `json:"leave,omitempty"`
+}
+
+// frame is a message of either end. An empty one is a ping, or its answer.
+type frame struct {
+	said
 
 	// From the host.
 	Welcome *welcome            `json:"welcome,omitempty"`
@@ -86,27 +92,40 @@ type link struct {
 
 func newLink(c net.Conn) *link { return &link{Conn: c, reader: bufio.NewReaderSize(c, 4<<10)} }
 
-func (l *link) read(limit int, wait time.Duration) (frame, error) {
-	var f frame
+// cut ends the connection without a goodbye, for which the other end would
+// have to listen.
+func (l *link) cut() {
+	if c, ok := l.Conn.(*tls.Conn); ok {
+		c.NetConn().Close()
+		return
+	}
+	l.Close()
+}
+
+func (l *link) read(limit int, wait time.Duration) (f frame, err error) {
+	return f, l.readInto(&f, limit, wait)
+}
+
+func (l *link) readInto(f any, limit int, wait time.Duration) error {
 	if err := l.SetReadDeadline(time.Now().Add(wait)); err != nil {
-		return f, err
+		return err
 	}
 	var size [4]byte
 	if _, err := io.ReadFull(l.reader, size[:]); err != nil {
-		return f, err
+		return err
 	}
 	n := binary.BigEndian.Uint32(size[:])
 	if n > uint32(limit) {
-		return f, errFrame
+		return errFrame
 	}
 	// Decoded from the connection, so that what is announced takes no memory
 	// before it is there.
 	body := io.LimitReader(l.reader, int64(n))
-	if err := json.NewDecoder(body).Decode(&f); err != nil {
-		return f, err
+	if err := json.NewDecoder(body).Decode(f); err != nil {
+		return err
 	}
 	_, err := io.Copy(io.Discard, body)
-	return f, err
+	return err
 }
 
 func (l *link) write(f frame) error {

@@ -2,11 +2,11 @@
 // window.
 
 import type { Team, TeamItem, TeamPending } from "@worky/protocol";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 import { josa, t } from "../lib/i18n.ts";
 import { ask, clientOf, dialog, hostOf, now, projects, report } from "../lib/store.ts";
-import { change, keepList, leaveTeam, send, startItem, starting, taskOf } from "../lib/teamActions.ts";
+import { change, keepList, leaveTeam, newId, send, startItem, starting, taskOf } from "../lib/teamActions.ts";
 import { sections, type TeamList } from "../lib/teamList.ts";
 import { checkTeams, lists, showTeam, teamKey, teamOf, type TeamRef } from "../lib/teams.ts";
 import { nativeWindow, panels, toggleLeft } from "../lib/ui.ts";
@@ -104,7 +104,7 @@ function Status({ at, team, list }: { at: TeamRef; team: Team; list?: TeamList }
     : team.status === "removed" ? t("You're no longer in this team", "더 이상 이 팀의 구성원이 아닙니다")
     : t("The list on this computer can't be read. Another member can take it over.", "이 PC의 목록을 읽을 수 없습니다. 다른 구성원이 이어받을 수 있습니다.");
   return <div class="strip warn" role="status"><Icon name={team.status === "damaged" ? "triangle-alert" : "unplug"} size={17} /><span class="grow">{text}
-      {team.status === "offline" && host && <span class="aside">{t(`Seen ${ago(host.seenAt, now.value)}`, `마지막 접속 ${ago(host.seenAt, now.value)}`)}</span>}</span>
+      {team.status === "offline" && team.hostSeenAt && <span class="aside">{t(`Seen ${ago(team.hostSeenAt, now.value)}`, `마지막 접속 ${ago(team.hostSeenAt, now.value)}`)}</span>}</span>
     {team.status === "offline" && !!list && <button type="button" class="btn quiet s" onClick={() => void keepList(at)}>{t("Take over", "이어받기")}</button>}
     {team.status !== "damaged" && <button type="button" class="btn s" onClick={again}>{t("Try again", "다시 연결")}</button>}</div>;
 }
@@ -114,6 +114,7 @@ export function TeamView({ at }: { at: TeamRef }) {
   const list = lists.value[teamKey(at)];
   const host = hostOf(at.hostId);
   const [title, setTitle] = useState("");
+  const draft = useRef({ text: "", id: "" });
   const [open, setOpen] = useState("");
   const [showDone, setShowDone] = useState(false);
   useEffect(() => { showTeam(at); }, [host?.ready]);
@@ -125,7 +126,12 @@ export function TeamView({ at }: { at: TeamRef }) {
     const text = title.trim();
     if (!text) return;
     setTitle("");
-    try { await send(at, { kind: "add", title: text }); } catch (error) { setTitle(text); report(messageFor(error)); }
+    if (draft.current.text !== text) draft.current = { text, id: newId() };
+    const { id } = draft.current;
+    try {
+      await send(at, { kind: "add", title: text }, id);
+      if (draft.current.id === id) draft.current = { text: "", id: "" };
+    } catch (error) { setTitle(text); report(messageFor(error)); }
   };
   const candidates = projects.value[at.hostId] ?? [];
   const link = (projectId: string) => void clientOf(at.hostId).request("team.link", { teamId: team.id, projectId }).catch(report);

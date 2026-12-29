@@ -35,6 +35,7 @@ test("a branch is named after the title", () => {
   assert.equal(branchFor("로그인 오류: 다시 시도하면 멈춤!", []), "로그인-오류-다시-시도하면-멈춤");
   assert.equal(branchFor("Fix ../../etc and @{x}~1", []), "fix-etc-and-x-1");
   assert.equal(branchFor("Fix", ["fix", "FIX-2"]), "fix-3");
+  assert.equal(branchFor("Fix", ["fix/login", "fix-2/a/b"]), "fix-3");
   assert.equal(branchFor("!!!", []), "task");
   assert.ok(branchFor("a".repeat(300), []).length <= 40);
 });

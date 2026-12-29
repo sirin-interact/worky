@@ -124,6 +124,90 @@ func TestJournalCutAnywhere(t *testing.T) {
 	}
 }
 
+// Power can go before the first line of a journal that was just emptied is on
+// the disk. What is agreed to after that must not be taken for older.
+func TestJournalThatIsEmpty(t *testing.T) {
+	t.Parallel()
+	st := testStore(t, true)
+	st.must(t, "ann", command(protocol.TeamAdd, "item-one", ""))
+	if err := st.compact(); err != nil {
+		t.Fatal(err)
+	}
+	dir := copyDir(t, st.dir)
+	if err := os.Truncate(filepath.Join(dir, journalName), 0); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		s, err := openStore(dir, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(s.items) != i+1 || s.epoch != st.epoch {
+			t.Fatalf("%d items after %d starts, epoch kept: %v", len(s.items), i, s.epoch == st.epoch)
+		}
+		s.must(t, "ann", command(protocol.TeamAdd, fmt.Sprintf("later-%03d", i), ""))
+		s.close()
+	}
+}
+
+// A host is trusted with the list, and not with the disk and memory here.
+func TestWhatAHostMaySend(t *testing.T) {
+	t.Parallel()
+	st := testStore(t, false)
+	st.must(t, "ann", command(protocol.TeamAdd, "item-one", ""))
+	item := func(id string, change func(*protocol.TeamItem)) *protocol.TeamDelta {
+		d := st.change()
+		i := protocol.TeamItem{ID: id, Title: "T", State: protocol.TeamItemOpen, Rev: d.Rev}
+		if change != nil {
+			change(&i)
+		}
+		d.Items = append(d.Items, i)
+		return d
+	}
+	many := st.change()
+	for i := range 2*(maxLive+maxDone) + 1 {
+		many.Items = append(many.Items, protocol.TeamItem{ID: fmt.Sprintf("item-%06d", i), Title: "T"})
+	}
+	gone := st.change()
+	gone.Removed = []string{strings.Repeat("x", 1<<20)}
+	left := st.change()
+	left.Left = make([]string, 4*maxTombs+1)
+	for i := range left.Left {
+		left.Left[i] = fmt.Sprint("m", i)
+	}
+	for what, d := range map[string]*protocol.TeamDelta{
+		"a long text":     item("item-two", func(i *protocol.TeamItem) { i.Body = strings.Repeat("x", maxBody+1) }),
+		"a long id":       item(strings.Repeat("x", 65), nil),
+		"many notes":      item("item-two", func(i *protocol.TeamItem) { i.Notes = make([]protocol.TeamNote, maxNotes+1) }),
+		"many items":      many,
+		"a long removal":  gone,
+		"many that leave": left,
+	} {
+		if err := st.admit(d); err == nil {
+			t.Errorf("%s is taken", what)
+		}
+	}
+	d := item("item-two", func(i *protocol.TeamItem) { i.Title = "a\u202eb\U000e0041\n c" })
+	if err := st.admit(d); err != nil || d.Items[0].Title != "ab c" || d.Items[0].Notes == nil {
+		t.Errorf("%+v, %v", d.Items[0], err)
+	}
+	full := testStore(t, false)
+	for i := 0; ; i++ {
+		c := command(protocol.TeamAdd, fmt.Sprintf("item-%06d", i), "")
+		c.Body = strings.Repeat("x", maxBody)
+		d, perr := full.plan(c, "ann", testNow)
+		if perr != nil {
+			break
+		}
+		if err := full.commit(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.admit(full.since(0, 0)); err != nil {
+		t.Errorf("a full list: %v", err)
+	}
+}
+
 func TestJournalWithABadLineInTheMiddle(t *testing.T) {
 	t.Parallel()
 	st := testStore(t, true)
@@ -324,6 +408,17 @@ func TestLimits(t *testing.T) {
 	// Finished items make way.
 	if perr := fill("small", 10); perr == nil || perr.Code != protocol.ErrLimit || len(st.items)-len(st.done()) != maxLive {
 		t.Errorf("small items: %v at %d", perr, len(st.items))
+	}
+	d := st.change()
+	closed := *st.items["small-000000"]
+	closed.State, closed.Rev = protocol.TeamItemDone, d.Rev
+	d.Items = append(d.Items, closed)
+	if err := st.commit(d); err != nil {
+		t.Fatal(err)
+	}
+	st.must(t, "ann", command(protocol.TeamAdd, "the-last", ""))
+	if _, perr := st.plan(command(protocol.TeamReopen, "reopen-1", closed.ID), "ann", testNow); perr == nil || perr.Code != protocol.ErrLimit {
+		t.Errorf("one item more by opening it again: %v", perr)
 	}
 	long := command(protocol.TeamAdd, "long-title", "")
 	long.Title = strings.Repeat("가", maxTitle+1)

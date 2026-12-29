@@ -1092,7 +1092,8 @@ this has the methods below in the `capabilities` of `hello`.
 `host` says that this daemon keeps the list. `status` is `open` while the list
 can be changed, `connecting` at first, `offline` while the host does not answer,
 `removed` when it does not know this device any more, and `damaged` when this
-daemon cannot read the list it keeps. `projectId` is found by the address of
+daemon cannot read the list it keeps. `hostSeenAt` is there once a connection to
+the host was lost, and says when that was last. `projectId` is found by the address of
 the `origin` remote, and is `""` when no project has it. A member's id is the
 fingerprint of its daemon's key.
 
@@ -1147,7 +1148,9 @@ others need the host and answer `unavailable`. One that the host then refuses
 stays in `pending` with an `error` until `team.discard`.
 
 A list holds 500 items that are not done, the last 100 that are, 20 notes for
-each, 32 members and 768 KiB in all. What was done longest ago makes way.
+each, 32 members and 768 KiB in all. What was done longest ago makes way. A
+member that sends more than 64 commands at once has them carried out at five a
+second.
 
 ### Joining, and another host
 

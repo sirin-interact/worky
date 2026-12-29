@@ -456,6 +456,182 @@ func TestNewHost(t *testing.T) {
 	})
 }
 
+// What waits is carried out by whoever takes over, and only that.
+func TestTakeOverWithWaitingChanges(t *testing.T) {
+	t.Parallel()
+	host, bob := startDaemon(t, "Ann"), startDaemon(t, "Bob")
+	id := create(t, host)
+	bob.join(host.link(id))
+	for _, item := range []string{"item-one", "item-two", "item-gone"} {
+		host.must(id, command(protocol.TeamAdd, item, ""))
+	}
+	host.must(id, command(protocol.TeamRemove, "remove-1", "item-gone"))
+	eventually(t, "Bob has it", bob.level(id, host))
+	host.Close()
+	eventually(t, "Bob notices", func() bool { return bob.team(id).Status == protocol.TeamOffline })
+	if seen, err := time.Parse(time.RFC3339, bob.team(id).HostSeenAt); err != nil || time.Since(seen) > time.Minute {
+		t.Errorf("the host was seen at %q", bob.team(id).HostSeenAt)
+	}
+	b := bob.find(id)
+	b.mu.Lock()
+	next := b.meta
+	next.Pending = []protocol.TeamPending{
+		{Command: command(protocol.TeamDone, "done-001", "item-one"), Error: "Ann works on it"},
+		{Command: command(protocol.TeamAdd, "item-gone", "")}, // its answer was lost
+		{Command: command(protocol.TeamDone, "done-002", "item-two")},
+	}
+	if err := b.save(next); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Unlock()
+	if _, perr := bob.Host(protocol.TeamIDParams{TeamID: id}); perr != nil {
+		t.Fatal(perr)
+	}
+	check := func(when string) {
+		t.Helper()
+		items, pending := bob.items(id), bob.team(id).Pending
+		if len(items) != 2 || items["item-one"].State != protocol.TeamItemOpen || items["item-two"].State != protocol.TeamItemDone || len(pending) != 1 || pending[0].Error == "" {
+			t.Errorf("%s: %+v, waiting %+v", when, items, pending)
+		}
+	}
+	check("after taking over")
+
+	// The machine went down before it was through with them.
+	b.mu.Lock()
+	next = b.meta
+	next.Pending = append(slices.Clone(next.Pending), protocol.TeamPending{Command: command(protocol.TeamNoteAdd, "note-001", "item-one")})
+	if err := b.save(next); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Unlock()
+	bob.restart()
+	check("after a restart")
+	if len(bob.items(id)["item-one"].Notes) != 1 {
+		t.Error("what still waited is lost")
+	}
+}
+
+func TestDoneOnlyOnce(t *testing.T) {
+	t.Parallel()
+	host := startDaemon(t, "Ann")
+	id := create(t, host)
+	host.must(id, command(protocol.TeamAdd, "item-one", ""))
+	host.must(id, command(protocol.TeamDone, "done-001", "item-one"))
+	host.must(id, command(protocol.TeamReopen, "reopen-1", "item-one"))
+	host.must(id, command(protocol.TeamDone, "done-001", "item-one")) // once more, late
+	if got := host.items(id)["item-one"].State; got != protocol.TeamItemOpen {
+		t.Errorf("it is %s though someone opened it again", got)
+	}
+}
+
+// One that asks for nonsense, and fast, does not keep the host's app busy.
+func TestRefusedQuietly(t *testing.T) {
+	t.Parallel()
+	host, bob := startDaemon(t, "Ann"), startDaemon(t, "Bob")
+	id := create(t, host)
+	bob.join(host.link(id))
+	eventually(t, "Bob is in", func() bool { return len(host.team(id).Online) == 2 })
+	time.Sleep(50 * time.Millisecond)
+	var events atomic.Int64
+	defer host.Subscribe(func(string, any) { events.Add(1) })()
+	for i := range 20 {
+		if _, perr := bob.do(id, command(protocol.TeamNoteAdd, fmt.Sprintf("note-%04d", i), "no-such-item")); perr == nil {
+			t.Fatal("a note for nothing")
+		}
+	}
+	if n := events.Load(); n != 0 {
+		t.Errorf("%d events for nothing", n)
+	}
+
+	g := &guest{}
+	began := time.Now()
+	for range burst {
+		g.pace(t.Context())
+	}
+	if took := time.Since(began); took > interval {
+		t.Errorf("what waited is held up for %v", took)
+	}
+	for range 3 {
+		g.pace(t.Context())
+	}
+	if took := time.Since(began); took < 2*interval {
+		t.Errorf("three more took only %v", took)
+	}
+}
+
+// A disk that fails while a team moves to a new host leaves it with the old.
+func TestMoveFails(t *testing.T) {
+	t.Parallel()
+	host, bob := startDaemon(t, "Ann"), startDaemon(t, "Bob")
+	id := create(t, host)
+	bob.join(host.link(id))
+	blocked := filepath.Join(bob.dir, id, metaName+".tmp")
+	// The file is there for a moment while Bob still saves something himself.
+	eventually(t, "the disk is in the way", func() bool { return os.MkdirAll(filepath.Join(blocked, "x"), 0o700) == nil })
+	if _, perr := bob.Join(protocol.TeamJoinParams{Link: host.link(id)}); perr == nil || perr.Code != protocol.ErrIO {
+		t.Fatalf("the disk did not fail: %v", perr)
+	}
+	if err := os.RemoveAll(blocked); err != nil {
+		t.Fatal(err)
+	}
+	host.must(id, command(protocol.TeamAdd, "item-one", ""))
+	eventually(t, "Bob still follows", func() bool { return bob.items(id)["item-one"].ID != "" })
+}
+
+func TestPortClosesWithTheLastList(t *testing.T) {
+	t.Parallel()
+	host := startDaemon(t, "Ann")
+	id, other := create(t, host), create(t, host)
+	inv, _ := parseLink(host.link(id))
+	address := strings.TrimPrefix(inv.Routes[0], "tcp://")
+	open := func() bool {
+		c, err := net.Dial("tcp", address)
+		if err == nil {
+			c.Close()
+		}
+		return err == nil
+	}
+	for _, team := range []string{id, other} {
+		if !open() {
+			t.Error("the port closed with a list still there")
+		}
+		if perr := host.Leave(protocol.TeamIDParams{TeamID: team}); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+	if open() {
+		t.Error("the port is open for nothing")
+	}
+	bob := startDaemon(t, "Bob")
+	bob.join(host.link(create(t, host)))
+}
+
+type caller struct {
+	net.Conn
+	from string
+}
+
+func (c caller) RemoteAddr() net.Addr { a, _ := net.ResolveTCPAddr("tcp", c.from+":1"); return a }
+
+func TestSilentStrangersLeaveRoom(t *testing.T) {
+	m := &Manager{strangers: make(map[string]int)}
+	in := 0
+	for range maxStrangers {
+		if m.greet(caller{from: "10.0.0.1"}) {
+			in++
+		}
+	}
+	if in != maxFromOne || !m.greet(caller{from: "10.0.0.2"}) {
+		t.Errorf("%d from one address, and nobody else", in)
+	}
+	for range in {
+		m.met(caller{from: "10.0.0.1"})
+	}
+	if len(m.strangers) != 1 {
+		t.Errorf("still counted: %v", m.strangers)
+	}
+}
+
 func TestMembership(t *testing.T) {
 	t.Parallel()
 	host, bob, eve := startDaemon(t, "Ann"), startDaemon(t, "Bob"), startDaemon(t, "Eve")
@@ -578,7 +754,7 @@ func TestHostStaysLight(t *testing.T) {
 		}
 		defer conn.Close()
 		l := newLink(conn)
-		if err := l.write(frame{Hello: &hello{Version: wireVersion, Team: id, Name: fmt.Sprint("m", i), Secret: inv.Secret}}); err != nil {
+		if err := l.write(frame{said: said{Hello: &hello{Version: wireVersion, Team: id, Name: fmt.Sprint("m", i), Secret: inv.Secret}}}); err != nil {
 			t.Fatal(err)
 		}
 		for {

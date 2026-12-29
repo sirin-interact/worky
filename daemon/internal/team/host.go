@@ -16,6 +16,8 @@ import (
 const (
 	// Connections that have not said yet who they are.
 	maxStrangers = 16
+	// So many of them from one address, for others to get in as well.
+	maxFromOne = 6
 	// Whole lists on their way at a time. When a host comes back, all its
 	// members come at once.
 	maxWhole = 2
@@ -24,6 +26,14 @@ const (
 	seenGap = 10 * time.Minute
 
 	inviteFor = 7 * 24 * time.Hour
+
+	// What a member may ask for at once, and how fast after that. What waited
+	// while the host was away has room in it.
+	burst    = 2 * maxPending
+	interval = 200 * time.Millisecond
+
+	// Commands that are remembered, for one that is handed in again.
+	maxRecent = 256
 )
 
 // guest is a member's connection to the host. Nothing is queued for it: it
@@ -38,6 +48,7 @@ type guest struct {
 	online int64         // the version of who is online that was sent
 	epoch  int64
 	rev    int64
+	due    time.Time // see pace
 	// written says that the reply has been sent, for the next command.
 	written chan struct{}
 }
@@ -59,9 +70,7 @@ func (m *Manager) accept(ln net.Listener) error {
 			}
 			return err
 		}
-		select {
-		case m.strangers <- struct{}{}:
-		default:
+		if !m.greet(raw) {
 			raw.Close()
 			continue
 		}
@@ -71,13 +80,43 @@ func (m *Manager) accept(ln net.Listener) error {
 	}
 }
 
+func addressOf(c net.Conn) string {
+	host, _, _ := net.SplitHostPort(c.RemoteAddr().String())
+	return host
+}
+
+// greet counts someone who has not said yet who they are, unless there are too
+// many of them.
+func (m *Manager) greet(c net.Conn) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	from, all := addressOf(c), 0
+	for _, n := range m.strangers {
+		all += n
+	}
+	if all >= maxStrangers || m.strangers[from] >= maxFromOne {
+		return false
+	}
+	m.strangers[from]++
+	return true
+}
+
+func (m *Manager) met(c net.Conn) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	from := addressOf(c)
+	if m.strangers[from]--; m.strangers[from] <= 0 {
+		delete(m.strangers, from)
+	}
+}
+
 // receive finds out who has connected, and serves that member.
 func (m *Manager) receive(raw net.Conn) {
 	known := false
 	let := func() {
 		if !known {
 			known = true
-			<-m.strangers
+			m.met(raw)
 		}
 	}
 	defer let()
@@ -95,8 +134,8 @@ func (m *Manager) receive(raw net.Conn) {
 	}
 	_ = raw.SetDeadline(time.Time{})
 	l := newLink(conn)
-	first, err := l.read(maxGreeting, greeting)
-	if err != nil || first.Hello == nil {
+	var first said
+	if err := l.readInto(&first, maxGreeting, greeting); err != nil || first.Hello == nil {
 		return
 	}
 	hi := *first.Hello
@@ -161,7 +200,7 @@ func (t *team) admit(g *guest, hi hello) *protocol.Error {
 	// A member that comes back over another network leaves a dead connection
 	// behind.
 	if old := t.guests[g.id]; old != nil {
-		old.Close()
+		old.cut()
 	}
 	t.guests[g.id] = g
 	t.presence++
@@ -193,6 +232,14 @@ func (t *team) commit(d *protocol.TeamDelta) *protocol.Error {
 	}
 	t.stirAll()
 	return nil
+}
+
+// rev is where the list is. The caller holds t.mu.
+func (t *team) rev() int64 {
+	if t.store == nil {
+		return 0
+	}
+	return t.store.rev
 }
 
 func (t *team) stirAll() {
@@ -242,16 +289,32 @@ func (t *team) seen(id string) {
 	_ = t.setMember(next)
 }
 
+// pace waits when a member asks for more than anyone would by hand.
+func (g *guest) pace(ctx context.Context) {
+	now := time.Now()
+	if g.due.Before(now) {
+		g.due = now
+	}
+	g.due = g.due.Add(interval)
+	if wait := g.due.Sub(now) - burst*interval; wait > 0 {
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+		}
+	}
+}
+
 // listen takes a member's commands, one at a time: the next is read when the
 // answer to the one before is on its way.
 func (t *team) listen(g *guest) {
 	for {
-		f, err := g.read(maxCommand, silence)
-		if err != nil {
+		var f said
+		if g.readInto(&f, maxCommand, silence) != nil {
 			return
 		}
 		switch {
 		case f.Command != nil:
+			g.pace(t.m.ctx)
 			perr := t.run(*f.Command, g.id)
 			t.mu.Lock()
 			g.reply = &reply{ID: f.Command.ID, Error: perr}
@@ -282,10 +345,15 @@ func (t *team) listen(g *guest) {
 
 // run carries out a command on a list that is kept here.
 func (t *team) run(c protocol.TeamCommand, by string) *protocol.Error {
-	defer t.changed()
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.runLocked(c, by)
+	rev := t.rev()
+	perr := t.runLocked(c, by)
+	news := t.rev() != rev
+	t.mu.Unlock()
+	if news {
+		t.changed()
+	}
+	return perr
 }
 
 func (t *team) runLocked(c protocol.TeamCommand, by string) *protocol.Error {
@@ -298,11 +366,22 @@ func (t *team) runLocked(c protocol.TeamCommand, by string) *protocol.Error {
 	if t.store.members[by] == nil {
 		return protocol.Errorf(protocol.ErrUnauthorized, "not a member any more")
 	}
+	// Someone can have undone since what is asked for once more.
+	if slices.Contains(t.recent, c.ID) {
+		return nil
+	}
 	d, perr := t.store.plan(c, by, time.Now())
 	if perr != nil {
 		return perr
 	}
-	return t.commit(d)
+	if perr := t.commit(d); perr != nil {
+		return perr
+	}
+	t.recent = append(t.recent, c.ID)
+	if extra := len(t.recent) - maxRecent; extra > 0 {
+		t.recent = slices.Delete(t.recent, 0, extra)
+	}
+	return nil
 }
 
 // tell sends a member what it does not have, until the connection ends.

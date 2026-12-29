@@ -13,7 +13,7 @@ import {
 import { branchFor, promptFor } from "./teamList.ts";
 import { lists, showTeam, teamKey, type TeamRef } from "./teams.ts";
 
-const newId = () => crypto.randomUUID();
+export const newId = (): string => crypto.randomUUID();
 
 /** Changes a list. False when that was not possible, which the user is told. */
 export async function change(at: TeamRef, command: Omit<TeamCommand, "id">): Promise<boolean> {
@@ -26,8 +26,9 @@ export async function change(at: TeamRef, command: Omit<TeamCommand, "id">): Pro
   }
 }
 
-export function send(at: TeamRef, command: Omit<TeamCommand, "id">): Promise<{ queued: boolean }> {
-  return clientOf(at.hostId).request("team.do", { teamId: at.teamId, command: { id: newId(), ...command } });
+/** With the same id, a command that is sent again is carried out once. */
+export function send(at: TeamRef, command: Omit<TeamCommand, "id">, id = newId()): Promise<{ queued: boolean }> {
+  return clientOf(at.hostId).request("team.do", { teamId: at.teamId, command: { id, ...command } });
 }
 
 export async function createTeam(host: Host, project: Project): Promise<void> {
@@ -97,6 +98,9 @@ async function makeTask(at: TeamRef, team: Team, item: TeamItem): Promise<void> 
         projects.value = { ...projects.peek(), [at.hostId]: (projects.peek()[at.hostId] ?? []).map((p) => p.id === project.id ? { ...p, worktrees: [...p.worktrees, worktree] } : p) };
       }
     } catch (error) {
+      // Another window of this user can have been first.
+      const made = allWorkspaces.peek().find((w) => w.hostId === at.hostId && w.projectId === project.id && w.tree.branch === branch);
+      if (made) return select(made);
       if (!mine) await send(at, { kind: "release", itemId: item.id }).catch(() => {});
       throw error;
     }

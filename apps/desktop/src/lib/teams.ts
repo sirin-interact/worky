@@ -29,16 +29,25 @@ interface Client {
   request(method: "team.get", params: { teamId: string; epoch: number; since: number }): Promise<TeamDelta>;
 }
 const clients = new Map<string, Client>();
+/** What was told about teams while the list of them was on its way, by host id. */
+const newer = new Map<string, Map<string, Team | null>>();
 
 /** Reads the teams of a host that has just been connected. */
 export async function loadTeams(hostId: string, client: Client, check = false): Promise<void> {
   const hello = client.hello;
   if (!hello?.capabilities?.includes("team.list")) return forgetTeams(hostId);
   clients.set(hostId, client);
+  const told = new Map<string, Team | null>();
+  newer.set(hostId, told);
   const result = await client.request("team.list", check ? { check } : {});
-  if (client.hello !== hello) return;
-  teams.value = { ...teams.peek(), [hostId]: result.teams };
-  for (const team of result.teams) follow({ hostId, teamId: team.id });
+  if (client.hello !== hello || newer.get(hostId) !== told) return;
+  newer.delete(hostId);
+  const found = new Map<string, Team | null>([...result.teams.map((team) => [team.id, team] as const), ...told]);
+  const list = [...found.values()].filter((team) => team !== null);
+  // Some can have been left while this window was not connected.
+  for (const team of teams.peek()[hostId] ?? []) if (!found.get(team.id)) teamRemoved(hostId, team.id);
+  teams.value = { ...teams.peek(), [hostId]: list };
+  for (const team of list) follow({ hostId, teamId: team.id });
 }
 
 /** Has teams whose host did not answer try again. */
@@ -49,6 +58,7 @@ export function checkTeams(): void {
 }
 
 export function teamChanged(hostId: string, team: Team): void {
+  newer.get(hostId)?.set(team.id, team);
   const list = teams.peek()[hostId] ?? [];
   const known = list.some((other) => other.id === team.id);
   teams.value = { ...teams.peek(), [hostId]: known ? list.map((other) => (other.id === team.id ? team : other)) : [...list, team] };
@@ -56,6 +66,7 @@ export function teamChanged(hostId: string, team: Team): void {
 }
 
 export function teamRemoved(hostId: string, teamId: string): void {
+  newer.get(hostId)?.set(teamId, null);
   const { [teamKey({ hostId, teamId })]: _, ...rest } = lists.peek();
   batch(() => {
     teams.value = { ...teams.peek(), [hostId]: (teams.peek()[hostId] ?? []).filter((team) => team.id !== teamId) };
@@ -66,6 +77,7 @@ export function teamRemoved(hostId: string, teamId: string): void {
 
 export function forgetTeams(hostId: string): void {
   clients.delete(hostId);
+  newer.delete(hostId);
   for (const team of teams.peek()[hostId] ?? []) teamRemoved(hostId, team.id);
   const { [hostId]: _, ...rest } = teams.peek();
   teams.value = rest;
@@ -91,6 +103,7 @@ async function read(at: TeamRef): Promise<void> {
   const client = clients.get(at.hostId);
   if (!client || reading.has(key)) return;
   reading.add(key);
+  const before = teamOf(at);
   let ok = false;
   try {
     const { epoch, rev } = lists.peek()[key] ?? EMPTY;
@@ -104,5 +117,8 @@ async function read(at: TeamRef): Promise<void> {
   } finally {
     reading.delete(key);
   }
-  if (ok) follow(at);
+  // Only for what changed meanwhile. What is known of the team can also be
+  // older than the list, and asking again would not change that.
+  const after = teamOf(at);
+  if (ok && (after?.epoch !== before?.epoch || after?.rev !== before?.rev)) follow(at);
 }

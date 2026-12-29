@@ -108,7 +108,7 @@ func (s *state) apply(d *protocol.TeamDelta) {
 		s.tombs = append(s.tombs, tomb{ID: id, Rev: d.Rev, Member: true})
 	}
 	if extra := len(s.tombs) - maxTombs; extra > 0 {
-		s.floor = s.tombs[extra-1].Rev
+		s.floor = max(s.floor, s.tombs[extra-1].Rev)
 		s.tombs = slices.Clone(s.tombs[extra:])
 	}
 }
@@ -173,6 +173,76 @@ func (s *state) nameOf(id string) string {
 	return "a former member"
 }
 
+// admit cleans what a host sent for the copy here, and refuses what no list may
+// hold. A host is trusted with the list, not with this machine.
+func (s *state) admit(d *protocol.TeamDelta) error {
+	base := s
+	if d.Reset {
+		base = newState()
+	}
+	size, items, members := base.size, len(base.items), len(base.members)
+	for i := range d.Items {
+		item := &d.Items[i]
+		item.Title, item.Body, item.Branch = oneLine(item.Title), text(item.Body), oneLine(item.Branch)
+		if !known(item.ID) || len([]rune(item.Title)) > maxTitle || len(item.Body) > maxBody || len(item.Branch) > maxBranch || len(item.Notes) > maxNotes {
+			return errTooMuch
+		}
+		if item.Notes == nil {
+			item.Notes = []protocol.TeamNote{}
+		}
+		for n := range item.Notes {
+			note := &item.Notes[n]
+			if note.Text = text(note.Text); !known(note.ID) || len(note.Text) > maxNote {
+				return errTooMuch
+			}
+		}
+		if old := base.items[item.ID]; old != nil {
+			size -= sizeOf(old)
+			items--
+		}
+		size += sizeOf(item)
+		items++
+	}
+	for i := range d.Members {
+		member := &d.Members[i]
+		if member.Name = cleanName(member.Name); !known(member.ID) {
+			return errTooMuch
+		}
+		if old := base.members[member.ID]; old != nil {
+			size -= sizeOf(old)
+			members--
+		}
+		size += sizeOf(member)
+		members++
+	}
+	for _, id := range d.Removed {
+		if !known(id) {
+			return errTooMuch
+		}
+		if old := base.items[id]; old != nil {
+			size -= sizeOf(old)
+			items--
+		}
+	}
+	for _, id := range d.Left {
+		if !known(id) {
+			return errTooMuch
+		}
+		if old := base.members[id]; old != nil {
+			size -= sizeOf(old)
+			members--
+		}
+	}
+	// Some room beyond what this version allows, for a host of a later one.
+	if size > maxSize+maxSize/4 || items > 2*(maxLive+maxDone) || members > 2*maxMembers || len(d.Removed)+len(d.Left) > 4*maxTombs {
+		return errTooMuch
+	}
+	return nil
+}
+
+// known tells whether something from a host can be an id.
+func known(id string) bool { return id != "" && len(id) <= 64 && id == oneLine(id) }
+
 // check refuses a command that is malformed, whatever the list has in it.
 func check(c *protocol.TeamCommand) *protocol.Error {
 	if !idPattern.MatchString(c.ID) {
@@ -223,8 +293,8 @@ func (s *state) plan(c protocol.TeamCommand, by string, now time.Time) (*protoco
 		if s.items[c.ID] != nil || slices.ContainsFunc(s.tombs, func(t tomb) bool { return t.ID == c.ID }) {
 			return nil, nil
 		}
-		if live := len(s.items) - len(s.done()); live >= maxLive {
-			return nil, protocol.Errorf(protocol.ErrLimit, "the list has %d open items, which is the most", live)
+		if perr := s.crowded(); perr != nil {
+			return nil, perr
 		}
 		d.Items = append(d.Items, protocol.TeamItem{
 			ID: c.ID, Title: c.Title, Body: c.Body, State: protocol.TeamItemOpen, By: by, CreatedAt: at, StateAt: at,
@@ -295,6 +365,9 @@ func (s *state) plan(c protocol.TeamCommand, by string, now time.Time) (*protoco
 		if item.State != protocol.TeamItemDone {
 			return nil, nil
 		}
+		if perr := s.crowded(); perr != nil {
+			return nil, perr
+		}
 		move(protocol.TeamItemOpen, "")
 		item.Branch = ""
 	case protocol.TeamNoteAdd:
@@ -312,6 +385,14 @@ func (s *state) plan(c protocol.TeamCommand, by string, now time.Time) (*protoco
 	}
 	d.Items = append(d.Items, item)
 	return s.fit(d)
+}
+
+// crowded refuses another item that is not finished when there are too many.
+func (s *state) crowded() *protocol.Error {
+	if live := len(s.items) - len(s.done()); live >= maxLive {
+		return protocol.Errorf(protocol.ErrLimit, "the list has %d open items, which is the most", live)
+	}
+	return nil
 }
 
 // done returns the finished items, the oldest first.
@@ -405,19 +486,23 @@ func text(s string) string {
 	}, s))
 }
 
-// printable drops the characters that turn the direction of a text around,
-// with which it could show something else than an agent gets to read.
+// printable drops the characters that turn the direction of a text around, and
+// the tags that are never drawn. With them a text could show something else
+// than an agent gets to read.
 func printable(r rune) rune {
-	if r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 {
+	if r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 || r >= 0xe0000 && r <= 0xe007f {
 		return -1
 	}
 	return r
 }
 
-func cleanName(name string) string {
-	name = oneLine(name)
-	if runes := []rune(name); len(runes) > maxName {
-		name = strings.TrimSpace(string(runes[:maxName]))
+func cleanName(name string) string { return shorten(name, maxName) }
+
+// shorten makes one line of a text, of so many characters at most.
+func shorten(s string, most int) string {
+	s = oneLine(s)
+	if runes := []rune(s); len(runes) > most {
+		s = strings.TrimSpace(string(runes[:most]))
 	}
-	return name
+	return s
 }

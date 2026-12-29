@@ -154,6 +154,8 @@ type Team struct {
 	// Host says that this daemon keeps the list.
 	Host   bool       `json:"host"`
 	Status TeamStatus `json:"status"`
+	// HostSeenAt is when this daemon lost its last connection to the host.
+	HostSeenAt string `json:"hostSeenAt,omitempty"`
 	// Me is this daemon's ID among the members.
 	Me      string        `json:"me"`
 	Online  []string      `json:"online"`

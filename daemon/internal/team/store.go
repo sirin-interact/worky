@@ -159,6 +159,11 @@ func (s *store) replay() (sound bool, err error) {
 		}
 		s.written += int64(len(raw))
 		if len(raw) == 0 {
+			if first {
+				// The power went before the first line was on the disk. Without
+				// it the changes to come would be taken for older ones.
+				return sound, s.restart()
+			}
 			return sound, nil
 		}
 		if first {
@@ -186,7 +191,7 @@ func (s *store) replay() (sound bool, err error) {
 // commit makes a change. When it returns an error nothing has changed.
 func (s *store) commit(d *protocol.TeamDelta) error {
 	if d.Reset {
-		return s.replace(d)
+		return s.replace(d, nil)
 	}
 	if s.stale {
 		if err := s.restart(); err != nil {
@@ -215,8 +220,9 @@ func (s *store) commit(d *protocol.TeamDelta) error {
 	return nil
 }
 
-// replace takes over another list altogether. The one of before is kept once.
-func (s *store) replace(d *protocol.TeamDelta) error {
+// replace takes over another list altogether, with what is known to have been
+// removed from it. The one of before is kept once.
+func (s *store) replace(d *protocol.TeamDelta, removed []tomb) error {
 	if len(s.items) > 0 {
 		if err := statefile.Replace(filepath.Join(s.dir, beforeName), encode(s.snapshot())); err != nil {
 			return err
@@ -225,6 +231,7 @@ func (s *store) replace(d *protocol.TeamDelta) error {
 	old := s.state
 	s.state = newState()
 	s.apply(d)
+	s.tombs = removed
 	if err := s.compact(); err != nil {
 		s.state = old
 		return err
@@ -253,8 +260,7 @@ func (s *store) compact() error {
 	return s.restart()
 }
 
-// restart empties the journal. The disk confirms its new first line together
-// with the next change.
+// restart empties the journal.
 func (s *store) restart() error {
 	if err := s.journal.Truncate(0); err != nil {
 		return err
@@ -263,6 +269,11 @@ func (s *store) restart() error {
 	s.written = 0
 	if _, err := s.journal.WriteAt(raw, 0); err != nil {
 		return err
+	}
+	if s.durable {
+		if err := s.journal.Sync(); err != nil {
+			return err
+		}
 	}
 	s.written = int64(len(raw))
 	s.stale = false
