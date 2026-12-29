@@ -44,16 +44,21 @@ func HostInfo() protocol.HostInfo {
 //
 // exec.LookPath asks for every extension in every directory. Where a virus
 // scanner looks at each of these questions, that takes seconds for a program
-// that is not there. Reading the directories, all at once, takes a moment.
+// that is not there. Reading the directories, several at once, takes a moment.
 func findPrograms(names ...string) map[string]string {
 	dirs := filepath.SplitList(os.Getenv("PATH"))
 	lists := make([][]string, len(dirs))
 	var reading sync.WaitGroup
+	// Each read has a thread to itself, and a thread that was made once stays
+	// for as long as the daemon runs.
+	slots := make(chan struct{}, 8)
 	for i, dir := range dirs {
 		if !filepath.IsAbs(dir) {
 			continue // LookPath does not run what is there either
 		}
+		slots <- struct{}{}
 		reading.Go(func() {
+			defer func() { <-slots }()
 			if f, err := os.Open(dir); err == nil {
 				lists[i], _ = f.Readdirnames(-1)
 				f.Close()

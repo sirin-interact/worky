@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -142,6 +143,7 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	beFrugal()
 	if err := run(ctx, o); err != nil {
 		slog.Error("workyd stopped", "err", err)
 		os.Exit(1)
@@ -316,6 +318,19 @@ func list(value string) []string {
 		}
 	}
 	return out
+}
+
+// beFrugal has Go take less memory than it would for a server. The daemon runs
+// all day next to what the user is working with, and mostly waits. What it does
+// takes little computing, so collecting garbage more often, and for four
+// processors rather than all there are, is not felt.
+func beFrugal() {
+	if os.Getenv("GOMAXPROCS") == "" {
+		runtime.GOMAXPROCS(min(runtime.GOMAXPROCS(0), 4))
+	}
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50)
+	}
 }
 
 // run is the daemon. It ends with ctx, or when a client asks for that.
