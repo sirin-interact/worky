@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
+	"github.com/sirin-interact/worky/daemon/internal/workercli"
 )
 
 const local = "ws://127.0.0.1:7433/v1/ws"
@@ -42,9 +43,10 @@ func run() error {
   project.list | run.list [projectId|-] [before] | run.get runId
   run.create plan.json | run.start runId seq | run.cancel runId seq | run.release runId seq
   run.events runId [afterSeq] | attempt.get runId attemptId | command.get commandId
-  task.retry | attempt.report | attempt.ask | attempt.resolveUnknown | decision.resolve
+  run.extend | task.retry | attempt.report | attempt.ask | attempt.resolveUnknown | decision.resolve
     These methods take a JSON params file. Use - for stdin.
-  ask "question" | note "summary" (inside an active worker)`)
+  session.list | session.answer sessionId decisionId "answer"
+  ask [--async] "question" | check ID | wait ID | note "summary" (from a worker)`)
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -53,8 +55,8 @@ func run() error {
 		return errors.New("method required")
 	}
 	method := flag.Arg(0)
-	if method == "ask" || method == "note" || os.Getenv("WORKY_ATTEMPT_ID") != "" {
-		return worker(method, flag.Args()[1:])
+	if method == "ask" || method == "note" || method == "check" || method == "wait" || os.Getenv("WORKY_ATTEMPT_ID") != "" || os.Getenv("WORKY_WORKER_TOKEN") != "" {
+		return workercli.Run(method, flag.Args()[1:])
 	}
 	params, mutate, err := arguments(method, flag.Args()[1:])
 	if err != nil {
@@ -96,8 +98,15 @@ func run() error {
 			return fmt.Errorf("daemon does not offer %q for direct tasks", flag.Arg(1))
 		}
 		method = protocol.MethodSessionCreate
+	} else if method == protocol.MethodSessionAnswer || method == protocol.MethodSessionList {
+		if method == protocol.MethodSessionAnswer && !slices.Contains(hello.Capabilities, method) {
+			return errors.New("daemon does not support session answers")
+		}
 	} else if !slices.Contains(hello.Capabilities, protocol.OrchestrationV1) || hello.StoreID == "" {
 		return errors.New("daemon does not support orchestration.v1")
+	}
+	if method == protocol.MethodRunExtend && !slices.Contains(hello.Capabilities, method) {
+		return errors.New("daemon does not support run.extend")
 	}
 	if *storeID != "" && hello.StoreID != *storeID {
 		return errors.New("run store changed")
@@ -163,7 +172,11 @@ func arguments(method string, args []string) (any, bool, error) {
 			}
 			return protocol.SessionCreateParams{Cwd: cwd, Command: []string{args[0]}, Task: &args[1], Cols: 100, Rows: 30}, false, nil
 		}
-	case protocol.MethodProjectList:
+	case protocol.MethodSessionAnswer:
+		if len(args) == 3 {
+			return protocol.SessionAnswerParams{SessionID: args[0], DecisionID: args[1], Choice: args[2]}, false, nil
+		}
+	case protocol.MethodSessionList, protocol.MethodProjectList:
 		if len(args) == 0 {
 			return struct{}{}, false, nil
 		}
@@ -212,7 +225,7 @@ func arguments(method string, args []string) (any, bool, error) {
 			seq, err := strconv.ParseInt(args[1], 10, 64)
 			return protocol.RunCommand{RunID: args[0], ExpectedSeq: seq}, true, err
 		}
-	case protocol.MethodRunCreate, protocol.MethodTaskRetry, protocol.MethodDecisionResolve,
+	case protocol.MethodRunCreate, protocol.MethodRunExtend, protocol.MethodTaskRetry, protocol.MethodDecisionResolve,
 		protocol.MethodAttemptReport, protocol.MethodAttemptAsk, protocol.MethodAttemptResolveUnknown:
 		if len(args) == 1 {
 			var in io.Reader = os.Stdin

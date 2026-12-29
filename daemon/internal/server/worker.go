@@ -29,7 +29,13 @@ func (s *server) worker(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid message", http.StatusBadRequest)
 		return
 	}
-	answer, perr := s.Runs.Worker(r.Context(), token, p.Kind, p.Message)
+	var answer string
+	var perr *protocol.Error
+	if key, direct := strings.CutPrefix(token, "direct:"); direct {
+		answer, perr = s.Sessions.Question(r.Context(), key, p.Kind, p.Message)
+	} else {
+		answer, perr = s.Runs.Worker(r.Context(), token, p.Kind, p.Message)
+	}
 	if perr != nil {
 		status := http.StatusConflict
 		if perr.Code == protocol.ErrUnauthorized {

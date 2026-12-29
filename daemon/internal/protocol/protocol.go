@@ -111,6 +111,8 @@ const (
 	MethodDaemonStop     = "daemon.stop"
 	MethodSessionList    = "session.list"
 	MethodSessionCreate  = "session.create"
+	MethodSessionAnswer  = "session.answer"
+	TaskOptionsV1        = "task.options.v1"
 	MethodSessionRename  = "session.rename"
 	MethodSessionRestart = "session.restart"
 	MethodSessionClose   = "session.close"
@@ -187,18 +189,20 @@ const (
 
 // Session is one process running in a PTY.
 type Session struct {
-	Managed   *ManagedSession `json:"managed,omitempty"`
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Cwd       string          `json:"cwd"`
-	Command   []string        `json:"command"`
-	Status    SessionStatus   `json:"status"`
-	ExitCode  *int            `json:"exitCode"`
-	Cols      int             `json:"cols"`
-	Rows      int             `json:"rows"`
-	SizeOwner *string         `json:"sizeOwner"`
-	Worktree  *string         `json:"worktree"`
-	CreatedAt string          `json:"createdAt"`
+	// Question is present only for a live direct task. It is not a terminal prompt.
+	Question  *SessionQuestion `json:"question,omitempty"`
+	Managed   *ManagedSession  `json:"managed,omitempty"`
+	ID        string           `json:"id"`
+	Name      string           `json:"name"`
+	Cwd       string           `json:"cwd"`
+	Command   []string         `json:"command"`
+	Status    SessionStatus    `json:"status"`
+	ExitCode  *int             `json:"exitCode"`
+	Cols      int              `json:"cols"`
+	Rows      int              `json:"rows"`
+	SizeOwner *string          `json:"sizeOwner"`
+	Worktree  *string          `json:"worktree"`
+	CreatedAt string           `json:"createdAt"`
 	// Title is the window title the program last set, or "".
 	Title    string   `json:"title"`
 	Activity Activity `json:"activity"`
@@ -274,6 +278,18 @@ type SessionCreateParams struct {
 
 type SessionResult struct {
 	Session Session `json:"session"`
+}
+
+type SessionQuestion struct {
+	ID      string `json:"id"`
+	Message string `json:"message"`
+	Waiting bool   `json:"waiting"`
+}
+
+type SessionAnswerParams struct {
+	SessionID  string `json:"sessionId"`
+	DecisionID string `json:"decisionId"`
+	Choice     string `json:"choice"`
 }
 
 type SessionRenameParams struct {

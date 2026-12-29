@@ -94,7 +94,7 @@ func (c *conn) background(req protocol.Request) work {
 		switch req.Method {
 		case protocol.MethodRunGet, protocol.MethodRunList, protocol.MethodRunEvents, protocol.MethodCommandGet, protocol.MethodAttemptGet:
 			return answer(req, func(q protocol.RunQuery) (any, *protocol.Error) { return runs.Query(req.Method, q) })
-		case protocol.MethodRunCreate, protocol.MethodRunStart, protocol.MethodRunCancel, protocol.MethodRunRelease,
+		case protocol.MethodRunCreate, protocol.MethodRunExtend, protocol.MethodRunStart, protocol.MethodRunCancel, protocol.MethodRunRelease,
 			protocol.MethodTaskRetry, protocol.MethodDecisionResolve, protocol.MethodAttemptReport, protocol.MethodAttemptAsk, protocol.MethodAttemptResolveUnknown:
 			return answer(req, func(p protocol.RunCommand) (protocol.RunReceipt, *protocol.Error) {
 				return runs.Command(req.Method, c.clientID, p)

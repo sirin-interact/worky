@@ -25,6 +25,8 @@ export interface TaskSpec {
   dependsOn?: string[];
   after?: string[];
   paths?: string[];
+  /** For scoped edits require a non-empty diff limited to these files. */
+  strictPaths?: boolean;
   outputs?: string[];
   approval?: boolean;
 }
@@ -35,6 +37,7 @@ export type TaskStatus = "blocked" | "blocked_failed" | "ready" | "preparing" | 
   | "verifying" | "awaiting_approval" | "conflict" | "passed" | "failed" | "cancelled" | "stopping" | "unknown";
 
 export interface RunSummary {
+  scoped?: boolean;
   id: string;
   projectId: string;
   title: string;
@@ -80,7 +83,7 @@ export interface Attempt {
   changes?: string[];
   moreChanges?: boolean;
   verifyLog?: string;
-  decision?: { id: string; question: string; artifactId?: string; answer?: string; clientId?: string };
+  decision?: { manual?: boolean; async?: boolean; id: string; question: string; artifactId?: string; answer?: string; clientId?: string };
   startedAt: string;
   finishedAt?: string;
 }
@@ -104,6 +107,7 @@ interface AttemptTarget {
 }
 export interface RunActions {
   "run.create": { plan: RunPlan };
+  "run.extend": { runId: string; expectedSeq: number; tasks: TaskSpec[]; joinInto?: string };
   "run.start": { runId: string; expectedSeq: number };
   "run.cancel": { runId: string; expectedSeq: number };
   "run.release": { runId: string; expectedSeq: number };
@@ -122,7 +126,7 @@ export type RunCommands = {
 
 export interface RunQueries {
   "run.subscribe": { params: Record<string, never>; result: Record<string, never> };
-  "run.list": { params: { projectId?: string; before?: number }; result: { runs: RunSummary[]; next?: number } };
+  "run.list": { params: { projectId?: string; before?: number; openOnly?: boolean }; result: { runs: RunSummary[]; next?: number } };
   "run.get": { params: { runId: string }; result: Run };
   "run.events": { params: { runId: string; afterSeq: number }; result: { events: RunEvent[]; seq: number } };
   "command.get": { params: { commandId: string }; result: RunReceipt };

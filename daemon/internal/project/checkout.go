@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
@@ -126,7 +127,7 @@ func (c Checkout) Collect(ctx context.Context, input, expected string, parents, 
 	if head == input {
 		return head, nil, nil
 	}
-	diff, err := gitContext(ctx, queryLimit, c.Path, "diff", "--no-ext-diff", "--name-only", "-z", input, head, "--")
+	diff, err := gitContext(ctx, queryLimit, c.Path, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", input, head, "--")
 	if err != nil {
 		return "", nil, err
 	}
@@ -135,6 +136,17 @@ func (c Checkout) Collect(ctx context.Context, input, expected string, parents, 
 		changes = strings.Split(strings.TrimSuffix(diff, "\x00"), "\x00")
 	}
 	return head, changes, nil
+}
+
+// CheckWhitespace reads two committed trees. No project program runs and
+// no checkout, index or interactive terminal is needed for this comparison.
+func CheckWhitespace(ctx context.Context, repo, input, output string, timeout time.Duration) (string, error) {
+	out, cut, err := (gitRun{limit: timeout, max: 4096}).runContext(ctx, repo,
+		"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--check", input, output, "--")
+	if cut {
+		return out, errors.New("whitespace check exceeded its diagnostic limit")
+	}
+	return out, err
 }
 
 // CheckOutputs checks the required files in an already inspected commit.

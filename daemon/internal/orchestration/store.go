@@ -185,8 +185,9 @@ func (s *store) get(runID string) (protocol.Run, error) {
 func (s *store) list(q protocol.RunQuery) (protocol.RunListResult, error) {
 	result := protocol.RunListResult{Runs: []protocol.RunSummary{}}
 	rows, err := s.db.Query(`SELECT rowid,summary FROM runs
-        WHERE (?='' OR project_id=?) AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT 51`,
-		q.ProjectID, q.ProjectID, q.Before, q.Before)
+        WHERE (?='' OR project_id=?) AND (?=0 OR rowid<?)
+        AND (?=0 OR released=0) ORDER BY rowid DESC LIMIT 51`,
+		q.ProjectID, q.ProjectID, q.Before, q.Before, q.OpenOnly)
 	if err != nil {
 		return result, err
 	}

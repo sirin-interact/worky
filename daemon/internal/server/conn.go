@@ -194,11 +194,11 @@ func (c *conn) handshake() bool {
 		ClientID:     c.clientID,
 		Daemon:       protocol.Program{Name: "workyd", Version: c.srv.Version},
 		Host:         protocol.Host{Hostname: hostname, OS: protocol.HostOS(runtime.GOOS)},
-		Capabilities: slices.Clone(protocol.DesktopMethods),
+		Capabilities: append(slices.Clone(protocol.DesktopMethods), protocol.TaskOptionsV1, protocol.MethodSessionAnswer),
 		TaskAgents:   session.TaskAgents(),
 	}
 	if runs := c.srv.Runs; runs != nil {
-		result.Capabilities = append(result.Capabilities, protocol.OrchestrationV1)
+		result.Capabilities = append(result.Capabilities, protocol.OrchestrationV1, protocol.MethodRunExtend, "run.strictPaths", "run.list.openOnly")
 		result.StoreID = runs.StoreID()
 		result.RunSlots = runs.Capacity()
 	}
@@ -334,6 +334,13 @@ func (c *conn) dispatch(req protocol.Request) (result any, then func(), perr *pr
 			return nil, nil, perr
 		}
 		return protocol.SessionResult{Session: s.Info()}, nil, nil
+
+	case protocol.MethodSessionAnswer:
+		p, perr := decode[protocol.SessionAnswerParams](req)
+		if perr != nil {
+			return nil, nil, perr
+		}
+		return empty{}, nil, sessions.Answer(p)
 
 	case protocol.MethodSessionRename:
 		params, perr := decode[protocol.SessionRenameParams](req)

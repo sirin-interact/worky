@@ -5,6 +5,7 @@ const OrchestrationV1 = "orchestration.v1"
 
 const (
 	MethodRunCreate             = "run.create"
+	MethodRunExtend             = "run.extend"
 	MethodRunStart              = "run.start"
 	MethodRunCancel             = "run.cancel"
 	MethodRunRelease            = "run.release"
@@ -97,11 +98,13 @@ type TaskSpec struct {
 	DependsOn            []string `json:"dependsOn,omitempty"`
 	After                []string `json:"after,omitempty"`
 	Paths                []string `json:"paths,omitempty"`
+	StrictPaths          bool     `json:"strictPaths,omitempty"`
 	Outputs              []string `json:"outputs,omitempty"`
 	Approval             bool     `json:"approval,omitempty"`
 }
 
 type RunSummary struct {
+	Scoped    bool      `json:"scoped,omitempty"`
 	ID        string    `json:"id"`
 	ProjectID string    `json:"projectId"`
 	Title     string    `json:"title"`
@@ -155,6 +158,8 @@ type Attempt struct {
 }
 
 type Decision struct {
+	Manual     bool   `json:"manual,omitempty"`
+	Async      bool   `json:"async,omitempty"`
 	ID         string `json:"id"`
 	Question   string `json:"question"`
 	ArtifactID string `json:"artifactId,omitempty"`
@@ -180,21 +185,24 @@ type RunReceipt struct {
 }
 
 type RunCommand struct {
-	StoreID     string   `json:"storeId"`
-	CommandID   string   `json:"commandId"`
-	Plan        *RunPlan `json:"plan,omitempty"`
-	RunID       string   `json:"runId,omitempty"`
-	ExpectedSeq int64    `json:"expectedSeq,omitempty"`
-	TaskID      string   `json:"taskId,omitempty"`
-	AttemptID   string   `json:"attemptId,omitempty"`
-	Generation  int      `json:"generation,omitempty"`
-	DecisionID  string   `json:"decisionId,omitempty"`
-	ArtifactID  string   `json:"artifactId,omitempty"`
-	Choice      string   `json:"choice,omitempty"`
-	Message     string   `json:"message,omitempty"`
+	StoreID     string     `json:"storeId"`
+	CommandID   string     `json:"commandId"`
+	Plan        *RunPlan   `json:"plan,omitempty"`
+	Tasks       []TaskSpec `json:"tasks,omitempty"`
+	JoinInto    string     `json:"joinInto,omitempty"`
+	RunID       string     `json:"runId,omitempty"`
+	ExpectedSeq int64      `json:"expectedSeq,omitempty"`
+	TaskID      string     `json:"taskId,omitempty"`
+	AttemptID   string     `json:"attemptId,omitempty"`
+	Generation  int        `json:"generation,omitempty"`
+	DecisionID  string     `json:"decisionId,omitempty"`
+	ArtifactID  string     `json:"artifactId,omitempty"`
+	Choice      string     `json:"choice,omitempty"`
+	Message     string     `json:"message,omitempty"`
 }
 
 type RunQuery struct {
+	OpenOnly  bool   `json:"openOnly,omitempty"`
 	RunID     string `json:"runId,omitempty"`
 	ProjectID string `json:"projectId,omitempty"`
 	Before    int64  `json:"before,omitempty"`

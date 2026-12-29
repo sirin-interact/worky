@@ -578,10 +578,16 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 	if managed {
 		cmd.Env = buildEnv(managedEnv(), sp.env)
 	} else {
-		cmd.Env = buildEnv(os.Environ(), sp.env, m.reportEnv(sp.key))
+		extra := m.reportEnv(sp.key)
+		if task != nil && extra != nil {
+			extra["WORKY_WORKER_URL"] = strings.TrimSuffix(extra[envReport], "/v1/report/"+sp.key) + "/v1/worker"
+			extra["WORKY_WORKER_TOKEN"] = "direct:" + sp.key
+		}
+		cmd.Env = buildEnv(os.Environ(), sp.env, extra)
 	}
 	cmd.SysProcAttr = sysProcAttr()
 	run = &process{
+		direct: task != nil,
 		pty:    pty,
 		output: make(chan []byte, 32),
 		over:   make(chan struct{}),
@@ -696,18 +702,20 @@ func (r *process) wroteAt() time.Time { return begun.Add(time.Duration(r.lastRea
 
 // process is one run of a session's command, in a PTY of its own.
 type process struct {
-	pty     xpty.Pty
-	output  chan []byte   // what was read from the PTY, closed at its end
-	over    chan struct{} // closed when nobody waits for output any more
-	cmd     *exec.Cmd
-	ctx     context.Context
-	cancel  context.CancelFunc
-	input   chan []byte
-	hold    time.Duration // see SetHold
-	cleanup func()        // removes what was made for the process alone
-	exited  chan struct{} // closed when the process is gone
-	done    chan struct{} // closed when its output is logged as well
-	endOnce sync.Once     // cancellation can race daemon shutdown
+	direct   bool
+	question *question // protected by Session.mu
+	pty      xpty.Pty
+	output   chan []byte   // what was read from the PTY, closed at its end
+	over     chan struct{} // closed when nobody waits for output any more
+	cmd      *exec.Cmd
+	ctx      context.Context
+	cancel   context.CancelFunc
+	input    chan []byte
+	hold     time.Duration // see SetHold
+	cleanup  func()        // removes what was made for the process alone
+	exited   chan struct{} // closed when the process is gone
+	done     chan struct{} // closed when its output is logged as well
+	endOnce  sync.Once     // cancellation can race daemon shutdown
 
 	// held is set when the terminal was still in use after the process was
 	// gone. It is not to be read before done.
@@ -774,6 +782,7 @@ type Session struct {
 func (s *Session) begin(run *process, argv []string) {
 	s.run = run
 	s.info.Command = argv
+	s.info.Question = nil
 	s.info.Status, s.info.ExitCode = protocol.StatusRunning, nil
 	s.info.State, s.info.StateAt, s.info.Model = nil, nil, ""
 	s.info.Title = ""
@@ -1150,6 +1159,7 @@ drain:
 		return
 	}
 	s.info.Status = protocol.StatusExited
+	s.info.Question = nil
 	s.info.State, s.info.StateAt = nil, nil
 	if s.info.Activity != protocol.ActivityIdle {
 		s.setActivity(protocol.ActivityIdle)

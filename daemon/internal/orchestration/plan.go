@@ -70,6 +70,9 @@ func validate(p *protocol.RunPlan, capacity int) *protocol.Error {
 		if err := checkCommand(t.Verify); err != nil {
 			return invalid("%s verifier: %v", t.ID, err)
 		}
+		if t.StrictPaths && (len(t.Paths) == 0 || (t.Mode != "auto" && t.Mode != "merge")) {
+			return invalid("strictPaths requires files and an automatic edit or merge")
+		}
 		if len(t.Paths)+len(t.Outputs) > 32 {
 			return invalid("too many paths on %s", t.ID)
 		}
@@ -137,8 +140,19 @@ func newRun(p *protocol.RunPlan, repo, sha string) *protocol.Run {
 		RunSummary:  protocol.RunSummary{ID: id("r_"), ProjectID: p.ProjectID, Title: p.Title, Status: "draft", CreatedAt: stamp(), Total: len(p.Tasks)},
 		ProjectPath: repo, Base: p.Base, BaseSHA: sha, Limit: p.Limit,
 	}
-	for _, t := range p.Tasks {
+	appendTasks(r, p.Tasks)
+	return r
+}
+
+func appendTasks(r *protocol.Run, tasks []protocol.TaskSpec) {
+	r.Warnings = slices.Clone(r.Warnings)
+	for _, t := range tasks {
+		r.Scoped = r.Scoped || t.StrictPaths
 		for _, prev := range r.Tasks {
+			if (t.StrictPaths && t.Mode == "merge") || (prev.StrictPaths && prev.Mode == "merge") {
+				// A scoped merge necessarily overlaps its inputs.
+				continue
+			}
 			if overlap(t.Paths, prev.Paths) && len(r.Warnings) < 16 {
 				r.Warnings = append(r.Warnings, fmt.Sprintf("%s / %s", prev.ID, t.ID))
 			}
@@ -149,8 +163,86 @@ func newRun(p *protocol.RunPlan, repo, sha string) *protocol.Run {
 		t.Paths, t.Outputs = slices.Clone(t.Paths), slices.Clone(t.Outputs)
 		r.Tasks = append(r.Tasks, protocol.RunTask{TaskSpec: t, Status: "blocked"})
 	}
-	return r
+	r.Total = len(r.Tasks)
 }
+
+// Extend a private copy. Only a merge that has never started may gain
+// inputs. No existing worker, attempt, command or pinned SHA is replaced.
+func extend(r *protocol.Run, p protocol.RunCommand, capacity int) *protocol.Error {
+	if r.Seq != p.ExpectedSeq || (r.Status != "draft" && r.Status != "running" && r.Status != "attention") {
+		return conflict("expected the current version of a draft or active run")
+	}
+	if len(p.Tasks) == 0 || len(p.Tasks)+len(r.Tasks) > 16 {
+		return invalid("add at least one task, up to 16 total")
+	}
+	if p.JoinInto != "" {
+		join := task(r, p.JoinInto)
+		if join == nil || join.Mode != "merge" || !join.StrictPaths || join.Attempt != nil ||
+			(join.Status != "blocked" && join.Status != "ready") {
+			return conflict("expected an unstarted scoped merge")
+		}
+		deps, paths := slices.Clone(join.DependsOn), slices.Clone(join.Paths)
+		for _, add := range p.Tasks {
+			if add.Mode == "check" {
+				continue
+			}
+			if add.Mode != "auto" || !add.StrictPaths || len(add.DependsOn) != 0 || len(add.After) != 0 || overlap(paths, add.Paths) {
+				return conflict("new merge inputs must be independent scoped edits")
+			}
+			deps = append(deps, add.ID)
+			paths = append(paths, add.Paths...)
+		}
+		if len(deps) == len(join.DependsOn) {
+			return invalid("joinInto needs a new edit")
+		}
+		join.DependsOn, join.Paths = deps, paths
+	}
+	plan := protocol.RunPlan{ProjectID: r.ProjectID, Title: r.Title, Base: r.Base, Limit: r.Limit}
+	for _, prev := range r.Tasks {
+		plan.Tasks = append(plan.Tasks, prev.TaskSpec)
+	}
+	plan.Tasks = append(plan.Tasks, p.Tasks...)
+	if err := validate(&plan, capacity); err != nil {
+		return err
+	}
+	// Independent edits to an overlapping path need an explicit order.
+	specs := map[string]protocol.TaskSpec{}
+	for _, task := range plan.Tasks {
+		specs[task.ID] = task
+	}
+	for i, add := range p.Tasks {
+		if add.Mode == "check" {
+			continue
+		}
+		for _, other := range plan.Tasks[:len(r.Tasks)+i] {
+			if other.Mode != "check" && overlap(add.Paths, other.Paths) && !ordered(specs, add.ID, other.ID) && !ordered(specs, other.ID, add.ID) {
+				return conflict("overlapping edits %q and %q need an explicit dependency", other.ID, add.ID)
+			}
+		}
+	}
+	appendTasks(r, p.Tasks)
+	return nil
+}
+
+func ordered(specs map[string]protocol.TaskSpec, a, b string) bool {
+	seen := map[string]bool{}
+	var visit func(string) bool
+	visit = func(id string) bool {
+		if seen[id] {
+			return false
+		}
+		seen[id] = true
+		t := specs[id]
+		for _, parent := range slices.Concat(t.DependsOn, t.After) {
+			if parent == b || visit(parent) {
+				return true
+			}
+		}
+		return false
+	}
+	return visit(a)
+}
+
 func overlap(left, right []string) bool {
 	for _, p := range left {
 		for _, q := range right {
@@ -198,6 +290,9 @@ func settle(r *protocol.Run) {
 	for i := range r.Tasks {
 		t := &r.Tasks[i]
 		update(t)
+		if t.Status == "running" && pendingQuestion(t) {
+			attention = true
+		}
 		switch t.Status {
 		case "passed":
 			r.Passed++
@@ -218,6 +313,10 @@ func settle(r *protocol.Run) {
 	default:
 		r.Status = "failed"
 	}
+}
+
+func pendingQuestion(t *protocol.RunTask) bool {
+	return t.Attempt != nil && t.Attempt.Decision != nil && t.Attempt.Decision.ArtifactID == "" && t.Attempt.Decision.Answer == ""
 }
 
 // A parked worker still owns its process and checkout. Cancellation, release

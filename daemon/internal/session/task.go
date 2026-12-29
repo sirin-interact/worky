@@ -13,11 +13,13 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
+var builtInAgents = []string{"codex", "claude", "gemini"}
+
 // TaskAgents checks the daemon's PATH, without launching any agent. That takes
 // a few milliseconds, so an agent installed meanwhile is found.
 func TaskAgents() []string {
 	// Resolve the three names concurrently and preserve their display order.
-	agents := [...]string{"codex", "claude", "gemini"}
+	agents := slices.Clone(builtInAgents)
 	var wg sync.WaitGroup
 	for i, name := range agents {
 		wg.Go(func() {
@@ -27,7 +29,7 @@ func TaskAgents() []string {
 		})
 	}
 	wg.Wait()
-	return slices.DeleteFunc(agents[:], func(name string) bool { return name == "" })
+	return slices.DeleteFunc(agents, func(name string) bool { return name == "" })
 }
 
 // On Windows, LookPath tries every PATHEXT suffix in every directory,
@@ -93,8 +95,8 @@ func taskProgram(name string) []string {
 // The guide in front of a direct task. It speaks the language of the request,
 // as agents tend to answer in the language they are spoken to.
 const (
-	taskGuideEnglish = "Do only what is asked, yourself. Keep changes that are already there. Without being asked, do not delegate, write plans, refactor what is unrelated, commit or push. When only the user can decide something, hold back that part and do not guess the answer. Leave the question, and go on with the work and checks that are safe without it. Start with the checks closest to the change, and widen them only when they fail or much is affected. Say briefly what came out and what you could not confirm.\n\nRequest\n"
-	taskGuideKorean  = "요청 범위만 직접 처리하세요. 기존 변경을 보존하고, 요청이 없으면 위임·계획서·무관한 리팩터링·커밋·푸시는 생략하세요. 사용자 결정이 꼭 필요하면 그 부분만 보류하고 답을 추측하지 마세요. 질문을 남기고 답변 없이 안전하게 할 수 있는 나머지 작업과 검사를 계속하세요. 변경에 가장 가까운 검사부터 하고, 실패하거나 영향이 넓을 때만 검증을 확대하세요. 결과와 확인하지 못한 점을 짧게 알려 주세요.\n\n요청\n"
+	taskGuideEnglish = "Do only what is asked, yourself. Keep changes that are already there. Without being asked, do not delegate, write plans, refactor what is unrelated, commit or push. When only the user can decide something, hold back that part and do not guess the answer. Leave the question, and go on with the work and checks that are safe without it. Start with the checks closest to the change, and widen them only when they fail or much is affected. For access control and data changes, check denied cases and recovery. If WORKY_WORKER_URL is set, use the executable in WORKYD to ask --async \"question\", continue independent work, then check ID or wait ID only when blocked. Say briefly what came out and what you could not confirm.\n\nRequest\n"
+	taskGuideKorean  = "요청 범위만 직접 처리하세요. 기존 변경을 보존하고, 요청이 없으면 위임·계획서·무관한 리팩터링·커밋·푸시는 생략하세요. 사용자 결정이 꼭 필요하면 그 부분만 보류하고 답을 추측하지 마세요. 질문을 남기고 답변 없이 안전하게 할 수 있는 나머지 작업과 검사를 계속하세요. 변경에 가장 가까운 검사부터 하고, 실패하거나 영향이 넓을 때만 검증을 확대하세요. 권한·데이터 변경은 거부 사례와 복구도 확인하세요. WORKY_WORKER_URL이 있으면 WORKYD 환경 변수의 실행 파일로 ask --async \"질문\"을 보내고, 다른 일을 하는 동안 check ID로 확인한 뒤 답이 꼭 필요해질 때만 wait ID를 쓰세요. 결과와 확인하지 못한 점을 짧게 알려 주세요.\n\n요청\n"
 )
 
 func taskGuide(prompt string) string {
@@ -104,14 +106,63 @@ func taskGuide(prompt string) string {
 	return taskGuideEnglish
 }
 
+// A task is appended to a normal interactive launch. Recognize only the
+// argument pairs emitted by the built-in pickers. In particular a shell, a
+// custom command, a positional prompt or a permission override is never inferred.
+func taskOptions(command []string) bool {
+	if len(command)%2 == 0 || len(command) > 7 || !slices.Contains(builtInAgents, command[0]) {
+		return false
+	}
+	seen := make(map[string]bool)
+	for i := 1; i < len(command); i += 2 {
+		flag, v := command[i], command[i+1]
+		key := flag
+		if flag == "-c" {
+			key, _, _ = strings.Cut(v, "=")
+		}
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
+		if v == "" || strings.HasPrefix(v, "-") || strings.ContainsAny(v, "\x00\r\n") {
+			return false
+		}
+		switch command[0] + " " + flag {
+		case "codex -m", "claude --model", "gemini --model":
+		case "codex -c":
+			if v != "service_tier=fast" {
+				effort, ok := strings.CutPrefix(v, "model_reasoning_effort=")
+				if !ok || !validEffort(effort) {
+					return false
+				}
+			}
+		case "claude --effort":
+			if !validEffort(v) && v != "ultracode" {
+				return false
+			}
+		case "claude --settings":
+			if v != `{"fastMode":true}` {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validEffort(v string) bool {
+	return slices.Contains([]string{"minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"}, v)
+}
+
 // agentCommand resolves the agent on every start. The session stores only the
-// public name, so a Windows npm install still needs its real executable on a
+// public name and options, so a Windows npm install still needs its real executable on a
 // restart, when the original prompt is no longer present, and for options that
 // cmd.exe would garble. The program can be more than one argument, such as
 // node and the script it runs.
 func agentCommand(command []string, task *string) (program, args []string, perr *protocol.Error) {
 	if task == nil {
-		if runtime.GOOS == "windows" && slices.Contains(TaskAgents(), command[0]) {
+		if runtime.GOOS == "windows" && slices.Contains(builtInAgents, command[0]) {
 			if program := taskProgram(command[0]); program != nil {
 				return program, command[1:], nil
 			}
@@ -119,12 +170,13 @@ func agentCommand(command []string, task *string) (program, args []string, perr 
 		return command[:1], command[1:], nil
 	}
 	prompt := strings.TrimSpace(*task)
-	if len(command) != 1 || !slices.Contains(TaskAgents(), command[0]) || prompt == "" || strings.ContainsRune(prompt, 0) {
+	if !taskOptions(command) || prompt == "" || strings.ContainsRune(prompt, 0) {
 		return nil, nil, protocolError(protocol.ErrInvalidRequest, "expected one available task agent and a non-empty task")
 	}
 	if program = taskProgram(command[0]); program == nil {
 		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%s is unavailable", command[0])
 	}
+	args = slices.Clone(command[1:])
 	if command[0] == "gemini" {
 		args = append(args, "--prompt-interactive")
 	}

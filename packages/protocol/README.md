@@ -48,7 +48,7 @@ for the complete JSON shapes.
 | Query | Parameters and result |
 | --- | --- |
 | `run.subscribe` | Empty request and result. Enables coalesced `run.changed` hints with `{runId, seq}` on this connection. |
-| `run.list` | Optional `projectId` and `before` cursor. Returns up to 50 summaries in `runs`, newest first by creation, and optional `next` for the next page. |
+| `run.list` | Optional `projectId` and `before` cursor. With `run.list.openOnly`, `openOnly: true` excludes released runs. Returns up to 50 summaries in `runs`, newest first by creation, and optional `next` for the next page. |
 | `run.get` | `runId` returns the whole plan, current tasks, attempts and committed `seq`. |
 | `run.events` | `runId` and `afterSeq` return up to 64 consecutive events in ascending order and the current high-water `seq`. Start at zero. Use the last returned event's sequence as the next cursor. |
 | `attempt.get` | `runId` and `attemptId` return the latest recorded details of that attempt, including previous generations. |
@@ -94,6 +94,21 @@ The WebSocket request ID is only local to a connection.
   `merge`. `after` only gates execution. `check` verifies its input directly.
   All edges require a passed parent. `paths` warns about overlap and
   `outputs` requires files in the resulting commit.
+  With the `run.strictPaths` capability, `auto` and `merge` tasks may enable
+  `strictPaths` for a nonempty exact file list in `paths`. The complete
+  committed diff must be nonempty and within that list. Renames check
+  both paths. The optional summary flag `scoped` identifies runs containing
+  such tasks. This check does not sandbox the worker.
+  For the exact verifier `["git","diff","--check","{input}","{output}","--"]`
+  on scoped tasks, the daemon compares committed trees without external
+  diff tools. It leaves `verifyPath` empty and creates no verifier session.
+- With the `run.extend` capability, send `runId`, `expectedSeq` and a nonempty
+  `tasks` array to append work to a draft, running or attention run. Normal
+  graph and size limits apply to the combined plan. New edits overlapping
+  other declared paths need explicit ordering. The optional `joinInto` ID
+  adds new independent scoped edits to an unstarted scoped merge's inputs
+  and file list. A merge with an assigned attempt cannot be changed.
+  The base, workers and attempts stay unchanged. Reload on a sequence conflict.
 - `run.start`, `run.cancel` and `run.release` require `runId` and
   `expectedSeq`. Release is final, requires a finished run with no occupied
   slots, and removes reservations without deleting files or history.
@@ -102,7 +117,9 @@ The WebSocket request ID is only local to a connection.
   `message`. `attempt.ask` declares that the worker is waiting for the
   decision in `message`. The live attempt keeps its session and checkout but
   gives up its execution slot. A user registering a question manually must
-  first ensure the interactive program is waiting.
+  first ensure the interactive program is waiting. Such questions have
+  `decision.manual` set. Resolving them records a choice without writing it
+  to the interactive program.
   `attempt.resolveUnknown` requires a `message` documenting termination.
   `task.retry` queues a failed task for a new, isolated attempt.
 - `decision.resolve` adds `decisionId` and `choice`. Questions take free text.
@@ -123,10 +140,23 @@ across restart. The owner must verify termination before resolving them.
 Workers on a loopback-capable listener also receive an ephemeral
 `WORKY_WORKER_URL` and `WORKY_WORKER_TOKEN` for local `POST /v1/worker`.
 The endpoint accepts a bearer grant, no browser origin, and a single JSON
-object with `kind` (`ask` or `note`) and `message`. It returns a plain-text
-answer or `ok`. The grant identifies a running attempt and is never a
-daemon login. Worktrees do not isolate untrusted code running as the same
-OS account.
+object with `kind` and `message`. The helper executable is in `WORKYD`. The
+grant identifies one process or attempt and cannot log in to the daemon.
+Worktrees do not isolate untrusted code running as the same OS account.
+
+| Kind | Message | Plain-text result |
+| --- | --- | --- |
+| `note` | Managed worker summary | `ok` |
+| `ask` | Question | Blocks until answered and allowed to resume |
+| `ask-async` | Question | Decision ID, task stays running with its slot |
+| `check` | Decision ID | Empty while pending, otherwise the answer |
+| `wait` | Decision ID | Answer, yielding the managed slot only if pending |
+
+The CLI spells `ask-async` as `ask --async` and wraps `check` in JSON with
+`pending` and an optional `answer`. There is one open question per worker.
+A pending `decision.async` can coexist with a running task. An unanswered
+question prevents acceptance of the result. `WORKY_INPUTS` carries a bounded
+JSON handoff from the dependencies.
 
 ## JSON messages
 
@@ -322,13 +352,21 @@ character as that worktree's entry in its project has it. It is `null` when
   opened at that moment. `cols` and `rows` are the starting size. A new session
   has no size owner.
 - For a direct task, send a non-empty `task` string and set `command` to
-  exactly one name advertised in `hello.taskAgents`. Omit this feature if
-  that field is absent. The daemon adds focused work instructions and passes
-  the prompt as one argument to the interactive CLI. The session's `command`
-  retains just the agent name. Process arguments, terminal output and the
+  one name advertised in `hello.taskAgents`. Omit this feature if that field
+  is absent. With `task.options.v1`, the name may be followed by the built-in
+  picker's model, effort and speed option pairs. The daemon adds focused
+  work instructions and passes the prompt as one argument to the interactive
+  CLI. The session's `command` retains the agent name and options. Process arguments, terminal output and the
   agent's own history may still contain the prompt. A direct task is an
   ordinary session with no automatic retry, isolated checkout or run record.
   Restarting launches the agent without resending the prompt.
+- With the `session.answer` capability, a live direct task can ask a question
+  using the same local helper. Session snapshots expose the pending
+  `question` as `{id, message, waiting}`. Send `session.answer` with
+  `{sessionId, decisionId, choice}` for that process. A choice must contain
+  non-whitespace text and fit in 1024 UTF-8 bytes. An identical retry for
+  the latest decision succeeds. Replaced questions and conflicting answers
+  fail. Only the helper reads the reply. Process exit clears the question.
 - `session.restart` runs an exited session's command again, with the same
   directory and environment, or runs `command` in its place from then on. It
   is an `invalid_request` while the process is running. Clients stay attached:
