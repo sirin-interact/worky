@@ -94,6 +94,7 @@ var methods = map[string][2]any{
 	p.MethodGitRemoteAdd:          {p.GitRemoteAddParams{}, none{}},
 	p.MethodGitSync:               {p.GitSyncParams{}, p.GitSyncResult{}},
 	p.MethodUsageCodex:            {none{}, p.RateLimits{}},
+	p.MethodUsageAgy:              {none{}, p.RateLimits{}},
 	p.MethodAccountList:           {p.AccountListParams{}, p.AccountListResult{}},
 	p.MethodAccountAdd:            {p.AccountAddParams{}, p.AccountResult{}},
 	p.MethodAccountRename:         {p.AccountRenameParams{}, none{}},

@@ -136,6 +136,7 @@ export function messageFor(error: unknown): string {
   if (detail.includes("Claude settings already supplied")) return t("Turn off the usage link to use your own Claude settings file.", "직접 만든 Claude 설정 파일을 쓰려면 사용량 연동을 끄세요.");
   if (detail.includes("Claude status line requires")) return t("The usage link needs the claude program itself.", "사용량 연동은 claude 실행 파일에서만 됩니다.");
   if (detail.includes("use the terminal for shell expressions")) return t("This command has characters a .cmd launcher can't take. Run it in a terminal.", ".cmd 실행 파일이 받을 수 없는 문자가 있습니다. 터미널에서 실행하세요.");
+  if (detail.includes("Antigravity CLI not found")) return t("Antigravity CLI isn't installed on this device.", "이 기기에 Antigravity CLI가 없습니다.");
   if (detail.includes("Codex CLI not found")) return t("Codex CLI isn't installed on this device.", "이 기기에 Codex CLI가 없습니다.");
   if (detail.startsWith("no account")) return t("This tab's account was removed. Pick another one below.", "이 탭의 계정이 삭제되었습니다. 아래에서 다른 계정을 고르세요.");
   if (detail.includes("cannot tell whether")) return t("This command can't be continued. Use Run again in the tab's menu.", "이어서 실행할 수 없는 명령입니다. 탭 메뉴의 다시 실행을 쓰세요.");

@@ -195,6 +195,12 @@ def main():
             return
         (folder / "claude-ok.new").write_text(json.dumps({"settings": settings, "rest": rest}), encoding="utf-8")
         (folder / "claude-ok.new").replace(folder / "claude-ok")
+    elif cli == "agy" and sys.argv[2:] == ["--no-server", "usage", "--json"]:
+        # Slower than the others, which must not wait for it.
+        time.sleep(1.5)
+        print(json.dumps({"response": "unused-fixture", "command": {"name": "usage", "data": {"groups": [{"buckets": [
+            {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": .82},
+            {"id": "gemini-5h", "window": "5h", "remaining_fraction": .36}]}]}}}))
     elif cli == "gemini":
         print("Context remaining 60%")
         (folder / "gemini-ready").touch()

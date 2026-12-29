@@ -43,7 +43,7 @@ function Agent({ launcher, host }: { launcher: Launcher; host: Host }) {
   const fits = provider !== "claude" || canIntegrateClaude(launcherCommand(id, "claude"));
   const possible = fits && detected(host, provider);
   const linked = possible && showsUsage(id, provider);
-  const able = !known ? false : provider === "claude" ? !!host.info?.claudeStatusLine : provider === "codex" ? supports(host, "usage.codex") : true;
+  const able = !known ? false : provider === "claude" ? !!host.info?.claudeStatusLine : provider === "codex" || provider === "agy" ? supports(host, `usage.${provider}`) : true;
   const link = (on: boolean) => { setShowsUsage(id, provider, on); void refreshUsage(host, provider === "gemini" ? "import" : "refresh"); };
   return <div ref={entry} class="agent-entry">
     <button type="button" class="setting-row entry" aria-expanded={open} onClick={() => setOpen(!open)}>

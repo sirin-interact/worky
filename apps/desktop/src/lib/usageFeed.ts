@@ -14,8 +14,8 @@ import { readLimits, type LimitWindow, type Provider } from "./usage.ts";
 import { fromBase64 } from "./util.ts";
 import { messageFor } from "./validation.ts";
 
-export const providers: Provider[] = ["claude", "codex", "gemini"];
-/** When the usage of an agent shows up. Codex tells it right away. */
+export const providers: Provider[] = ["claude", "codex", "agy", "gemini"];
+/** When the usage of an agent shows up. The others tell it right away. */
 export const HINT: Partial<Record<Provider, () => string>> = {
   claude: () => t("Once Claude has run in Worky", "Worky에서 Claude를 쓰면 표시"),
   gemini: () => t("Read from /stats in a Gemini tab", "Gemini 탭의 /stats 화면에서 읽음"),
@@ -38,6 +38,30 @@ export function recordGemini(host: Host, percent: number, minutes: number) {
   const row = { percent, label: t("Quota", "한도"), resetsAt: at + 60000 * minutes };
   const entry: Reading = { source: "screen", at, rows: [row] };
   readings.value = { ...readings.peek(), [id]: { ...readings.peek()[id], gemini: entry } };
+}
+
+const asking = new Set<string>();
+/** Antigravity takes a few seconds and a good part of a core to answer. So it is
+ * asked seldom, and the others are not kept waiting for it. */
+async function askAgy(host: Host, now: boolean) {
+  const id = host.config.id;
+  const last = readings.peek()[id]?.agy;
+  const put = (reading: Reading) => {
+    if (hostOf(id)?.clientId === host.clientId) readings.value = { ...readings.peek(), [id]: { ...readings.peek()[id], agy: reading } };
+  };
+  if (!supports(host, "usage.agy") || !showsUsage(id, "agy") || !detected(host, "agy")) {
+    if (last) put({ rows: [], source: "cli" });
+    return;
+  }
+  if (asking.has(id) || !now && Date.now() - (last?.at ?? 0) < 600000) return;
+  asking.add(id);
+  try {
+    const rows = readLimits(await clientOf(id).request("usage.agy"));
+    if (!rows.length) throw Error(t("No limits reported.", "조회된 한도가 없습니다."));
+    put({ rows, source: "cli", at: Date.now() });
+  } catch (e) {
+    put({ rows: [], source: "cli", at: Date.now(), error: messageFor(e) });
+  } finally { asking.delete(id); }
 }
 
 async function snapshot(host: Host, provider: Provider): Promise<Reading> {
@@ -90,13 +114,14 @@ export async function refreshUsage(host: Host, mode: "poll" | "refresh" | "codex
     return refreshUsage(host, mode);
   }
   if (mode === "account") mode = "poll";
+  void askAgy(host, mode === "refresh");
   const run = async () => {
     const always = showsUsage(id, "codex") && detected(host, "codex");
     // An account's numbers can have stood in their place meanwhile.
     const last = readings.peek()[id]?.codex;
     if (last?.source === "cli") ownCodex.set(id, last);
     const previous = last?.source === "account" ? ownCodex.get(id) : last;
-    const result = await Promise.all(providers.map(async (provider): Promise<[Provider, Reading]> => {
+    const result = await Promise.all(providers.filter((provider) => provider !== "agy").map(async (provider): Promise<[Provider, Reading]> => {
       const account = shownAccount(host, provider);
       if (account) {
         const limits = showsUsage(id, provider) ? await readAccountLimits(id, account, mode === "refresh") : undefined;
@@ -122,7 +147,8 @@ export async function refreshUsage(host: Host, mode: "poll" | "refresh" | "codex
       return [provider, file];
     }));
     if (hostOf(id)?.clientId !== host.clientId) return;
-    const next = Object.fromEntries(result);
+    const next: Partial<Record<Provider, Reading>> = Object.fromEntries(result);
+    next.agy = readings.peek()[id]?.agy;
     const live = readings.peek()[id]?.gemini;
     if (live?.source === "screen" && showsUsage(id, "gemini") &&
         (live.rows[0]?.resetsAt ?? 0) > Date.now() && (live.at ?? 0) > (next.gemini?.at ?? 0)) {

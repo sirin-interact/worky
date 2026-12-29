@@ -1907,6 +1907,29 @@
       },
       "result": {}
     },
+    "usage.agy": {
+      "params": {},
+      "result": {
+        "primary": {
+          "nullable": {
+            "resetsAt?": "number",
+            "usedPercent": {
+              "nullable": "number"
+            },
+            "windowDurationMins?": "number"
+          }
+        },
+        "secondary": {
+          "nullable": {
+            "resetsAt?": "number",
+            "usedPercent": {
+              "nullable": "number"
+            },
+            "windowDurationMins?": "number"
+          }
+        }
+      }
+    },
     "usage.codex": {
       "params": {},
       "result": {

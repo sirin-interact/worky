@@ -132,6 +132,8 @@ func (c *conn) background(req protocol.Request) work {
 		return answer(req, func(empty) (protocol.HostInfo, *protocol.Error) { return sessions.HostInfo(), nil })
 	case protocol.MethodUsageCodex:
 		return answer(req, func(empty) (protocol.RateLimits, *protocol.Error) { return session.ReadCodex(c.ctx) })
+	case protocol.MethodUsageAgy:
+		return answer(req, func(empty) (protocol.RateLimits, *protocol.Error) { return session.ReadAgy(c.ctx) })
 	case protocol.MethodGitRemote:
 		return answer(req, project.Remote)
 	case protocol.MethodGitRemoteAdd:

@@ -1262,6 +1262,7 @@ authenticated connection and paths on that host.
 | `git.remoteAdd` | `path`, `remote`, `address` | Empty object. Adds one new remote to local Git configuration. |
 | `git.sync` | `path`, `remote`, `action`, `address`, `branch`, `target`, `head` | `changed` after a fast-forward and `trackingFailed` when a first push succeeded but upstream setup failed. |
 | `usage.codex` | Empty object | Optional `primary` and `secondary` windows with `usedPercent`, optional `windowDurationMins` and `resetsAt`. No detailed account payload. |
+| `usage.agy` | Empty object | The same for Antigravity CLI, for Google's own models. Takes a few seconds. |
 | `fs.save` | `path`, `upload`, `offset`, `size`, `data`, optional `expect` and `exclusive` | Bytes accepted so far as `size`. Only the final response includes a nonempty file `version`. |
 
 When `host.info` returns a `claudeStatusLine` command, the desktop client can

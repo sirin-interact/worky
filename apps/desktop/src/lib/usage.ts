@@ -7,7 +7,7 @@ export interface LimitWindow {
   resetsAt?: number;
 }
 
-export type Provider = "claude" | "codex" | "gemini";
+export type Provider = "claude" | "codex" | "agy" | "gemini";
 
 export function canIntegrateClaude(command: string[] | undefined): boolean {
   return !!command?.length && /(?:^|[\\/])claude(?:\.(?:cmd|bat|exe))?$/i.test(command[0]!) &&

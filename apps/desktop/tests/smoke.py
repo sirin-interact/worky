@@ -375,6 +375,8 @@ def check(page, root, env, remote):
     # What an agent has used shows without being asked for, as far as it is known.
     expect(page.locator(".quota.codex")).to_contain_text("37%")
     expect(page.locator(".quota.claude.none")).to_have_count(1)
+    # What is left of Antigravity's 5 hours is 36%.
+    expect(page.locator(".quota.agy")).to_contain_text("64%")
     page.locator(".quota.codex").click()
     expect(page.locator(".usage")).to_contain_text("37%")
     page.keyboard.press("Escape")
@@ -386,12 +388,12 @@ def check(page, root, env, remote):
         assert Path(row.locator("small").inner_text()).resolve().parent == fixtures
         row.click()
         expect(page.get_by_role("switch", name=f"{label} 사용량 표시")).to_be_checked()
-    # Antigravity is started the same way. How much of it is used is not known.
+    # Antigravity is started the same way.
     agy = page.locator(".agent-entry > button").filter(has_text="Antigravity CLI")
     assert Path(agy.locator("small").inner_text()).resolve().parent == fixtures
     agy.click()
     expect(page.get_by_role("textbox", name="Antigravity CLI 실행 명령")).to_be_visible()
-    expect(page.get_by_role("switch", name="Antigravity CLI 사용량 표시")).to_have_count(0)
+    expect(page.get_by_role("switch", name="Antigravity CLI 사용량 표시")).to_be_checked()
     # An agent that is removed or installed meanwhile is noticed. Gemini CLI is
     # only offered where it is.
     program = next(fixtures.glob("gemini*"))

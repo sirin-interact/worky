@@ -463,6 +463,7 @@ export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMe
   "project.init": { params: { path: string; branch: string; existing: boolean }; result: { project: Project } };
   "project.clone": { params: { source: string; path: string }; result: { project: Project } };
   "usage.codex": { params: Empty; result: { primary: RateWindow | null; secondary: RateWindow | null } };
+  "usage.agy": { params: Empty; result: { primary: RateWindow | null; secondary: RateWindow | null } };
   hello: { params: HelloParams; result: HelloResult };
   "daemon.stop": { params: Empty; result: Empty };
   "session.list": { params: Empty; result: { sessions: Session[] } };
