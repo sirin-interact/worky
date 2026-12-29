@@ -40,19 +40,21 @@ def install(root, env, workyd):
             path.chmod(0o700)
 
 
-def signed_in(own):
-    """Who is signed in in Claude's directory, as the fixture keeps it."""
-    login = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "fixture-login"
+def signed_in():
+    """Who is signed in in Claude's directory, as the fixture keeps it. The
+    user's own is there from the start."""
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    login = home / "fixture-login"
     if login.exists():
         return login, login.read_text(encoding="utf-8")
-    return login, own
+    return login, "me@example.com" if home.name == ".claude" else ""
 
 
 def talk(settings, usage, rest):
     """A Claude that holds a conversation, which it keeps where Claude does."""
     hooks = settings["hooks"]
     home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    _, who = signed_in("me@example.com")
+    _, who = signed_in()
     resumed = rest[rest.index("--resume") + 1] if "--resume" in rest else ""
     conversation = resumed or "0a1b2c3d-0000-4000-8000-00000000beef"
     file = home / "projects" / "fixture" / (conversation + ".jsonl")
@@ -163,7 +165,7 @@ def main():
         print(json.dumps({"id": 2, "result": {"private": "unused-fixture",
               "rateLimits": {"primary": {"usedPercent": 37, "windowDurationMins": 300}}}}))
     elif cli == "claude" and sys.argv[2:3] == ["auth"]:
-        login, who = signed_in("me@example.com" if "CLAUDE_CONFIG_DIR" not in os.environ else "")
+        login, who = signed_in()
         if sys.argv[3] == "status":
             print(json.dumps({"loggedIn": bool(who), "email": who, "orgName": "", "subscriptionType": "max" if who else ""}))
             sys.exit(0 if who else 1)
