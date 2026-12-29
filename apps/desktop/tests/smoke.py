@@ -507,9 +507,17 @@ def check(page, root, env, remote):
     # Text that was not sent is asked about, and the answer can be no.
     page.locator(".group.main .xterm-helper-textarea").focus()
     page.keyboard.insert_text("half a sentence")
-    page.wait_for_timeout(2500)
-    account.click()
-    page.get_by_role("menuitemradio", name="me@example.com").click()
+    # Claude counts as busy until it has started and its output has stopped,
+    # which takes longer on a machine that has other things to do.
+    for _ in range(20):
+        page.wait_for_timeout(2500)
+        account.click()
+        page.get_by_role("menuitemradio", name="me@example.com").click()
+        expect(page.locator(".dialog")).to_contain_text("보내지 않은 글은 사라집니다")
+        if "하던 일을 멈출까요?" not in page.locator(".dialog").inner_text():
+            break
+        page.locator(".dialog footer").get_by_role("button", name="취소").click()
+        expect(page.locator(".dialog")).to_have_count(0)
     expect(page.locator(".dialog")).to_contain_text("보내지 않은 글을 버릴까요?")
     shot("unsent")
     page.locator(".dialog footer").get_by_role("button", name="취소").click()
