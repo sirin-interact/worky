@@ -94,6 +94,11 @@ var methods = map[string][2]any{
 	p.MethodGitRemoteAdd:          {p.GitRemoteAddParams{}, none{}},
 	p.MethodGitSync:               {p.GitSyncParams{}, p.GitSyncResult{}},
 	p.MethodUsageCodex:            {none{}, p.RateLimits{}},
+	p.MethodAccountList:           {p.AccountListParams{}, p.AccountListResult{}},
+	p.MethodAccountAdd:            {p.AccountAddParams{}, p.AccountResult{}},
+	p.MethodAccountRename:         {p.AccountRenameParams{}, none{}},
+	p.MethodAccountRemove:         {p.AccountRemoveParams{}, none{}},
+	p.MethodAccountSetDefault:     {p.AccountSetDefaultParams{}, none{}},
 }
 
 // Each run method accepts a subset of the shared command or query envelope.
@@ -142,6 +147,7 @@ var events = map[string]any{
 	p.EventFsChanged:      p.FsChanged{},
 	p.EventGitChanged:     p.GitWatchParams{},
 	p.EventRunChanged:     p.RunReceipt{},
+	p.EventAccountChanged: p.AccountListResult{},
 }
 
 // types are the messages that are neither, by their names in TypeScript.

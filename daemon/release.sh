@@ -29,7 +29,7 @@ sort -u "$work/linked" >"$work/modules"
 	echo
 	cat "$(go env GOROOT)/LICENSE"
 	while read -r path number dir; do
-		file=$(find "$dir" -maxdepth 1 -iname 'licen[sc]e*' | head -n 1)
+		file=$(find "$dir" -maxdepth 1 \( -iname 'licen[sc]e*' -o -iname 'copying*' \) | head -n 1)
 		if [ -z "$file" ]; then
 			echo "no license in $path" >&2
 			exit 1

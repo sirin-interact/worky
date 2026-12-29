@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sirin-interact/worky/daemon/internal/account"
 	"github.com/sirin-interact/worky/daemon/internal/auth"
 	"github.com/sirin-interact/worky/daemon/internal/orchestration"
 	"github.com/sirin-interact/worky/daemon/internal/project"
@@ -32,6 +33,8 @@ var appOrigins = []string{
 type Options struct {
 	// Runs is optional for hosts that only serve terminal sessions.
 	Runs *orchestration.Manager
+	// Accounts is optional as well. Without it agents have their own login.
+	Accounts *account.Manager
 	// Token is what a client must present.
 	Token string
 	// Version is the daemon's build version.
@@ -76,6 +79,14 @@ func New(o Options) http.Handler {
 	// What was worked on in a worktree is remembered with the worktree, and
 	// so outlives the session.
 	o.Sessions.OnTitle(o.Projects.NoteTitle)
+	if o.Accounts != nil {
+		o.Sessions.SetAccounts(o.Accounts)
+		o.Projects.Subscribe(func(event string, data any) {
+			if gone, ok := data.(protocol.ProjectIDParams); ok && event == protocol.EventProjectRemoved {
+				o.Accounts.ForgetProject(gone.ProjectID)
+			}
+		})
+	}
 
 	s := &server{Options: o, origins: make(map[string]bool)}
 	for _, origin := range append(appOrigins, o.AllowedOrigins...) {

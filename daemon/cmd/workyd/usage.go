@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/sirin-interact/worky/daemon/internal/account"
 )
 
 // Status lines may carry transcripts and private paths. Decode only the
@@ -42,7 +44,9 @@ func newer(before, now *limit) *limit {
 	return now
 }
 
-func importUsage(args []string, home string, in io.Reader, out io.Writer) error {
+// importUsage keeps the limits of the account Claude runs with. id is "" for
+// the user's own.
+func importUsage(args []string, home, id string, in io.Reader, out io.Writer) error {
 	if len(args) != 1 || args[0] != "claude" {
 		return errors.New("use workyd usage claude with status-line JSON on stdin")
 	}
@@ -63,9 +67,13 @@ func importUsage(args []string, home string, in io.Reader, out io.Writer) error 
 		}
 		labels = append(labels, fmt.Sprintf("%s %.0f%%", []string{"5h", "7d"}[i], *item.Used))
 	}
-	dir := filepath.Join(home, ".worky", "usage")
+	path, err := account.UsageFile(home, id)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
 	var before snapshot
-	data, err = os.ReadFile(filepath.Join(dir, "claude.json"))
+	data, err = os.ReadFile(path)
 	known := err == nil && json.Unmarshal(data, &before) == nil
 	if known {
 		input.Limits.Five = newer(before.Limits.Five, input.Limits.Five)
@@ -94,7 +102,7 @@ func importUsage(args []string, home string, in io.Reader, out io.Writer) error 
 	if err != nil {
 		return err
 	}
-	if err := os.Rename(file.Name(), filepath.Join(dir, "claude.json")); err != nil {
+	if err := os.Rename(file.Name(), path); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(out, strings.Join(labels, " · "))

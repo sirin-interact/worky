@@ -1,5 +1,6 @@
 // JSON messages. See ../README.md for the meaning of each one.
 // The Go side lives in daemon/internal/protocol. Change both together.
+import type { AccountList, AccountMethods } from "./accounts.ts";
 import type { ManagedSession, RunCommands, RunQueries, RunReceipt } from "./runs.ts";
 
 /** Newest protocol version this package speaks. */
@@ -85,6 +86,8 @@ export interface Session {
   stateAt: string | null;
   /** The model the program says it uses, or "". */
   model: string;
+  /** Id of the account the session's agent runs with. */
+  account?: string;
 }
 
 /** Body of `POST /v1/report/<key>`. What is left out stays as it was. */
@@ -344,12 +347,16 @@ export interface SessionCreateParams {
   task?: string;
   env?: Record<string, string>;
   name?: string;
+  /** Id of the account to use. Omit for the one set for `cwd`. */
+  account?: string;
 }
 
 export interface SessionRestartParams {
   sessionId: string;
   /** Runs this in place of the session's command. */
   command?: string[];
+  /** Id of the account to use from now on. Omit to keep the one there is. */
+  account?: string;
 }
 
 export interface TerminalAttachParams {
@@ -433,7 +440,7 @@ export interface RateWindow {
 }
 
 /** Every method, with its params and result. */
-export interface Methods extends RunCommands, RunQueries {
+export interface Methods extends RunCommands, RunQueries, AccountMethods {
   "host.info": { params: Empty; result: HostInfo };
   "project.inspect": { params: { path: string }; result: Repository };
   "project.init": { params: { path: string; branch: string; existing: boolean }; result: { project: Project } };
@@ -496,6 +503,7 @@ export type Method = keyof Methods;
 /** Every event, with its data. */
 export interface Events {
   "run.changed": RunReceipt;
+  "account.changed": AccountList;
   "session.created": { session: Session };
   "session.updated": { session: Session };
   "session.closed": { sessionId: string };

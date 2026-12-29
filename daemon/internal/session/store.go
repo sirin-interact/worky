@@ -41,6 +41,7 @@ type stored struct {
 	ActivityAt string            `json:"activityAt"`
 	Offset     uint64            `json:"offset"`
 	StatusLine bool              `json:"statusLine,omitempty"`
+	Account    string            `json:"account,omitempty"`
 }
 
 type storedFile struct {
@@ -77,7 +78,7 @@ func (m *Manager) restore(st stored) *Session {
 	s := &Session{
 		mgr:      m,
 		Log:      termlog.New(logOptions),
-		spec:     spec{cwd: st.Cwd, env: st.Env, statusLine: st.StatusLine},
+		spec:     spec{cwd: st.Cwd, env: st.Env, statusLine: st.StatusLine, account: st.Account},
 		task:     taskOf(st.Title),
 		ended:    make(chan struct{}),
 		reserved: st.Offset + offsetReserve,
@@ -94,10 +95,16 @@ func (m *Manager) restore(st stored) *Session {
 			Title:      st.Title,
 			Activity:   protocol.ActivityIdle,
 			ActivityAt: st.ActivityAt,
+			Account:    st.Account,
 		},
 	}
 	if !st.Shell {
 		s.spec.command = st.Command
+	}
+	if own := string(AgentOf(st.Command[0])); st.Account == "" && own != "" {
+		// Saved before there were accounts, when agents had but their own
+		// login.
+		s.spec.account, s.info.Account = own, own
 	}
 	return s
 }
@@ -110,7 +117,7 @@ func (s *Session) stored() stored {
 		Command: s.info.Command, Shell: len(s.spec.command) == 0, Env: s.spec.env,
 		Cols: s.info.Cols, Rows: s.info.Rows, ExitCode: s.info.ExitCode,
 		CreatedAt: s.info.CreatedAt, Title: s.info.Title, ActivityAt: s.info.ActivityAt,
-		Offset: s.reserved, StatusLine: s.spec.statusLine,
+		Offset: s.reserved, StatusLine: s.spec.statusLine, Account: s.spec.account,
 	}
 }
 

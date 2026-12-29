@@ -542,6 +542,9 @@ func TestWorktreeOf(t *testing.T) {
 		if got := m.WorktreeOf(path); got != want {
 			t.Errorf("WorktreeOf(%q) = %q, want %q", path, got, want)
 		}
+		if got := m.ProjectOf(path); (got == p.ID) != (want != "") || got != "" && got != p.ID {
+			t.Errorf("ProjectOf(%q) = %q", path, got)
+		}
 	}
 
 	if perr := m.Remove(p.ID); perr != nil {
@@ -549,6 +552,45 @@ func TestWorktreeOf(t *testing.T) {
 	}
 	if got := m.WorktreeOf(deep); got != "" {
 		t.Errorf("after the project is removed, WorktreeOf = %q", got)
+	}
+}
+
+// What depends on the project, such as the account an agent gets, must not
+// change because git gives no answer for a while.
+func TestProjectOfWhileGitGivesNoAnswer(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "projects.json")
+	repo := newRepo(t, "app")
+	m, _ := openFile(t, file, false)
+	p, perr := m.Add(repo)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	wt, perr := m.CreateWorktree(protocol.WorktreeCreateParams{ProjectID: p.ID, Branch: "beside"})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if err := os.Rename(filepath.Join(repo, ".git"), filepath.Join(repo, "git")); err != nil {
+		t.Fatal(err)
+	}
+	of, _ := m.find(p.ID)
+	m.refresh(of)
+	if got := m.WorktreeOf(wt.Path); got != "" {
+		t.Fatalf("git still answers: %q", got)
+	}
+	for _, path := range []string{p.Path, wt.Path} {
+		if got := m.ProjectOf(path); got != p.ID {
+			t.Errorf("ProjectOf(%q) = %q", path, got)
+		}
+	}
+	m.Close()
+
+	// Nothing but its own path is known of one that was never read.
+	m, _ = openFile(t, file, false)
+	if got := m.ProjectOf(filepath.Join(p.Path, "a", "b")); got != p.ID {
+		t.Errorf("in a repository that was never read: %q", got)
+	}
+	if got := m.ProjectOf(filepath.Dir(p.Path)); got != "" {
+		t.Errorf("beside it: %q", got)
 	}
 }
 

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -32,9 +33,13 @@ func readStatusLine(path ...string) map[string]any {
 	return settings.StatusLine
 }
 
-// userStatusLine returns the status line the user has set up for all projects.
-func userStatusLine() map[string]any {
-	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+// envClaudeConfig names the directory Claude keeps everything in.
+const envClaudeConfig = "CLAUDE_CONFIG_DIR"
+
+// userStatusLine returns the status line the user has set up for all projects
+// in the directory config, or in Claude's usual one when that is "".
+func userStatusLine(config string) map[string]any {
+	dir := cmp.Or(config, os.Getenv(envClaudeConfig))
 	if dir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -66,9 +71,11 @@ func addUsage(line map[string]any, usage string) map[string]any {
 	return out
 }
 
+func programName(program string) string { return strings.ToLower(filepath.Base(program)) }
+
 // isClaude tells Claude Code by the name of its program.
 func isClaude(program string) bool {
-	switch strings.ToLower(filepath.Base(program)) {
+	switch programName(program) {
 	case "claude", "claude.exe", "claude.cmd", "claude.bat":
 		return true
 	}
@@ -99,8 +106,9 @@ func inlineSettings(args []string) (settings map[string]any, rest []string, give
 // own: the ones the command line carries as JSON, which npm's .cmd launcher
 // would garble, and Worky's status line when that is wanted. It never modifies
 // the user's Claude configuration. The session keeps the command as it was
-// given, so a restart gets a fresh file.
-func claudeArguments(program string, args []string, cwd string, statusLine bool) ([]string, func(), error) {
+// given, so a restart gets a fresh file. config is the directory Claude is told
+// to use, or "".
+func claudeArguments(program string, args []string, cwd, config string, statusLine bool) ([]string, func(), error) {
 	keep := func() {}
 	if !isClaude(program) {
 		if statusLine {
@@ -117,7 +125,7 @@ func claudeArguments(program string, args []string, cwd string, statusLine bool)
 	}
 	line, own := settings["statusLine"].(map[string]any)
 	if !own {
-		line = userStatusLine()
+		line = userStatusLine(config)
 		statusLine = statusLine && !projectStatusLine(cwd)
 	}
 	if settings == nil && !statusLine {

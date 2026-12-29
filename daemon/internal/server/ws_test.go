@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/sirin-interact/worky/daemon/internal/account"
 	"github.com/sirin-interact/worky/daemon/internal/project"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/ptytest"
@@ -79,7 +81,19 @@ func testOptions(t *testing.T, logOptions termlog.Options) Options {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Options{Token: testToken, Version: "test", Sessions: sessions, Projects: projects, Watcher: watcher, Sharer: sharer}
+	accounts, err := account.Open(account.Options{
+		File: filepath.Join(t.TempDir(), "accounts.json"), Dir: filepath.Join(t.TempDir(), "accounts"), Projects: projects,
+		// The agents of whoever runs the tests are left alone.
+		Ask: func(context.Context, protocol.Agent, session.Login) (session.Identity, error) {
+			return session.Identity{}, errors.New("no answer")
+		},
+		SignOut: func(context.Context, protocol.Agent, session.Login) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(accounts.Close)
+	return Options{Token: testToken, Version: "test", Sessions: sessions, Projects: projects, Accounts: accounts, Watcher: watcher, Sharer: sharer}
 }
 
 func dial(t *testing.T, d *testDaemon, origin string) (*websocket.Conn, error) {
