@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 
 import { LAUNCHERS, shellName } from "../lib/agents.ts";
+import { projectAccounts } from "../lib/accountActions.ts";
 import { LANGS, lang, many, setLang, t } from "../lib/i18n.ts";
 import { forgetProject } from "../lib/operations.ts";
 import { tilde } from "../lib/paths.ts";
@@ -9,6 +10,7 @@ import { ask, dialog, hosts, projects, rightOpen, rightView, say, theme, THEMES 
 import { leftOpen, leftWidth, nativeWindow, outlineHeight, outlineOpen, rightWidth, splitRatio, terminalHeight } from "../lib/ui.ts";
 import { classes } from "../lib/util.ts";
 import { version } from "../../package.json";
+import { ProjectAccount } from "./Accounts.tsx";
 import { AgentSettings, CommandField } from "./AgentSettings.tsx";
 import { Devices } from "./Devices.tsx";
 import { hostName } from "./Form.tsx";
@@ -68,7 +70,8 @@ function ProjectSettings() {
       {!rows.length && <Row title={t("No projects yet", "추가한 프로젝트가 없습니다")} />}
       {rows.map(({ host, project }) => <Row key={host.config.id + project.id} icon={<Icon name="folder-git-2" size={18} color="var(--apricot)" />}
         title={<button type="button" class="plain" disabled={!host.ready} title={project.path} onClick={() => revealProject(host, project)}>{project.name}</button>}
-        detail={[hosts.value.length > 1 && hostName(host), tilde(project.path, host.home, host.os), many(project.worktrees.length, "task", "tasks", "작업 #개")].filter(Boolean).join(" · ")}>
+        detail={[hosts.value.length > 1 && hostName(host), tilde(project.path, host.home, host.os), many(project.worktrees.length, "task", "tasks", "작업 #개"), projectAccounts(host, project)].filter(Boolean).join(" · ")}>
+        <ProjectAccount host={host} project={project} />
         <button type="button" class="ib" title={t("Rename", "이름 바꾸기")} aria-label={t(`Rename ${project.name}`, `${project.name} 이름 바꾸기`)} disabled={!host.ready} onClick={() => (dialog.value = { kind: "rename", hostId: host.config.id, projectId: project.id, name: project.name })}><Icon name="pencil" size={15} /></button>
         <button type="button" class="ib" title={t("Remove from the list", "목록에서 빼기")} aria-label={t(`Remove ${project.name} from the list`, `${project.name} 목록에서 빼기`)} disabled={!host.ready} onClick={() => void forgetProject(host, project)}><Icon name="x" /></button>
       </Row>)}

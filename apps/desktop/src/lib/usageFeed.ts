@@ -1,10 +1,15 @@
-import { signal } from "@preact/signals";
+import { effect, signal } from "@preact/signals";
+import type { Account, Agent } from "@worky/protocol";
+
+import { readAccountLimits } from "./accountActions.ts";
+import { defaultAccount, findAccount } from "./accounts.ts";
+import { agentOf } from "./agents.ts";
 import { RequestError } from "./daemon.ts";
 import { t } from "./i18n.ts";
 import { join } from "./paths.ts";
 import { detected } from "./launch.ts";
-import { showsUsage } from "./preferences.ts";
-import { clientOf, hostOf, supports, type Host } from "./store.ts";
+import { prefs, showsUsage } from "./preferences.ts";
+import { clientOf, current, hostOf, hosts, supports, type Host } from "./store.ts";
 import { readLimits, type LimitWindow, type Provider } from "./usage.ts";
 import { fromBase64 } from "./util.ts";
 import { messageFor } from "./validation.ts";
@@ -18,7 +23,7 @@ export const HINT: Partial<Record<Provider, () => string>> = {
 const usagePath = (host: Host, provider: string) => join(host.home, ".worky/usage/" + provider + ".json", host.os);
 interface Reading {
   rows: LimitWindow[];
-  source: "cli" | "file" | "screen";
+  source: "cli" | "file" | "screen" | "account";
   error?: string;
   at?: number;
 }
@@ -48,8 +53,34 @@ async function snapshot(host: Host, provider: Provider): Promise<Reading> {
   }
 }
 
+/** The account whose usage counts now: that of the agent of the task in front,
+ * or the one it would get. The agent's own login is read the way it always was. */
+function shownAccount(host: Host, provider: Provider): Account | undefined {
+  const id = host.config.id;
+  const ws = current.peek();
+  const here = ws?.hostId === id ? ws : undefined;
+  const session = here?.agent && agentOf(here.agent).id === provider ? here.agent : undefined;
+  const account = findAccount(id, session?.account) ?? defaultAccount(id, provider as Agent, here?.projectId);
+  return account && !account.own && supports(host, "account.usage") ? account : undefined;
+}
+
+let shown = "";
+effect(() => {
+  const host = current.value?.host ?? hosts.value.find((h) => h.config.local);
+  if (!host?.ready || !prefs.value.showUsage) return;
+  const next = [host.config.id, ...providers.map((provider) => shownAccount(host, provider)?.id ?? "")].join();
+  if (next === shown) return;
+  // Nothing was read for an account so far, so there is nothing to replace.
+  const first = !shown;
+  shown = next;
+  if (!first) void refreshUsage(host, "account");
+});
+
 const waiting = new Map<string, Promise<void>>();
-export async function refreshUsage(host: Host, mode: "poll" | "refresh" | "codex" | "import" = "poll"): Promise<void> {
+/** What Codex said last about its own login, by host. */
+const ownCodex = new Map<string, Reading>();
+/** "account" reads what another account needs, and does not make do with a reading under way. */
+export async function refreshUsage(host: Host, mode: "poll" | "refresh" | "codex" | "import" | "account" = "poll"): Promise<void> {
   const id = host.config.id;
   if (!host.ready || !host.home) return;
   const pending = waiting.get(id);
@@ -58,10 +89,19 @@ export async function refreshUsage(host: Host, mode: "poll" | "refresh" | "codex
     if (mode === "poll") return;
     return refreshUsage(host, mode);
   }
+  if (mode === "account") mode = "poll";
   const run = async () => {
     const always = showsUsage(id, "codex") && detected(host, "codex");
-    const previous = readings.peek()[id]?.codex;
+    // An account's numbers can have stood in their place meanwhile.
+    const last = readings.peek()[id]?.codex;
+    if (last?.source === "cli") ownCodex.set(id, last);
+    const previous = last?.source === "account" ? ownCodex.get(id) : last;
     const result = await Promise.all(providers.map(async (provider): Promise<[Provider, Reading]> => {
+      const account = shownAccount(host, provider);
+      if (account) {
+        const limits = showsUsage(id, provider) ? await readAccountLimits(id, account, mode === "refresh") : undefined;
+        return [provider, { rows: limits?.rows ?? [], source: "account", at: limits?.at, error: limits?.error }];
+      }
       if (provider !== "codex") return [provider, await snapshot(host, provider)];
       if ((mode === "poll" || mode === "import") && previous?.source === "cli" && Date.now() - (previous.at ?? 0) < 300000) return [provider, previous];
       if (supports(host, "usage.codex") && (mode === "codex" || always)) {

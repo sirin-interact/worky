@@ -11,6 +11,7 @@ import { now, readPrograms, report, say, supports, type Host } from "../lib/stor
 import { canIntegrateClaude, remaining, type Provider } from "../lib/usage.ts";
 import { HINT, providers, readings, refreshUsage } from "../lib/usageFeed.ts";
 import { ago } from "../lib/util.ts";
+import { AccountSettings } from "./Accounts.tsx";
 import { AgentMark, Icon } from "./Icons.tsx";
 import { Copy, Row, Section, Switch, Toggle, useSettingsHost } from "./SettingControls.tsx";
 
@@ -75,6 +76,7 @@ export function AgentSettings() {
       {host ? providers.map((item) => <Agent host={host} key={host.config.id + item} provider={item} />)
         : <Row title={t("No device is connected", "연결된 기기가 없습니다")}><button type="button" class="btn line s" onClick={() => openSettings("hosts")}>{t("Devices", "기기 설정")}</button></Row>}
     </Section>
+    <AccountSettings host={host} />
     <Section title={t("Sidebar", "사이드바")}><Toggle field="showUsage" title={t("Usage at the bottom", "아래에 사용량 표시")} /></Section>
   </>;
 }

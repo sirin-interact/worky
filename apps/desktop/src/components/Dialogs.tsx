@@ -8,6 +8,7 @@ import { addHost, allWorkspaces, clientOf, dialog, hostOf, say, workspaceKey, ty
 import { nativeWindow } from "../lib/ui.ts";
 import { classes } from "../lib/util.ts";
 import { endpoint, messageFor, privateRoute } from "../lib/validation.ts";
+import { SignIn } from "./Accounts.tsx";
 import { close, Field, Frame, hostName } from "./Form.tsx";
 import { FileMark, Icon } from "./Icons.tsx";
 import { Decisions } from "./Decisions.tsx";
@@ -76,6 +77,7 @@ function RenameDialog({ data }: { data: Naming }) {
       } else {
         const client = clientOf(data.hostId);
         if (data.projectId) await client.request("project.rename", { projectId: data.projectId, name });
+        if (data.accountId) await client.request("account.rename", { accountId: data.accountId, name });
         if (data.sessionId) await client.request("session.rename", { sessionId: data.sessionId, name });
       }
       close();
@@ -123,6 +125,7 @@ export function DialogLayer() {
   switch (d.kind) {
     case "save-changes": return <SaveChanges data={d} />;
     case "decisions": return <Decisions />;
+    case "sign-in": return <SignIn key={d.account.id} data={d} />;
     case "workspace": return <NewTask project={d.project} />;
     case "launch": return <NewTask workspace={d.workspace} />;
     case "project": return <ProjectDialog mode={d.mode} />;
