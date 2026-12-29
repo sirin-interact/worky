@@ -95,6 +95,14 @@ func TestMoveToAnotherAccount(t *testing.T) {
 			t.Fatal("the session never went idle")
 		}
 	}
+	ask := func(q *protocol.SessionQuestion) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.info.Question = q
+	}
+	ask(&protocol.SessionQuestion{ID: "d_1"})
+	refused("with a question to its user", move("a_2", false), protocol.ErrBusy)
+	ask(nil)
 	s.Typed([]byte("half a sen"))
 	refused("with text that was not sent", move("a_2", false), protocol.ErrConflict)
 	s.Typed([]byte("tence\r"))
@@ -128,6 +136,9 @@ func TestMoveToAnotherAccount(t *testing.T) {
 	out = follow(t, s)
 	out.waitFor(resumed)
 	out.waitFor("login:<a_3:")
+	if !s.process().direct {
+		t.Error("the conversation cannot ask its user any more")
+	}
 	after := s.Info()
 	if after.ID != before.ID || after.Name != "login" || after.Account != "a_3" || after.Conversation != talk ||
 		!slices.Equal(after.Command, before.Command) || accounts.using() != 1 {

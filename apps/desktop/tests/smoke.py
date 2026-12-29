@@ -195,7 +195,7 @@ def check(page, root, env, remote):
     sync_action("원격을 추가")
     assert Path(git(root / "새 프로젝트", "remote", "get-url", "origin")).samefile(bare)
     page.keyboard.press("Escape")
-    page.locator(".side-foot").get_by_role("button", name="프로젝트 추가").click()
+    page.keyboard.press("Control+o")
     page.get_by_role("tab", name="저장소 복제").click()
     page.get_by_label("저장소 주소", exact=True).fill(str(bare))
     page.get_by_label("폴더 이름", exact=True).fill(checkout.name)
@@ -335,6 +335,28 @@ def check(page, root, env, remote):
     # The page brought its style, and its script did not run.
     assert frame.locator("h1").evaluate("el => getComputedStyle(el).color") == "rgb(1, 2, 3)"
     assert not page.evaluate("window.ran")
+    # What is written on a Markdown page goes into its text, and the rest of the text stays as it was.
+    page.locator('.node[title="note.md"]').click()
+    page.locator(".md-body p").first.click()
+    page.keyboard.press("End")
+    page.keyboard.type(" and more")
+    page.locator(".md-body input[type=checkbox]").click()
+    page.locator(".tab.front .tab-close.dirty").wait_for()
+    page.keyboard.press("Control+s")
+    expect(page.locator(".tab-close.dirty")).to_have_count(0)
+    assert (checkout / "note.md").read_text(encoding="utf-8") == "# Note\n\nfirst line\nsecond and more\n\n* [x] box\n\nLast.\n"
+    click("나란히 보기")
+    page.locator(".md-body p").last.click()
+    page.keyboard.press("End")
+    page.keyboard.type(" Both.")
+    expect(page.locator(".cm-content")).to_contain_text("Last. Both.")
+    page.locator(".cm-content").click()
+    page.keyboard.press("Control+End")
+    page.keyboard.type("\n## From the source\n")
+    expect(page.locator(".md-body h2")).to_have_text("From the source")
+    page.keyboard.press("Control+s")
+    expect(page.locator(".tab-close.dirty")).to_have_count(0)
+    click("미리보기")
     print("Previews of documents, pictures, tables, data, notebooks, video, sound, fonts, PDF and pages passed")
 
     fixtures = root / "agent-fixtures"
@@ -352,7 +374,11 @@ def check(page, root, env, remote):
 
     # What an agent has used shows without being asked for, as far as it is known.
     expect(page.locator(".quota.codex")).to_contain_text("37%")
-    expect(page.locator(".quota.claude")).to_contain_text("—")
+    expect(page.locator(".quota.claude.none")).to_have_count(1)
+    page.locator(".quota.codex").click()
+    expect(page.locator(".usage")).to_contain_text("37%")
+    page.keyboard.press("Escape")
+    expect(page.locator(".usage")).to_have_count(0)
     agents()
     for label in ("Claude Code", "Codex CLI", "Gemini CLI"):
         row = page.locator(".agent-entry > button").filter(has_text=label)
@@ -481,9 +507,17 @@ def check(page, root, env, remote):
     # Text that was not sent is asked about, and the answer can be no.
     page.locator(".group.main .xterm-helper-textarea").focus()
     page.keyboard.insert_text("half a sentence")
-    page.wait_for_timeout(2500)
-    account.click()
-    page.get_by_role("menuitemradio", name="me@example.com").click()
+    # Claude counts as busy until it has started and its output has stopped,
+    # which takes longer on a machine that has other things to do.
+    for _ in range(20):
+        page.wait_for_timeout(2500)
+        account.click()
+        page.get_by_role("menuitemradio", name="me@example.com").click()
+        expect(page.locator(".dialog")).to_contain_text("보내지 않은 글은 사라집니다")
+        if "하던 일을 멈출까요?" not in page.locator(".dialog").inner_text():
+            break
+        page.locator(".dialog footer").get_by_role("button", name="취소").click()
+        expect(page.locator(".dialog")).to_have_count(0)
     expect(page.locator(".dialog")).to_contain_text("보내지 않은 글을 버릴까요?")
     shot("unsent")
     page.locator(".dialog footer").get_by_role("button", name="취소").click()
@@ -551,6 +585,82 @@ def check(page, root, env, remote):
     assert (root / ".claude/projects/fixture").is_dir(), "the conversation went with the account"
     print("Signing in, accounts of projects, limits and going on with another account passed")
 
+    click("새 탭")
+    menu("옵션 바꿔서 열기…")
+    click("Codex CLI")
+    page.get_by_role("radio", name="high", exact=True).click()
+    request = page.get_by_label("작업 요청", exact=True)
+    request.fill("내보내기 요청 & %PATH%")
+    request.press("Enter")
+    wait_for_file("continued")
+    assert json.loads((fixtures / "continued").read_text(encoding="utf-8")) == [
+        "-c", "model_reasoning_effort=high"]
+    expect(page.locator(".questions")).to_contain_text("답변할 질문")
+    page.locator(".questions").click()
+    expect(page.locator(".decision h2")).to_have_text("파일 형식을 선택해 주세요.")
+    expect(page.locator(".decision-meta")).to_contain_text("답변 대기")
+    page.get_by_label("답변", exact=True).fill("CSV & %PATH%")
+    click("보내기")
+    wait_for_file("resumed")
+    expect(page.locator(".questions")).to_have_count(0)
+    assert page.evaluate("performance.getEntriesByName('worky.task.start').length") == 1
+    persisted = page.evaluate("JSON.stringify(localStorage)")
+    assert "내보내기 요청" not in persisted and "CSV & %PATH%" not in persisted
+    print("Direct request, preserved effort, asynchronous question and same-session answer passed")
+    page.keyboard.press("Escape")
+
+    # This new branch is clean. Do not edit or commit the unsaved test files
+    # in the original checkout to make a parallel run possible.
+    page.keyboard.press("Control+Shift+n")
+    page.get_by_label("브랜치", exact=True).fill("feat/parallel")
+    page.locator(".dialog").get_by_role("button", name="Codex CLI", exact=True).click()
+    page.get_by_label("작업 요청", exact=True).fill(
+        "병렬로 처리해줘\n- README.md: 소개 수정 및 언어 선택\n- guide.md: 가이드 작성")
+    expect(page.locator(".dialog small")).to_contain_text("별도 브랜치")
+    submit()
+    page.locator(".questions").click()
+    progress = page.locator(".run-progress")
+    def wait_for_steps(count):
+        page.wait_for_function("""count => document.querySelectorAll('.work-step .passed').length === count
+            || document.querySelector('.work-step .failed, .work-step .conflict, .work-step .unknown') !== null""",
+            arg=count, timeout=300000)
+        assert progress.locator(".passed").count() == count, progress.text_content()
+
+    # One worker waits for a user decision. Its sibling and a new independent
+    # request can both finish before we answer. No worker is relaunched.
+    wait_for_steps(1)
+    expect(progress.locator(".waiting_input")).to_have_count(1, timeout=90000)
+    page.reload()
+    page.locator(".questions").click()
+    expect(page.locator(".decision h2")).to_have_text("문서에 쓸 언어를 골라 주세요.")
+    updates = progress.locator(".worker-updates")
+    updates.locator("summary").click()
+    expect(updates).to_contain_text("guide.md → README.md")
+    expect(updates).to_contain_text("GET /v2/example")
+    progress.get_by_text("독립 작업 추가", exact=True).click()
+    page.get_by_label("추가 작업", exact=True).fill("faq.md: 예제 추가")
+    progress.get_by_role("button", name="추가", exact=True).click()
+    expect(progress.locator(".work-step")).to_have_count(4)
+    wait_for_steps(2)
+    expect(progress.locator(".waiting_input")).to_have_count(1)
+    page.get_by_label("답변", exact=True).fill("한국어")
+    click("보내기")
+    wait_for_steps(4)
+    expect(updates).to_contain_text("반영 보고")
+    assert progress.locator(".work-step", has_text="통합 브랜치").count() == 1
+    result = progress.locator(".work-step", has_text="통합 브랜치").locator("code").last.inner_text()
+    for path, marker in (("README.md", "edit-1"), ("guide.md", "edit-2"), ("faq.md", "edit-3")):
+        assert git(checkout, "show", result + ":" + path).count(marker) == 1
+    readme = git(checkout, "show", result + ":README.md")
+    assert "한국어" in readme and readme.count("GET /v2/example") == 1
+    assert "GET /v2/example" not in git(checkout, "show", result + ":faq.md")
+    assert not list(Path(str(checkout) + ".worktrees").glob("verify-*"))
+    assert git(checkout, "rev-parse", "feat/parallel") == git(checkout, "rev-parse", "HEAD")
+    assert (checkout / "one.ts").read_bytes() == external
+    click("작업 폴더 예약 해제")
+    expect(page.locator(".questions")).to_have_count(0)
+    print("Targeted worker update, reconnect, user decision, extra task, verification and integration passed")
+
 
 # Records a changing canvas, as the text of a WebM file. A recorder that has
 # just started can take a while until it has its first picture.
@@ -615,6 +725,7 @@ def samples(folder):
     (folder / "dot.png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0))
                                      + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
     (folder / "shape.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></svg>', encoding="utf-8")
+    (folder / "note.md").write_text("# Note\n\nfirst line\nsecond\n\n* [ ] box\n\nLast.\n", encoding="utf-8", newline="\n")
     (folder / "cells.csv").write_text("이름,값\n" + '"a, b",1\n' * 3000, encoding="utf-8")
     (folder / "data.json").write_text('{"kind": "workspace", "items": [1, 2]}', encoding="utf-8")
     (folder / "page.css").write_text("h1 { color: rgb(1, 2, 3) }", encoding="utf-8")

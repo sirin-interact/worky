@@ -3,8 +3,8 @@
 .back { gap: 9px; padding: 0 10px 0 8px; font-size: 14px; }
 .settings { display: flex; flex-direction: column; flex: 1; min-width: 0; padding-right: 8px; }
 .settings > .sheet { display: block; overflow: auto; }
-.settings-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; width: 100%; max-width: 760px; margin: 0 auto; padding: 36px 40px 60px; }
-.settings-page h1 { color: var(--text); font-size: 26px; line-height: 36px; font-weight: 500; letter-spacing: -0.025em; }
+.settings-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; width: 100%; max-width: 760px; margin: 0 auto; padding: 28px 40px 60px; }
+.settings > .bar h1 { flex: none; padding-left: 12px; color: var(--text); font-size: 15px; font-weight: 500; }
 .setting { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .setting > header { display: flex; align-items: center; gap: 6px; min-height: 30px; }
 .setting h2 { flex: 1; color: var(--text); font-weight: 500; }
@@ -20,7 +20,6 @@ button.setting-row:focus-visible { outline-offset: -2px; border-radius: var(--r3
 .setting-name small { color: var(--dim); font-size: 12.5px; line-height: 19px; }
 .setting-row > .ib { margin-right: -6px; }
 .setting-row > .ib + .ib { margin-left: 0; }
-.card .pick.s [aria-pressed="true"] { background: var(--key); color: var(--on-key); }
 .setting-row > code { color: var(--soft); font-size: 13.5px; user-select: text; }
 .setting-select { flex: none; width: 210px; }
 .setting-input { flex: none; width: min(340px, 55%); }

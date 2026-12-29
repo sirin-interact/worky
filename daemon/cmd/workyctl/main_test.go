@@ -1,8 +1,10 @@
 package main
 
 import (
+	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
@@ -46,6 +48,26 @@ func TestArguments(t *testing.T) {
 		write(body)
 		if _, _, err := arguments("run.create", []string{plan}); err == nil {
 			t.Fatalf("accepted %s", body)
+		}
+	}
+}
+
+func TestInsideATask(t *testing.T) {
+	was, args := flag.CommandLine, os.Args
+	t.Cleanup(func() { flag.CommandLine, os.Args = was, args })
+	t.Setenv("WORKY_WORKER_URL", "")
+	t.Setenv("WORKY_ATTEMPT_ID", "")
+	for _, tc := range []struct{ grant, method, want string }{
+		{"direct:key", "project.list", "no-token"},
+		{"direct:key", "session.answer s d yes", "answer from another terminal or the desktop"},
+		{"direct:key", "ask why", "no active local Worky worker"},
+		{"grant", "project.list", "unsupported worker action"},
+	} {
+		flag.CommandLine = flag.NewFlagSet("workyctl", flag.ContinueOnError)
+		os.Args = append([]string{"workyctl", "-token-file", filepath.Join(t.TempDir(), "no-token")}, strings.Fields(tc.method)...)
+		t.Setenv("WORKY_WORKER_TOKEN", tc.grant)
+		if err := run(); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s with %s: %v, want %q", tc.method, tc.grant, err, tc.want)
 		}
 	}
 }

@@ -19,6 +19,7 @@ import { openTeam, showTeam, teams, type TeamRef } from "../lib/teams.ts";
 import { createTeam } from "../lib/teamActions.ts";
 import { findProject, focusField, leftWidth, panels, projectSearch, toggleLeft } from "../lib/ui.ts";
 import { ago, classes } from "../lib/util.ts";
+import { DecisionButton } from "./Decisions.tsx";
 import { ResizeHandle } from "./Chrome.tsx";
 import { hostName } from "./Form.tsx";
 import { AgentMark, Icon, StateMark } from "./Icons.tsx";
@@ -245,16 +246,15 @@ export function Sidebar() {
         <button type="button" class="ib" aria-label={t("Filter", "필터")} title={t("Filter", "필터")} aria-pressed={filter.value !== "all"} onClick={filterMenu}><Icon name="list-filter" /></button>
       </div>}
       <LostHosts />
+      <DecisionButton />
       <div class="side-list" data-compact={prefs.value.compact || undefined}>
         {!searching && <OtherTeams />}
         {all.map((group) => <ProjectFolder key={group.name} group={group} />)}
         {!!all.length && none && (text || filter.value !== "all") && <p class="note">{t("No matching tasks", "일치하는 작업이 없습니다")}</p>}
       </div>
       <div class="bar side-foot">
-        <button type="button" class="ib" aria-label={t("Add project", "프로젝트 추가")} title={t("Add project (Ctrl+O)", "프로젝트 추가 (Ctrl+O)")} onClick={() => (dialog.value = { kind: "project" })}><Icon name="folder-plus" /></button>
-        <button type="button" class="ib" aria-label={t("Devices", "기기")} title={t("Devices", "기기")} onClick={() => openSettings("hosts")}><Icon name="monitor-smartphone" /></button>
-        <div class="grow" />
         {prefs.value.showUsage && <Usage key={host?.config.id} host={host} />}
+        <div class="grow" />
         <button type="button" class="ib" aria-label={t("Settings", "설정")} title={t("Settings (Ctrl+,)", "설정 (Ctrl+,)")} onClick={() => openSettings()}><Icon name="settings" /></button>
       </div>
       <ResizeHandle label={t("Sidebar width", "사이드바 너비")} min={220} max={420} value={width} reset={284} change={(v) => (leftWidth.value = v)} />

@@ -354,6 +354,7 @@ func TestCreateErrors(t *testing.T) {
 		{"unknown command", protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{"worky-no-such-command"}}, protocol.ErrSpawnFailed},
 		{"task in default shell", protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Task: &task}, protocol.ErrInvalidRequest},
 		{"task in explicit shell", protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{"sh"}, Task: &task}, protocol.ErrInvalidRequest},
+		{"task with extra flags", protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{"codex", "-m"}, Task: &task}, protocol.ErrInvalidRequest},
 		{"empty task", protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{"codex"}, Task: &empty}, protocol.ErrInvalidRequest},
 		{"invalid task", protocol.SessionCreateParams{Cwd: workDir, Cols: 80, Rows: 24, Command: []string{"codex"}, Task: &bad}, protocol.ErrInvalidRequest},
 	}

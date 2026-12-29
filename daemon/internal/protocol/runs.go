@@ -5,6 +5,7 @@ const OrchestrationV1 = "orchestration.v1"
 
 const (
 	MethodRunCreate             = "run.create"
+	MethodRunExtend             = "run.extend"
 	MethodRunStart              = "run.start"
 	MethodRunCancel             = "run.cancel"
 	MethodRunRelease            = "run.release"
@@ -97,11 +98,13 @@ type TaskSpec struct {
 	DependsOn            []string `json:"dependsOn,omitempty"`
 	After                []string `json:"after,omitempty"`
 	Paths                []string `json:"paths,omitempty"`
+	StrictPaths          bool     `json:"strictPaths,omitempty"`
 	Outputs              []string `json:"outputs,omitempty"`
 	Approval             bool     `json:"approval,omitempty"`
 }
 
 type RunSummary struct {
+	Scoped    bool      `json:"scoped,omitempty"`
 	ID        string    `json:"id"`
 	ProjectID string    `json:"projectId"`
 	Title     string    `json:"title"`
@@ -116,12 +119,51 @@ type RunSummary struct {
 
 type Run struct {
 	RunSummary
-	ProjectPath string    `json:"projectPath"`
-	Base        string    `json:"base"`
-	BaseSHA     string    `json:"baseSHA"`
-	Limit       int       `json:"limit"`
-	Tasks       []RunTask `json:"tasks"`
-	Warnings    []string  `json:"warnings,omitempty"`
+	ProjectPath string         `json:"projectPath"`
+	Base        string         `json:"base"`
+	BaseSHA     string         `json:"baseSHA"`
+	Limit       int            `json:"limit"`
+	Tasks       []RunTask      `json:"tasks"`
+	Warnings    []string       `json:"warnings,omitempty"`
+	Updates     []WorkerUpdate `json:"updates,omitempty"`
+}
+
+type UpdateTopic string
+type UpdateState string
+
+const (
+	TopicInterface UpdateTopic = "interface"
+	TopicChange    UpdateTopic = "change"
+	TopicDecision  UpdateTopic = "decision"
+	TopicResult    UpdateTopic = "result"
+	TopicBlocker   UpdateTopic = "blocker"
+
+	UpdateSent    UpdateState = "sent"
+	UpdateFetched UpdateState = "fetched"
+	UpdateApplied UpdateState = "applied"
+	UpdateSkipped UpdateState = "skipped"
+	UpdateExpired UpdateState = "expired"
+)
+
+// A worker update is a targeted fact, never an instruction or an approval.
+// The sequence of the send event is its stable ID within the run.
+type WorkerUpdate struct {
+	Seq     int64       `json:"seq"`
+	From    string      `json:"from"`
+	To      string      `json:"to"`
+	Topic   UpdateTopic `json:"topic"`
+	Message string      `json:"message"`
+	State   UpdateState `json:"state"`
+}
+
+// WorkerRequest belongs to the local, grant-scoped HTTP endpoint. The
+// daemon derives the run, sender and attempt from the grant alone.
+type WorkerRequest struct {
+	Kind    string      `json:"kind"`
+	Message string      `json:"message,omitempty"`
+	To      string      `json:"to,omitempty"`
+	Topic   UpdateTopic `json:"topic,omitempty"`
+	Seq     int64       `json:"seq,omitempty"`
 }
 
 type RunTask struct {
@@ -155,6 +197,8 @@ type Attempt struct {
 }
 
 type Decision struct {
+	Manual     bool   `json:"manual,omitempty"`
+	Async      bool   `json:"async,omitempty"`
 	ID         string `json:"id"`
 	Question   string `json:"question"`
 	ArtifactID string `json:"artifactId,omitempty"`
@@ -180,21 +224,24 @@ type RunReceipt struct {
 }
 
 type RunCommand struct {
-	StoreID     string   `json:"storeId"`
-	CommandID   string   `json:"commandId"`
-	Plan        *RunPlan `json:"plan,omitempty"`
-	RunID       string   `json:"runId,omitempty"`
-	ExpectedSeq int64    `json:"expectedSeq,omitempty"`
-	TaskID      string   `json:"taskId,omitempty"`
-	AttemptID   string   `json:"attemptId,omitempty"`
-	Generation  int      `json:"generation,omitempty"`
-	DecisionID  string   `json:"decisionId,omitempty"`
-	ArtifactID  string   `json:"artifactId,omitempty"`
-	Choice      string   `json:"choice,omitempty"`
-	Message     string   `json:"message,omitempty"`
+	StoreID     string     `json:"storeId"`
+	CommandID   string     `json:"commandId"`
+	Plan        *RunPlan   `json:"plan,omitempty"`
+	Tasks       []TaskSpec `json:"tasks,omitempty"`
+	JoinInto    string     `json:"joinInto,omitempty"`
+	RunID       string     `json:"runId,omitempty"`
+	ExpectedSeq int64      `json:"expectedSeq,omitempty"`
+	TaskID      string     `json:"taskId,omitempty"`
+	AttemptID   string     `json:"attemptId,omitempty"`
+	Generation  int        `json:"generation,omitempty"`
+	DecisionID  string     `json:"decisionId,omitempty"`
+	ArtifactID  string     `json:"artifactId,omitempty"`
+	Choice      string     `json:"choice,omitempty"`
+	Message     string     `json:"message,omitempty"`
 }
 
 type RunQuery struct {
+	OpenOnly  bool   `json:"openOnly,omitempty"`
 	RunID     string `json:"runId,omitempty"`
 	ProjectID string `json:"projectId,omitempty"`
 	Before    int64  `json:"before,omitempty"`

@@ -32,11 +32,21 @@ func (m *Manager) command(method, client string, p protocol.RunCommand, reply ch
 		return old, problem(err)
 	}
 
-	var created *protocol.Run
+	if (p.Tasks != nil || p.JoinInto != "") && method != protocol.MethodRunExtend {
+		return zero, invalid("unexpected tasks")
+	}
+	var created, extended *protocol.Run
 	var head string
 	var changes []string
 	var prep *protocol.Error
 	switch method {
+	case protocol.MethodRunExtend:
+		// PATH lookup and graph validation can be slow. Only the version we
+		// checked is eligible for the atomic append under mu below.
+		if current != nil {
+			extended = copyRun(current)
+			prep = extend(extended, p, m.capacity)
+		}
 	case protocol.MethodRunCreate:
 		created, prep = m.preparePlan(p.Plan)
 		m.resources.RLock()
@@ -46,6 +56,9 @@ func (m *Manager) command(method, client string, p protocol.RunCommand, reply ch
 			if t := task(current, p.TaskID); matches(t, p) && canReport(t) {
 				a := t.Attempt
 				head, changes, err = worktree(current, a).Collect(m.ctx, a.InputSHA, "", a.Parents, t.Outputs)
+				if err == nil {
+					err = checkScope(t, changes)
+				}
 				if err != nil {
 					prep = conflict("%v", err)
 				}
@@ -86,6 +99,11 @@ func (m *Manager) command(method, client string, p protocol.RunCommand, reply ch
 		}
 		r = copyRun(prev)
 		switch method {
+		case protocol.MethodRunExtend:
+			if extended == nil || r.Seq != p.ExpectedSeq {
+				return zero, conflict("run has changed; reload before extending")
+			}
+			r = extended
 		case protocol.MethodRunStart, protocol.MethodRunCancel, protocol.MethodRunRelease:
 			if p.ExpectedSeq != r.Seq {
 				return zero, conflict("run has changed; reload before continuing")
@@ -118,9 +136,14 @@ func (m *Manager) command(method, client string, p protocol.RunCommand, reply ch
 			if perr := taskAction(r, t, &ev, p, head, changes); perr != nil {
 				return zero, perr
 			}
+			// A question registered outside the process has no waiting
+			// helper. Never imply that resolving it writes to the terminal.
+			if method == protocol.MethodAttemptAsk && reply == nil {
+				t.Attempt.Decision.Manual = true
+			}
 			// Persist the answer now, but only unblock the worker when both
 			// limits permit. Never interrupt work already using its old slot.
-			if method == protocol.MethodDecisionResolve && t.Status == "running" && !m.hasRoom(prev) {
+			if method == protocol.MethodDecisionResolve && task(prev, p.TaskID).Status == "waiting_input" && !m.hasRoom(prev) {
 				t.Status = "resume_ready"
 			}
 		}
@@ -253,9 +276,14 @@ func taskAction(r *protocol.Run, t *protocol.RunTask, ev *protocol.RunEvent, p p
 		if t.Status != "failed" {
 			return conflict("only a failed task can retry")
 		}
+		// Leave the history in run.events. Receipts belong to the old
+		// attempt and must not suppress new messages on the retry.
+		r.Updates = slices.DeleteFunc(r.Updates, func(u protocol.WorkerUpdate) bool {
+			return u.From == t.ID || u.To == t.ID
+		})
 		t.Status, t.Reason = "ready", ""
 	case protocol.MethodAttemptReport:
-		if !canReport(t) || head == "" {
+		if !canReport(t) || head == "" || pendingQuestion(t) {
 			return conflict("task cannot accept a report")
 		}
 		recordOutput(a, head, changes)
@@ -269,12 +297,19 @@ func taskAction(r *protocol.Run, t *protocol.RunTask, ev *protocol.RunEvent, p p
 			t.Status = "verify_ready"
 		}
 		t.Reason = ""
-	case protocol.MethodAttemptAsk:
+	case protocol.MethodAttemptAsk, "worker.ask":
+		if pendingQuestion(t) {
+			return conflict("question %s is still open", a.Decision.ID)
+		}
 		if t.Status != "running" || strings.TrimSpace(p.Message) == "" {
 			return conflict("a running worker and question are required")
 		}
-		t.Status = "waiting_input"
-		a.Decision = &protocol.Decision{ID: id("d_"), Question: p.Message}
+		if ev.Kind == "worker.ask" {
+			a.Decision = &protocol.Decision{ID: p.DecisionID, Question: p.Message, Async: true}
+		} else {
+			t.Status = "waiting_input"
+			a.Decision = &protocol.Decision{ID: id("d_"), Question: p.Message}
+		}
 		ev.Message = p.Message
 	case protocol.MethodDecisionResolve:
 		d := a.Decision
@@ -282,6 +317,11 @@ func taskAction(r *protocol.Run, t *protocol.RunTask, ev *protocol.RunEvent, p p
 			return conflict("stale or answered decision")
 		}
 		switch t.Status {
+		case "running":
+			if !d.Async {
+				return conflict("decision no longer pending")
+			}
+			// The worker still owns its slot. It can read the answer on demand.
 		case "waiting_input":
 			// An arbitrary PTY must never execute a decision as shell input.
 			t.Status = "running"

@@ -22,6 +22,8 @@ interface TextProps {
   workspace: Workspace;
   path: string;
   text: string;
+  /** Called by a viewer that can be written in, when it was. */
+  onEdit?: () => void;
 }
 
 function Problem({ children }: { children: ComponentChildren }) {

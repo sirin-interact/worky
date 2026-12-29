@@ -6,7 +6,8 @@ import type { Project, Team, TeamCommand, TeamItem } from "@worky/protocol";
 import { LAUNCHERS } from "./agents.ts";
 import { t } from "./i18n.ts";
 import { installed } from "./launch.ts";
-import { prefs } from "./preferences.ts";
+import { agentCommand, optionsFor, overrides, prefs } from "./preferences.ts";
+import { canRequest } from "./requests.ts";
 import {
   allWorkspaces, ask, clientOf, closedProjects, dialog, hostOf, projects, report, say, select, startLauncher, workspaceKey, type Host, type Workspace,
 } from "./store.ts";
@@ -110,9 +111,11 @@ async function makeTask(at: TeamRef, team: Team, item: TeamItem): Promise<void> 
     const ws = allWorkspaces.peek().find((w) => w.key === workspaceKey({ hostId: at.hostId, path }));
     if (!ws) return;
     const members = lists.peek()[teamKey(at)]?.members ?? {};
-    const agent = [prefs.peek().launcher, ...LAUNCHERS.map((l) => l.id)].find((id) => id !== "shell" && installed(host, id));
-    if (!agent) return say(t("No agent is installed here. The task is ready.", "설치된 에이전트가 없어 작업만 만들었습니다."));
-    await startLauncher(ws, agent, "main", undefined, undefined,
-      promptFor(item, (id) => members[id]?.name ?? "?", t("Notes from the team:", "팀 메모:")));
+    // What others wrote only goes to agents that are known to take it as a request.
+    const agent = [prefs.peek().launcher, ...LAUNCHERS.map((l) => l.id)].find((id) => id !== "shell" && installed(host, id) &&
+      canRequest(host, id, agentCommand(host, id, optionsFor(host, id)), !!overrides(at.hostId)[id]));
+    if (!agent) return say(t("No agent here can take it over. The task is ready.", "맡길 수 있는 에이전트가 없어 작업만 만들었습니다."));
+    // In this task, whose branch the others see.
+    await startLauncher(ws, agent, "main", undefined, promptFor(item, (id) => members[id]?.name ?? "?", t("Notes from the team:", "팀 메모:")), undefined, false);
   } catch (error) { report(error); }
 }

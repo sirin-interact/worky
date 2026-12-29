@@ -127,7 +127,7 @@ function TextFile({ ws, path }: { ws: Workspace; path: string }) {
       <Suspense fallback={null}>
         {against ? <DiffView hunks={against} path={path} /> : <>
           {(!viewer || mode !== "preview") && <CodeEditor docKey={key} wrap={prose} onEdit={preview || prose ? edited : undefined} />}
-          {preview && <div class="viewer"><TextViewer viewer={viewer} workspace={ws} path={path} text={text} /></div>}
+          {preview && <div class="viewer"><TextViewer viewer={viewer} workspace={ws} path={path} text={text} onEdit={edited} /></div>}
         </>}
       </Suspense>
     </div>

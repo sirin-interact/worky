@@ -162,8 +162,10 @@
         "decision?": {
           "answer?": "string",
           "artifactId?": "string",
+          "async?": "boolean",
           "clientId?": "string",
           "id": "string",
+          "manual?": "boolean",
           "question": "string"
         },
         "exitCode?": "number",
@@ -254,8 +256,10 @@
       "result": {
         "entries": [
           {
+            "branch?": "string",
             "link": "boolean",
             "name": "string",
+            "repo?": "boolean",
             "type": {
               "oneOf": [
                 "dir",
@@ -852,6 +856,7 @@
                 "string"
               ],
               "spec?": "string",
+              "strictPaths?": "boolean",
               "verify": [
                 "string"
               ],
@@ -915,6 +920,55 @@
         "seq": "number"
       }
     },
+    "run.extend": {
+      "params": {
+        "commandId": "string",
+        "expectedSeq": "number",
+        "joinInto?": "string",
+        "runId": "string",
+        "storeId": "string",
+        "tasks": [
+          {
+            "after?": [
+              "string"
+            ],
+            "approval?": "boolean",
+            "command?": [
+              "string"
+            ],
+            "dependsOn?": [
+              "string"
+            ],
+            "id": "string",
+            "mode": {
+              "oneOf": [
+                "auto",
+                "check",
+                "manual",
+                "merge"
+              ]
+            },
+            "name": "string",
+            "outputs?": [
+              "string"
+            ],
+            "paths?": [
+              "string"
+            ],
+            "spec?": "string",
+            "strictPaths?": "boolean",
+            "verify": [
+              "string"
+            ],
+            "verifyTimeoutSeconds?": "number"
+          }
+        ]
+      },
+      "result": {
+        "runId": "string",
+        "seq": "number"
+      }
+    },
     "run.get": {
       "params": {
         "runId": "string"
@@ -929,6 +983,7 @@
         "projectId": "string",
         "projectPath": "string",
         "released": "boolean",
+        "scoped?": "boolean",
         "seq": "number",
         "status": {
           "oneOf": [
@@ -954,8 +1009,10 @@
               "decision?": {
                 "answer?": "string",
                 "artifactId?": "string",
+                "async?": "boolean",
                 "clientId?": "string",
                 "id": "string",
+                "manual?": "boolean",
                 "question": "string"
               },
               "exitCode?": "number",
@@ -1026,6 +1083,7 @@
                 "waiting_input"
               ]
             },
+            "strictPaths?": "boolean",
             "verify": [
               "string"
             ],
@@ -1035,6 +1093,32 @@
         "title": "string",
         "total": "number",
         "updatedAt": "string",
+        "updates?": [
+          {
+            "from": "string",
+            "message": "string",
+            "seq": "number",
+            "state": {
+              "oneOf": [
+                "applied",
+                "expired",
+                "fetched",
+                "sent",
+                "skipped"
+              ]
+            },
+            "to": "string",
+            "topic": {
+              "oneOf": [
+                "blocker",
+                "change",
+                "decision",
+                "interface",
+                "result"
+              ]
+            }
+          }
+        ],
         "warnings?": [
           "string"
         ]
@@ -1043,6 +1127,7 @@
     "run.list": {
       "params": {
         "before?": "number",
+        "openOnly?": "boolean",
         "projectId?": "string"
       },
       "result": {
@@ -1054,6 +1139,7 @@
             "passed": "number",
             "projectId": "string",
             "released": "boolean",
+            "scoped?": "boolean",
             "seq": "number",
             "status": {
               "oneOf": [
@@ -1098,6 +1184,14 @@
     },
     "run.subscribe": {
       "params": {},
+      "result": {}
+    },
+    "session.answer": {
+      "params": {
+        "choice": "string",
+        "decisionId": "string",
+        "sessionId": "string"
+      },
       "result": {}
     },
     "session.close": {
@@ -1152,6 +1246,11 @@
           },
           "model": "string",
           "name": "string",
+          "question?": {
+            "id": "string",
+            "message": "string",
+            "waiting": "boolean"
+          },
           "rows": "number",
           "sizeOwner": {
             "nullable": "string"
@@ -1214,6 +1313,11 @@
             },
             "model": "string",
             "name": "string",
+            "question?": {
+              "id": "string",
+              "message": "string",
+              "waiting": "boolean"
+            },
             "rows": "number",
             "sizeOwner": {
               "nullable": "string"
@@ -1280,6 +1384,11 @@
           },
           "model": "string",
           "name": "string",
+          "question?": {
+            "id": "string",
+            "message": "string",
+            "waiting": "boolean"
+          },
           "rows": "number",
           "sizeOwner": {
             "nullable": "string"
@@ -1355,6 +1464,11 @@
           },
           "model": "string",
           "name": "string",
+          "question?": {
+            "id": "string",
+            "message": "string",
+            "waiting": "boolean"
+          },
           "rows": "number",
           "sizeOwner": {
             "nullable": "string"
@@ -1972,6 +2086,11 @@
         },
         "model": "string",
         "name": "string",
+        "question?": {
+          "id": "string",
+          "message": "string",
+          "waiting": "boolean"
+        },
         "rows": "number",
         "sizeOwner": {
           "nullable": "string"
@@ -2030,6 +2149,11 @@
         },
         "model": "string",
         "name": "string",
+        "question?": {
+          "id": "string",
+          "message": "string",
+          "waiting": "boolean"
+        },
         "rows": "number",
         "sizeOwner": {
           "nullable": "string"

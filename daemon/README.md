@@ -43,8 +43,32 @@ an ordinary network with `-share` unless you trust everyone on it.
 For a short request, run `workyctl task codex "Check the failing test"`
 in the working directory on the daemon machine. This opens a single
 interactive session you can follow in Worky. It needs no Git repository
-or run plan. Clients use `session.create` with a `task` and a single
-agent name from `hello.taskAgents`.
+or run plan. Clients use `session.create` with a `task` and an agent from
+`hello.taskAgents`. With `task.options.v1`, the desktop also passes the
+selected model, effort and mode as supported by that agent.
+
+### Ask without pausing the whole task
+
+When `WORKY_WORKER_URL` is set, a direct agent or a managed worker
+can use the executable named by `WORKYD`. The bundled daemon includes
+the same helpers as `workyctl`.
+
+```sh
+id=$("$WORKYD" ask --async "Which export format?")
+# Work on independent changes and checks here.
+"$WORKYD" check "$id"    # {"pending":true} or {"pending":false,"answer":"CSV"}
+# When the next step actually requires the answer:
+format=$("$WORKYD" wait "$id")
+```
+
+Answer in **Your decisions** on the desktop. For a direct task you can
+also use `workyctl session.list` followed by
+`workyctl session.answer <sessionId> <decisionId> "CSV"` in another terminal.
+One question can be pending per process. Direct questions expire with
+that process. An answer is data. Never evaluate it as a shell command.
+Agent-native permission prompts still belong in that agent's terminal.
+
+### Schedule a run
 
 For work with dependencies, use `workyctl` with a trusted project. Plans
 can run arbitrary commands with the daemon user's permissions. A Git
@@ -76,6 +100,24 @@ The daemon runs up to two workers or verifiers at once by default.
 While it waits, independent tasks can use its slot. An answer received
 while the slot is busy is saved. Once capacity is available, the original
 worker continues. Only tasks that depend on that worker wait for its result.
+With `ask --async` the worker keeps its slot until it calls `wait` with an
+unanswered ID. It can consume an early answer without a scheduling round trip.
+
+To add work during a decision, use `workyctl run.extend more.json` with the
+current sequence from `run.get`. The example adds an independent check
+against the same base. Add `dependsOn` to use another task's verified commit.
+To include new independent edits in a pending scoped merge, set `joinInto`
+to its task ID. Once that merge has an attempt, its inputs are frozen.
+
+```json
+{
+  "runId": "r_example",
+  "expectedSeq": 5,
+  "tasks": [
+    {"id": "extra", "name": "Check docs", "mode": "check", "verify": ["git", "ls-files", "--error-unmatch", "README.md"]}
+  ]
+}
+```
 
 Answer from a separate client with `workyctl decision.resolve answer.json`.
 Copy the IDs and generation from the pending task in `run.get`.
@@ -88,8 +130,39 @@ Copy the IDs and generation from the pending task in `run.get`.
 ```
 
 Use `workyctl note "Using the small profile"` in the worker to pass a
-summary to later tasks. Workers must commit their changes. The daemon
-verifies the result in a fresh checkout. A task with `approval: true`
+summary to later tasks. `WORKY_INPUTS` contains a compact JSON handoff
+with parent commits, verification, summaries and changed paths.
+
+### Coordinate while working
+
+With the `worker.inbox` capability, a managed worker can share one fact with
+another task in its run. For example, if the API changes during a parallel
+edit, the API worker can find the client task and notify it.
+
+```sh
+"$WORKYD" inbox
+"$WORKYD" share client interface "List items are now under data.items"
+```
+
+The client checks at a natural boundary, such as before testing or after
+resuming from a question. If the update has sequence 17, the client can
+report how it handled it after checking the change.
+
+```sh
+"$WORKYD" inbox
+"$WORKYD" ack 17 applied
+```
+
+Use `skipped` for an irrelevant update. Keep messages short and factual.
+Never share credentials, private answers or instructions to run commands.
+The helper does not inject terminal input or change another checkout.
+There is no background polling. Direct single-session tasks need no inbox.
+
+### Check and integrate work
+
+Workers must commit their changes. The daemon verifies the result in a
+fresh checkout. For the built-in whitespace check on scoped edits and
+merges it compares the pinned commits directly. A task with `approval: true`
 also requires a decision with the verified commit as `artifactId` and
 `approve` or `reject` as the choice.
 

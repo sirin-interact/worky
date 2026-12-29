@@ -123,6 +123,7 @@ export function statusOf(session: Session, seenAt: number): Status {
   if (session.status === "exited") {
     return !shell && Date.parse(session.activityAt) > seenAt ? "done" : "idle";
   }
+  if (session.question) return "wait";
   if (session.state === "working") return "run";
   if (session.state === "waiting") return "wait";
   if (session.state === "done") return Date.parse(session.stateAt ?? "") > seenAt ? "done" : "idle";

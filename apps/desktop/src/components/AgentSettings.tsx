@@ -48,7 +48,7 @@ function Agent({ provider, host }: { provider: Provider; host: Host }) {
     <button type="button" class="setting-row entry" aria-expanded={open} onClick={() => setOpen(!open)}>
       <span class="setting-icon"><AgentMark kind={launcher.kind} size={18} /></span>
       <span class="setting-name"><span class="cut">{launcher.label}</span><small class="cut">{custom || found || (host.info ? t("Not installed", "설치되지 않음") : "")}</small></span>
-      {!!rows.length && <span class="state-text num">{rows.map((r) => `${r.label} ${r.percent}%`).join("  ")}</span>}
+      {!!rows.length && <span class="state-text num">{rows.map((r) => `${r.label} ${r.percent}%`).join(" · ")}</span>}
       <Icon name={open ? "chevron-down" : "chevron-right"} color="var(--dim)" />
     </button>
     {open && <div class="agent-more">

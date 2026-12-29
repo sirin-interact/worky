@@ -132,7 +132,9 @@ func (m *Manager) claim() *job {
 			kind, next.Status = "resumed", "running"
 		case verify:
 			next.Status = "verifying"
-			next.Attempt.VerifySessionID = id("v_")
+			if !commitDiff(next) {
+				next.Attempt.VerifySessionID = id("v_")
+			}
 		default:
 			next.Status = "preparing"
 		}
@@ -171,7 +173,9 @@ func assign(r *protocol.Run, t *protocol.RunTask) *protocol.Attempt {
 		a.Branch = "worky/" + a.ID
 		a.Worktree = filepath.Join(root, "worky-"+a.ID)
 	}
-	a.VerifyPath = filepath.Join(root, "verify-"+a.ID)
+	if !commitDiff(t) {
+		a.VerifyPath = filepath.Join(root, "verify-"+a.ID)
+	}
 	return a
 }
 
@@ -238,7 +242,7 @@ func (m *Manager) finish(j *job, out result) {
 		} else {
 			t.Status = "passed"
 		}
-	case waitingForResume(t.Status):
+	case waitingForResume(t.Status) || pendingQuestion(t):
 		t.Status, t.Reason = "failed", "Worker exited with an unanswered question"
 	case t.Mode == "manual" && t.Status != "reported":
 		t.Status = "awaiting_report"

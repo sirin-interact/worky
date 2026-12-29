@@ -356,8 +356,9 @@ func (s *Session) movable(force bool) (conversation string, perr *protocol.Error
 	case s.spec.conversation == "":
 		return "", protocolError(protocol.ErrInvalidRequest, "the session has no conversation that is known")
 	case info.Status != protocol.StatusRunning, force:
-	case info.State != nil && *info.State != protocol.StateDone, info.Activity == protocol.ActivityBusy:
-		// One that is done can go on by itself, which its output tells.
+	case info.State != nil && *info.State != protocol.StateDone, info.Activity == protocol.ActivityBusy, info.Question != nil:
+		// One that is done can go on by itself, which its output tells. And a
+		// question goes with the Claude that asked it.
 		return "", protocolError(protocol.ErrBusy, "the agent is in the middle of something")
 	case s.typing.unsent:
 		return "", protocolError(protocol.ErrConflict, "there is text that was not sent, which would be lost")

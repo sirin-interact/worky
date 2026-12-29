@@ -9,6 +9,7 @@ import {
   allWorkspaces, connectionDetail, counts, dialog, hosts, now, reconnectHost, select, showTab, startLauncher, type Workspace,
 } from "../lib/store.ts";
 import { ago } from "../lib/util.ts";
+import { QuickTask } from "./QuickTask.tsx";
 import { AgentMark, Face, Icon, StateMark, type IconName } from "./Icons.tsx";
 
 function Action({ icon, color, label, hint, disabled, onClick }: { icon: IconName; color: string; label: string; hint?: string; disabled?: boolean; onClick: () => void }) {
@@ -71,6 +72,7 @@ export function TaskStart({ ws }: { ws: Workspace }) {
       <h1 class="cut">{ws.title}</h1>
       <p class="home-rest cut">{ws.project.name}{ws.branch !== ws.title && " · " + ws.branch}</p>
       <section>
+        <QuickTask key={ws.key} ws={ws} />
         <h2>{t("Start", "시작하기")}</h2>
         {LAUNCHERS.map((l) => {
           const ok = installed(ws.host, l.id);

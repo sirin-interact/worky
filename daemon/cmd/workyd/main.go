@@ -38,6 +38,7 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/termlog"
 	"github.com/sirin-interact/worky/daemon/internal/userenv"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
+	"github.com/sirin-interact/worky/daemon/internal/workercli"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -72,6 +73,11 @@ const usage = `workyd is the daemon that owns the sessions of Worky on this mach
   workyd service restart           end it and start it again, as after an update
   workyd service uninstall         undo the installation
   workyd report                    tell the daemon what an agent is doing, from a hook
+  workyd ask [--async] "question"  ask from a Worky task
+  workyd check ID | wait ID        check for an answer or wait for it
+  workyd share TASK TOPIC "fact"   send one update to a worker in this run
+  workyd inbox                     see peers, pending updates and receipts
+  workyd ack SEQ applied|skipped    report how you handled an update
   workyd usage claude              keep an agent's usage limits, from its status line
   workyd version                   print the version
 
@@ -87,6 +93,13 @@ var commands = map[string]func(args []string) error{
 	"token":   func(args []string) error { return printToken(args, os.Stdout) },
 	"service": func(args []string) error { return service(args, os.Stdout) },
 	"report":  func(args []string) error { return report(args, os.Stdin) },
+	"ask":     func(args []string) error { return workercli.Run("ask", args) },
+	"check":   func(args []string) error { return workercli.Run("check", args) },
+	"wait":    func(args []string) error { return workercli.Run("wait", args) },
+	"note":    func(args []string) error { return workercli.Run("note", args) },
+	"share":   func(args []string) error { return workercli.Run("share", args) },
+	"inbox":   func(args []string) error { return workercli.Run("inbox", args) },
+	"ack":     func(args []string) error { return workercli.Run("ack", args) },
 	"usage": func(args []string) error {
 		home, err := os.UserHomeDir()
 		if err != nil {

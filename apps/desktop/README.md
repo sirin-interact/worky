@@ -35,7 +35,9 @@ whatever runs in it.
 1. Choose **Add project** to browse the selected device, create a repository,
    initialize a folder or clone from HTTPS, SSH or an absolute path on the
    device. Git handles authentication. Embedded passwords are rejected. A
-   directory inside a linked worktree opens that worktree.
+   directory inside a linked worktree opens that worktree. In the list, a
+   folder that is a Git checkout shows its branch. A click picks a folder, and
+   a double-click or its arrow goes into it.
 2. Use **+** on a project to create a task: a branch, and an agent or a shell
    to start in it. An agent can be given a model, an effort and a mode, as far
    as its CLI takes them. What is not picked is not passed, so the CLI's own
@@ -50,7 +52,12 @@ whatever runs in it.
 5. Files that are more than their text have a preview: Markdown, SVG, HTML,
    CSV and TSV, JSON, Jupyter notebooks, pictures, PDF, video, sound and
    fonts. The icons under the file switch between preview, source and both
-   side by side. Pages are shown without running their scripts.
+   side by side. Pages are shown without running their scripts. A Markdown
+   preview can be written in: what is typed goes into the file's text, and
+   the parts of the text that were not touched stay as they were. Ctrl+B and
+   Ctrl+I make text bold and italic there, and `#`, `-`, `1.` or `>` followed
+   by a space at the start of a line begins a heading, a list or a quote.
+   HTML in the text is shown and not written in.
 6. **Changes** on the right lists what Git says is different. A click opens
    the review, which goes through the files one by one: stage, discard or
    open. F7 and Shift+F7 move between them. Discarding asks first and cannot
@@ -68,6 +75,62 @@ compared before one is kept. The editor opens UTF-8 text up to 4 MiB,
 preserves UTF-8 BOM and CRLF, and uploads large saves in chunks. Automatic
 saving is off by default. If a file disappears while you edit, restoring it
 uses an exclusive create to protect any replacement.
+
+### Start with a request
+
+Type a request in an empty task or in the agent options dialog. Enter
+starts it and Shift+Enter inserts a line. Built-in launchers keep your
+model and effort settings. An ordinary request starts one interactive
+session in the chosen worktree. Custom commands and shells still open
+as terminals.
+
+If a worker asks through Worky, open **Your decisions**. **Still working**
+means it can continue independently. **Waiting** means the answer is now
+needed. A waiting worker may have to regain an execution slot after you
+answer. Approving a verified commit is a separate action. Prompts from
+the CLI itself stay in its terminal.
+
+For independent edits, start with `In parallel` or `병렬로 처리해줘` and list
+two to four edits with exact repository-relative paths on separate lines.
+
+```text
+In parallel
+- README.md: Correct the project description
+- docs/guide.md: Add the first-run instructions
+```
+
+![Choosing a launcher for two independent edits](docs/parallel-request.png)
+
+The hint above **Start** shows when the request qualifies. Worky uses up
+to two slots. It keeps a single interactive session for a dirty worktree,
+a single-slot device, dependencies, ambiguous instructions and unsupported
+files. The built-in checks cover whitespace for documentation, syntax for
+JavaScript and Python, and package tests for Go. They cannot judge the
+meaning of an edit.
+
+Parallel edits run the selected CLI noninteractively. Use a trusted
+project and a CLI already configured to edit and commit in its worktree.
+Worky does not raise its permissions. No commit, edits outside the
+specified path or a failing check stop that result from being integrated.
+Open **Parallel tasks** for verification details, retries and the
+integration branch. Before the merge starts, **Add an independent edit**
+takes one more file and edit instruction with the same launcher settings,
+up to four edits in total. It uses the original base and includes the new
+result in the pending merge. The original workers and answers stay in place.
+
+![Adding an edit while a worker waits for a decision and has an incoming update](docs/pending-decision.png)
+
+On a daemon with `worker.inbox`, **Worker updates** shows facts sent between
+parallel tasks. Workers are prompted to check at startup, after an answer
+and before committing. The CLI must cooperate. A fetched update stays
+pending until the recipient reports it as applied or skipped. An expired
+update was never confirmed. Worky verifies the resulting files separately.
+
+![The recipient reported applying the API update and all four checks passed](docs/worker-updates.png)
+
+Your starting branch stays where it was. Review and
+merge the result yourself. **Release worktrees** removes reservations and
+keeps the branches, files and history.
 
 ### Other devices
 
@@ -199,8 +262,9 @@ take over.
 The bottom of the task list shows how much of their limits the installed agents
 have used. It reads small JSON snapshots from the selected device's home folder at
 `~/.worky/usage/{claude,codex,gemini}.json` every minute and when the window
-becomes visible. Claude Code and Codex show a dash until there is a reading,
-Gemini only appears with one.
+becomes visible. Claude Code and Codex show a dimmed mark until there is a
+reading, Gemini only appears with one. A click opens every limit of each agent
+with the time until it resets.
 
 **Settings → Agents** has a switch for each agent, all on at first. The app
 looks for installed agents by itself, also while it is open.

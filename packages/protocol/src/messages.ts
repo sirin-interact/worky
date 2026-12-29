@@ -61,6 +61,8 @@ export type SessionState = "working" | "waiting" | "done";
 
 export interface Session {
   managed?: ManagedSession;
+  /** An unanswered question from this process, never a shell command. */
+  question?: { id: string; message: string; waiting: boolean };
   id: string;
   name: string;
   cwd: string;
@@ -172,6 +174,10 @@ export interface FsEntry {
   /** For a link, what it leads to. */
   type: FileType;
   link: boolean;
+  /** True for a directory that holds a Git checkout. */
+  repo?: boolean;
+  /** The branch that checkout is on. Absent when it is on none. */
+  branch?: string;
 }
 
 export interface FsListResult {
@@ -352,7 +358,7 @@ export interface SessionCreateParams {
   rows: number;
   /** Argument vector. Omit to run the user's default shell. */
   command?: string[];
-  /** Only with a command that starts with one of hello.taskAgents. Sent once to the interactive agent. */
+  /** Only with a hello.taskAgents launcher. task.options.v1 accepts the built-in launch options. */
   task?: string;
   env?: Record<string, string>;
   name?: string;
@@ -461,6 +467,7 @@ export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMe
   "daemon.stop": { params: Empty; result: Empty };
   "session.list": { params: Empty; result: { sessions: Session[] } };
   "session.create": { params: SessionCreateParams; result: { session: Session } };
+  "session.answer": { params: { sessionId: string; decisionId: string; choice: string }; result: Empty };
   "session.rename": { params: { sessionId: string; name: string }; result: Empty };
   "session.restart": { params: SessionRestartParams; result: { session: Session } };
   "session.close": { params: { sessionId: string }; result: Empty };

@@ -1,10 +1,10 @@
 """Exercise a shared to-do list with two real daemons and two windows.
 
 One of them is killed and comes back, and is then lost for good. Needs what
-smoke.py needs, and takes the same variables. WORKY_TEST_AGENT can name a
-program called claude that prints its arguments.
+smoke.py needs, and takes the same variables.
 """
 import contextlib
+import json
 import os
 import re
 import socket
@@ -75,7 +75,8 @@ def shot(page, name):
 
 
 def add_project(page, path):
-    page.get_by_role("button", name="프로젝트 추가", exact=True).first.click()
+    page.locator(".side-list, .home").first.wait_for()
+    page.keyboard.press("Control+o")
     field = page.locator(".dialog .path-box input")
     field.fill(str(path))
     page.locator(".dialog button[type=submit]:enabled").click()
@@ -124,11 +125,13 @@ def check(ann, bob, first, second, root):
     item(bob, "로그인").get_by_role("button", name="시작").click()
     expect(bob.locator(".tab.front")).to_be_visible()
     expect(bob.locator(".group.main .xterm-rows, .group.main .xterm").first).to_be_visible()
-    if os.environ.get("WORKY_TEST_AGENT"):
-        # The agent got the title and what the team has noted.
-        rows = bob.locator(".group.main .xterm-rows, .group.main .xterm-accessibility-tree").first
-        bob.wait_for_timeout(1500)
-        print("terminal:", (rows.text_content() or "")[:300] if rows.count() else "(drawn on a canvas)")
+    # The agent got the title and what the team has noted, as one request.
+    told = root / "told.json"
+    deadline = time.monotonic() + 60
+    while not told.exists() and time.monotonic() < deadline:
+        bob.wait_for_timeout(200)
+    request = json.loads(told.read_text(encoding="utf-8"))[-1]
+    assert "로그인 오류 고치기" in request and "API는 v2로 결정했습니다" in request, request
     shot(bob, "team-started")
     expect(item(ann, "로그인")).to_contain_text("밥")
     expect(item(ann, "로그인")).to_contain_text("로그인-오류-고치기")
@@ -174,6 +177,19 @@ def check(ann, bob, first, second, root):
     expect(bob.locator(".team header")).to_contain_text("2명 중 2명 접속")
 
 
+def stand_in(root):
+    """Has the fixture for Claude keep what it was started with, and stay."""
+    folder = root / "agent-fixtures"
+    code = ("const fs = require('fs'), to = " + json.dumps(str(root / "told.json")) + ";\n"
+            "if (process.argv[2] === 'auth') process.exit(1);\n"
+            "fs.writeFileSync(to + '.new', JSON.stringify(process.argv.slice(2)));\n"
+            "fs.renameSync(to + '.new', to);\nsetInterval(() => {}, 1000);\n")
+    if os.name == "nt":
+        (folder / "node_modules/@anthropic-ai/claude-code/cli.js").write_text(code, encoding="utf-8")
+    else:
+        (folder / "claude").write_text("#!/usr/bin/env node\n" + code, encoding="utf-8")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="worky-team-", ignore_cleanup_errors=True) as tmp:
         root = Path(tmp).resolve()
@@ -186,9 +202,7 @@ def main():
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "CLAUDE", "ANTHROPIC", "CODEX", "OPENAI"))}
         env.update(HOME=str(root), USERPROFILE=str(root), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(config))
         agent_fixtures.install(root, env, Path(binary))
-        if agent := os.environ.get("WORKY_TEST_AGENT"):
-            # A program Windows can start by itself, unlike the fixtures there.
-            env["PATH"] = str(Path(agent).resolve(strict=True).parent) + os.pathsep + env["PATH"]
+        stand_in(root)
         repository(root / "ann app", env, "Ann")
         repository(root / "bob app", env, "Bob")
         with frontend() as origin, sync_playwright() as pw:

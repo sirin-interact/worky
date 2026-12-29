@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -17,10 +18,36 @@ func worktree(r *protocol.Run, a *protocol.Attempt) project.Checkout {
 	return project.Checkout{Repo: r.ProjectPath, Path: a.Worktree, Branch: a.Branch}
 }
 
+// Only optimize the exact, read-only comparison from a scoped plan. A
+// custom verifier can depend on checkout contents and must run in isolation.
+func commitDiff(t *protocol.RunTask) bool {
+	return t.StrictPaths && (t.Mode == "auto" || t.Mode == "merge") &&
+		slices.Equal(t.Verify, []string{"git", "diff", "--check", "{input}", "{output}", "--"})
+}
+
+func verifyTimeout(t *protocol.RunTask) time.Duration {
+	if t.VerifyTimeoutSeconds > 0 {
+		return time.Duration(t.VerifyTimeoutSeconds) * time.Second
+	}
+	return 30 * time.Minute
+}
+
 func (m *Manager) execute(j *job) result {
 	r, t, a := j.run, j.task, j.task.Attempt
 	tree := worktree(r, a)
 	if j.verify {
+		if commitDiff(t) {
+			log, err := project.CheckWhitespace(j.ctx, r.ProjectPath, a.InputSHA, a.OutputSHA, verifyTimeout(t))
+			result := result{log: strings.ToValidUTF8(log, "�"), err: err}
+			var exit *exec.ExitError
+			if err == nil {
+				result.exit = new(int)
+			} else if errors.As(err, &exit) {
+				code := exit.ExitCode()
+				result.exit = &code
+			}
+			return result
+		}
 		// A manual submission can precede exit. Reject edits made after it.
 		if t.Mode == "manual" {
 			if _, err := tree.Inspect(j.ctx, a.OutputSHA); err != nil {
@@ -64,7 +91,7 @@ func (m *Manager) execute(j *job) result {
 			return out
 		}
 		if !m.change(j, "collecting", func(t *protocol.RunTask) {
-			if waitingForResume(t.Status) {
+			if waitingForResume(t.Status) || pendingQuestion(t) {
 				out.err = errors.New("Worker exited with an unanswered question")
 			} else {
 				t.Status = "collecting"
@@ -79,7 +106,27 @@ func (m *Manager) execute(j *job) result {
 		}
 	}
 	out.head, out.changes, out.err = tree.Collect(j.ctx, a.InputSHA, "", a.Parents, t.Outputs)
+	if out.err == nil {
+		out.err = checkScope(t, out.changes)
+	}
 	return out
+}
+
+// Check the complete Git diff, before the display copy is truncated. A zero
+// exit from an agent with read-only permissions is not a completed edit.
+func checkScope(t *protocol.RunTask, changes []string) error {
+	if !t.StrictPaths {
+		return nil
+	}
+	if len(changes) == 0 {
+		return errors.New("no committed changes in the requested files")
+	}
+	for _, path := range changes {
+		if !slices.Contains(t.Paths, path) {
+			return fmt.Errorf("unexpected edit outside this task: %s", path)
+		}
+	}
+	return nil
 }
 
 func (m *Manager) invoke(j *job, dir, launch string, argv []string) result {
@@ -97,12 +144,8 @@ func (m *Manager) invoke(j *job, dir, launch string, argv []string) result {
 		// no interactive input, even when a terminal is attached.
 		name += " · verify"
 		env["CI"], env["GIT_PAGER"], env["GIT_TERMINAL_PROMPT"] = "true", "cat", "0"
-		timeout := 30 * time.Minute
-		if t.VerifyTimeoutSeconds > 0 {
-			timeout = time.Duration(t.VerifyTimeoutSeconds) * time.Second
-		}
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(j.ctx, timeout)
+		ctx, cancel = context.WithTimeout(j.ctx, verifyTimeout(t))
 		defer cancel()
 	}
 	// No shell expansion. Even a multi-line task is passed as one argument.

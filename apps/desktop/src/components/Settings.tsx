@@ -192,8 +192,8 @@ export function Settings() {
       <nav>{PAGES.map((p) => <button key={p.id} type="button" class="row" aria-current={p.id === active ? "page" : undefined} onClick={() => openSettings(p.id)}><Icon name={p.icon} size={17} color={`var(--${p.color})`} />{p.label()}</button>)}</nav>
     </aside>
     <main class="settings">
-      <div class={classes("bar", nativeWindow && "with-controls")} data-tauri-drag-region=""><div class="grow drag" data-tauri-drag-region="" /></div>
-      <div class="sheet scroll" key={active}><div class="settings-page"><h1>{page.label()}</h1><Content /></div></div>
+      <div class={classes("bar", nativeWindow && "with-controls")} data-tauri-drag-region=""><h1 data-tauri-drag-region="">{page.label()}</h1><div class="grow drag" data-tauri-drag-region="" /></div>
+      <div class="sheet scroll" key={active}><div class="settings-page"><Content /></div></div>
     </main>
   </>;
 }

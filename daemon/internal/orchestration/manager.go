@@ -186,6 +186,7 @@ func (m *Manager) commit(r *protocol.Run, ev protocol.RunEvent, c command) error
 		return m.fault
 	}
 	settle(r)
+	expireUpdates(r)
 	r.Seq++
 	r.UpdatedAt = stamp()
 	ev.At, ev.RunID, ev.Seq, ev.Status = r.UpdatedAt, r.ID, r.Seq, protocol.EventStatus(r.Status)
@@ -235,6 +236,7 @@ func clip(s string, n int) string {
 
 func copyRun(r *protocol.Run) *protocol.Run {
 	v := *r
+	v.Updates = slices.Clone(r.Updates)
 	v.Tasks = slices.Clone(r.Tasks)
 	for i := range v.Tasks {
 		if a := v.Tasks[i].Attempt; a != nil {
