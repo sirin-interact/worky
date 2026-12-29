@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"log/slog"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -190,15 +191,13 @@ func (b *winBackend) open(path string, recursive bool) (*winRoot, error) {
 		buf:       make([]byte, notifyBuffer),
 	}
 	r.ov.HEvent = completed
-	// The system notes changes from the first read on, so the read is asked
-	// for before anyone is told the directory is watched.
-	if err := r.ask(); err != nil {
-		windows.CloseHandle(handle)
-		windows.CloseHandle(stop)
-		windows.CloseHandle(completed)
+	// Changes count from the first read. Do not return until it is armed.
+	ready := make(chan error, 1)
+	go b.read(r, ready)
+	if err := <-ready; err != nil {
+		r.closed()
 		return nil, &pathError{op: "watch", path: path, err: err}
 	}
-	go b.read(r)
 	return r, nil
 }
 
@@ -220,13 +219,22 @@ type pathError struct {
 func (e *pathError) Error() string { return e.op + " " + e.path + ": " + e.err.Error() }
 func (e *pathError) Unwrap() error { return e.err }
 
-// read passes on the changes in an open directory until it is told to stop
-// or the directory goes. A read has been asked for when it starts.
-func (b *winBackend) read(r *winRoot) {
+// read passes on changes until it is told to stop or the directory goes.
+func (b *winBackend) read(r *winRoot, ready chan<- error) {
+	// Keep every read and its cancellation on the reader's thread. If the
+	// thread that issued a read is reused for blocking terminal I/O,
+	// CancelIoEx can wait for that unrelated operation to finish.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	defer close(r.done)
 	defer windows.CloseHandle(r.ov.HEvent)
 	defer windows.CloseHandle(r.handle)
 
+	err := r.ask()
+	ready <- err
+	if err != nil {
+		return
+	}
 	for {
 		which, err := windows.WaitForMultipleObjects([]windows.Handle{r.ov.HEvent, r.stop}, false, windows.INFINITE)
 		if err != nil || which != windows.WAIT_OBJECT_0 {
