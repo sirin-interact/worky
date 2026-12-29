@@ -93,6 +93,36 @@ func TestList(t *testing.T) {
 	wantCode(t, "a relative path", perr, protocol.ErrInvalidRequest)
 }
 
+func TestListMarksCheckouts(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"main/.git/HEAD":                  "ref: refs/heads/feat/list\n",
+		"main/.git/worktrees/linked/HEAD": "0123456789abcdef0123456789abcdef01234567\n",
+		"linked/.git":                     "gitdir: ../main/.git/worktrees/linked\n",
+		"notes/.git":                      "not Git's\n",
+		"plain/file.txt":                  "",
+		"stub/.git/config":                "",
+	} {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		put(t, path, text)
+	}
+
+	got, perr := List(dir)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var seen []string
+	for _, e := range got.Entries {
+		seen = append(seen, fmt.Sprintf("%s:%v:%s", e.Name, e.Repo, e.Branch))
+	}
+	if want := "linked:true: main:true:feat/list notes:false: plain:false: stub:false:"; strings.Join(seen, " ") != want {
+		t.Errorf("entries = %s, want %s", strings.Join(seen, " "), want)
+	}
+}
+
 func TestListTruncates(t *testing.T) {
 	full := listBudget
 	listBudget = 4 << 10

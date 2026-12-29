@@ -169,6 +169,10 @@ export interface FsEntry {
   /** For a link, what it leads to. */
   type: FileType;
   link: boolean;
+  /** True for a directory that holds a Git checkout. */
+  repo?: boolean;
+  /** The branch that checkout is on. Absent when it is on none. */
+  branch?: string;
 }
 
 export interface FsListResult {

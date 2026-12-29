@@ -434,6 +434,10 @@ type FsEntry struct {
 	Name string   `json:"name"`
 	Type FileType `json:"type"`
 	Link bool     `json:"link"`
+	// Repo is true for a directory that holds a Git checkout. Branch is
+	// the branch it is on, and empty when it is on none.
+	Repo   bool   `json:"repo,omitempty"`
+	Branch string `json:"branch,omitempty"`
 }
 
 type FsRootsResult struct {

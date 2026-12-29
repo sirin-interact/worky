@@ -75,6 +75,52 @@ func kind(path string, mode fs.FileMode) (typ protocol.FileType, link bool) {
 	return protocol.TypeOther, mode&fs.ModeSymlink != 0 || broken
 }
 
+// checkout tells whether a directory holds a Git checkout, and the branch it
+// is on. It reads what Git keeps there instead of asking Git, because a
+// listing can have thousands of directories.
+func checkout(dir string) (repo bool, branch string) {
+	git := filepath.Join(dir, ".git")
+	info, err := os.Lstat(git)
+	switch {
+	case err != nil:
+		return false, ""
+	case info.Mode().IsRegular():
+		// A linked worktree or a submodule keeps its Git directory elsewhere.
+		rest, ok := strings.CutPrefix(note(git), "gitdir:")
+		if !ok {
+			return false, ""
+		}
+		if git = strings.TrimSpace(rest); !filepath.IsAbs(git) {
+			git = filepath.Join(dir, git)
+		}
+	case !info.IsDir():
+		return false, ""
+	}
+	head := note(filepath.Join(git, "HEAD"))
+	if head == "" {
+		return false, ""
+	}
+	branch, _ = strings.CutPrefix(head, "ref: refs/heads/")
+	if branch == head {
+		return true, ""
+	}
+	return true, branch
+}
+
+// note reads a short text file, or nothing if it is not one. Git's own are a
+// line long, and anything else by that name is not read.
+func note(path string) string {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
 // version identifies a file's content as far as its size and time tell.
 func version(info fs.FileInfo) string {
 	return fmt.Sprintf("%x-%x", info.ModTime().UnixNano(), info.Size())
@@ -109,6 +155,9 @@ func List(path string) (protocol.FsListResult, *protocol.Error) {
 	for _, entry := range entries {
 		typ, link := kind(filepath.Join(path, entry.Name()), entry.Type())
 		e := protocol.FsEntry{Name: entry.Name(), Type: typ, Link: link}
+		if typ == protocol.TypeDir {
+			e.Repo, e.Branch = checkout(filepath.Join(path, entry.Name()))
+		}
 		if wire, err := json.Marshal(e); err == nil {
 			budget -= len(wire) + 1
 		}
