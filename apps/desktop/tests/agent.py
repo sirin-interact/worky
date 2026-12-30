@@ -517,8 +517,16 @@ class Tour:
         expect(button).to_contain_text(name)
         expect(button).to_be_enabled()
 
+    def greet(self, text):
+        """Has it answer something, after which it has told its mode and its context."""
+        self.send(text)
+        expect(self.lines.last).to_contain_text("You said:")
+        expect(self.lines.last).to_contain_text(text)
+        self.idle()
+
     def settings(self):
         page, t = self.page, self.t
+        self.greet("good morning")
         line, menu = page.locator(".cli-status"), page.locator(".menu")
         mode, model, context = line.locator("button.mode"), line.locator("button.cut"), line.locator("button.num")
         expect(mode).to_have_text(t("Manual mode", "수동 모드"))
@@ -541,8 +549,7 @@ class Tour:
         expect(model).to_have_text("Sonnet 5.6 · high")
         self.pick(model, "low")
         # What it says of itself with the next message is the same.
-        self.send("hello")
-        self.idle()
+        self.greet("good evening")
         expect(model).to_have_text("Sonnet 5.6 · low")
         expect(mode).to_have_text(t("Manual mode", "수동 모드"))
         assert not (self.world.root / "claude-home/default-model").exists(), "new sessions begin with another model"
@@ -558,8 +565,7 @@ class Tour:
 
     def terminal(self):
         page, t = self.page, self.t
-        self.send("hello")  # after which it tells how full its context is
-        self.idle()
+        self.greet("good night")
         show = self.button("Show the terminal", "터미널로 보기")
         show.click()
         screen = page.locator(".xterm-screen")
