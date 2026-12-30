@@ -127,7 +127,7 @@ export function MenuLayer() {
     <div class="menu" role="menu" ref={box} style={menu.width ? { width: menu.width + "px", minWidth: 0 } : undefined}>
       {menu.items.map((item, i) => item === null ? <div key={i} class="rule" /> : (
         <button key={i} type="button" role={item.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={item.checked}
-          class={item.danger ? "row del" : "row"} disabled={item.disabled} 
+          class={item.danger ? "row del" : "row"} disabled={item.disabled}
           // What opened the menu has the focus again, so that a window opened from it can give it back.
           onClick={() => { closeMenu(); menu.trigger?.focus({ preventScroll: true }); item.onPick(); }}>
           {icons && <span class="slot">{item.icon}</span>}
