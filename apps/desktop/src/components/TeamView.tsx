@@ -43,7 +43,7 @@ function Row({ at, team, item, list, open, toggle }: { at: TeamRef; team: Team; 
     if (await ask(t(`Take it over from ${owner}?`, `${owner} 님의 일을 넘겨받을까요?`), t("Take over", "넘겨받기"))) await simple("claim", true);
   };
   const remove = async () => {
-    if (await ask(t(`Delete ${item.title}?`, `${josa(item.title, "을", "를")} 삭제할까요?`), t("Delete", "삭제"))) await simple("remove", taken);
+    if (await ask(t(`Delete ${item.title}?`, `${josa(item.title, "을", "를")} 삭제할까요?`), t("Delete", "삭제"), "", true)) await simple("remove", taken);
   };
   const connected = team.status === "open";
   const icon = (name: Parameters<typeof Icon>[0]["name"]) => <Icon name={name} size={15} />;
@@ -139,7 +139,7 @@ export function TeamView({ at }: { at: TeamRef }) {
   const menu = (e: MouseEvent) => openMenu(e.currentTarget as Element, [
     { label: t("Add with details", "자세히 추가"), icon: <Icon name="plus" size={15} />, onPick: () => (dialog.value = { kind: "team-item", ...at }) },
     null,
-    { label: team.host ? t("End the team", "팀 없애기") : t("Leave the team", "팀에서 나가기"), icon: <Icon name="x" size={15} />, danger: true, onPick: () => void leaveTeam(at, team) },
+    { label: team.host ? t("End the team", "팀 없애기") : t("Leave the team", "팀에서 나가기"), icon: <Icon name="x" size={15} />, danger: team.host, onPick: () => void leaveTeam(at, team) },
   ]);
   const rows = (items: TeamItem[]) => items.map((item) => <Row key={item.id} at={at} team={team} item={item} list={list!} open={open === item.id} toggle={() => setOpen(open === item.id ? "" : item.id)} />);
   const linked = candidates.some((p) => p.id === team.projectId);

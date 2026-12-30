@@ -1,15 +1,18 @@
 // What git says has changed, and the commit it becomes.
 
 import type { GitFile } from "@worky/protocol";
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 import { changeNote, discard, inConflict, isGone, sides, stage } from "../lib/changes.ts";
+import { docs } from "../lib/docs.ts";
 import { many, t } from "../lib/i18n.ts";
-import { baseName, dirName, join } from "../lib/paths.ts";
-import { clientOf, dialog, frontTab, gitErrors, gitStatus, openFile, refreshGit, report, reviewFile, reviews, say, supports, type Workspace } from "../lib/store.ts";
+import { baseName, dirName, isWithin, join } from "../lib/paths.ts";
+import { clientOf, frontTab, gitErrors, gitStatus, openFile, refreshGit, report, reviewFile, reviews, say, supports, type Workspace } from "../lib/store.ts";
 import { classes } from "../lib/util.ts";
 import { FileMark, Icon } from "./Icons.tsx";
 import { openMenu } from "./Menu.tsx";
+import { openSync, reopen } from "./Sync.tsx";
+import { openTerminal } from "./Workbench.tsx";
 
 const drafts = new Map<string, string>();
 
@@ -18,12 +21,13 @@ export function Delta({ file }: { file: Pick<GitFile, "added" | "removed"> }) {
   return <span class="delta">{!!file.added && <span class="plus">+{file.added}</span>}{!!file.removed && <span class="minus">−{file.removed}</span>}</span>;
 }
 
-/** Sends or takes commits, whichever is due. With more to decide, a dialog asks. */
-function SyncButton({ ws }: { ws: Workspace }) {
+/** Says what there is to send or to take, and does it, or opens the list of it. */
+function SyncButton({ ws, open }: { ws: Workspace; open: (button: HTMLElement) => void }) {
   const status = gitStatus.value[ws.key];
   const [busy, setBusy] = useState(false);
   if (!status?.branch) return null;
-  const open = () => (dialog.value = { kind: "sync", workspace: ws });
+  const lists = supports(ws.host, "git.sync");
+  // An older daemon has no list to give.
   const run = async (method: "git.push" | "git.pull", done: string) => {
     setBusy(true);
     try {
@@ -36,17 +40,25 @@ function SyncButton({ ws }: { ws: Workspace }) {
     }
   };
   const { ahead, behind, upstream } = status;
-  const button = (label: string, act: () => void) =>
-    <button type="button" class="btn line sync" disabled={busy || !ws.host.ready} onClick={act}>{busy ? t("Working…", "처리 중…") : label}</button>;
-  if (ahead && behind) return button(t("Sync", "동기화"), open);
-  if (ahead) return button(t(`Push ${ahead}`, `커밋 ${ahead}개 푸시`), () => void run("git.push", t("Pushed", "푸시했습니다")));
-  if (behind) return button(t(`Pull ${behind}`, `커밋 ${behind}개 풀`), () => void run("git.pull", t("Pulled", "풀했습니다")));
-  if (!upstream && supports(ws.host, "git.sync")) return button(t("Push branch", "브랜치 푸시"), open);
+  // Where there is nothing to decide, one click does it. The branch beside it
+  // still opens the list.
+  const button = (label: string, act?: () => void) =>
+    <button type="button" class="btn line sync" aria-haspopup={act ? undefined : "dialog"} disabled={busy || !ws.host.ready || !lists && !act} onClick={(e) => act ? act() : open(e.currentTarget)}>{busy ? t("Working…", "처리 중…") : label}</button>;
+  if (ahead && behind) return button(t("Sync", "동기화"));
+  if (ahead) return button(t(`Push ${ahead}`, `푸시 ${ahead}`), () => void run("git.push", t("Pushed", "푸시했습니다")));
+  // The list says what is in the way of a pull.
+  const held = lists && (status.files.length > 0 || Object.values(docs.value).some((doc) => doc.dirty && doc.hostId === ws.hostId && isWithin(doc.path, status.root, ws.host.os)));
+  if (behind) return button(t(`Pull ${behind}`, `풀 ${behind}`), held ? undefined : () => void run("git.pull", t("Pulled", "풀했습니다")));
+  if (!upstream && lists) return button(t("Push branch", "브랜치 푸시"));
   return null;
 }
 
 export function Changes({ ws }: { ws: Workspace }) {
   const status = gitStatus.value[ws.key];
+  const branch = useRef<HTMLButtonElement>(null);
+  const sync = (button: HTMLElement, remote = "") => openSync(ws, button, () => void openTerminal(ws), remote);
+  reopen.current = (remote) => { if (branch.current) sync(branch.current, remote); };
+  useEffect(() => () => { reopen.current = undefined; }, []);
   const [message, setMessage] = useState(drafts.get(ws.key) ?? "");
   const [busy, setBusy] = useState(false);
   const { staged, changed } = sides(status);
@@ -110,9 +122,9 @@ export function Changes({ ws }: { ws: Workspace }) {
 
   return <>
     <div class="branch-line">
-      <button type="button" class="cut" title={status?.upstream ?? undefined} disabled={!status || !supports(ws.host, "git.sync")} onClick={() => (dialog.value = { kind: "sync", workspace: ws })}>{status ? status.branch ?? status.head.slice(0, 7) : ws.branch}</button>
+      <button type="button" ref={branch} class="cut" title={status?.upstream ?? undefined} aria-haspopup="dialog" disabled={!status || !supports(ws.host, "git.sync")} onClick={(e) => sync(e.currentTarget)}>{status ? status.branch ?? status.head.slice(0, 7) : ws.branch}</button>
       <button type="button" class="ib s" aria-label={t("Refresh", "새로 고침")} title={t("Refresh", "새로 고침")} onClick={() => void refreshGit(ws)}><Icon name="refresh-cw" size={14} color="var(--dim)" /></button>
-      <SyncButton ws={ws} />
+      <SyncButton ws={ws} open={sync} />
     </div>
     <div class="list scroll">
       {status === null ? <div class="note">{gitErrors.value[ws.key]}<br /><button type="button" class="link" onClick={() => void refreshGit(ws)}>{t("Try again", "다시 시도")}</button></div>

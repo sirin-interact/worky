@@ -47,6 +47,7 @@ type outgoing struct {
 // conn is one client connection.
 type conn struct {
 	uploads files.Uploads
+	agents  agentConn // see agent.go
 	srv     *server
 	ws      *websocket.Conn
 	ctx     context.Context
@@ -71,6 +72,9 @@ type conn struct {
 	watches     map[uint32]*dirWatch  // nil once the connection is over
 	trees       map[uint32]*treeWatch // nil once the connection is over
 	nextWatch   uint32
+
+	// lastLook is the last search for folders. Only the read loop has it.
+	lastLook *looking
 
 	// slots holds one entry for each request running beside the read loop,
 	// and waiting counts those together with the ones that wait for a slot.
@@ -143,6 +147,7 @@ func (c *conn) serve() {
 	}
 	defer c.detachAll()
 	defer c.unwatchAll()
+	defer c.closeAgents()
 
 	go c.writeLoop()
 	go c.pingLoop()
@@ -212,8 +217,12 @@ func (c *conn) handshake() bool {
 		Capabilities: append(slices.Clone(protocol.DesktopMethods), protocol.TaskOptionsV1, protocol.MethodSessionAnswer),
 		TaskAgents:   session.TaskAgents(),
 	}
+	result.Capabilities = append(result.Capabilities, protocol.FolderMethods...)
 	if c.srv.Accounts != nil {
 		result.Capabilities = append(result.Capabilities, protocol.AccountMethods...)
+	}
+	if c.srv.Agents != nil {
+		result.Capabilities = append(result.Capabilities, protocol.AgentMethods...)
 	}
 	if c.srv.Teams != nil {
 		result.Capabilities = append(result.Capabilities, protocol.TeamMethods...)

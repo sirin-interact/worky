@@ -25,8 +25,12 @@ import (
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/account"
+	"github.com/sirin-interact/worky/daemon/internal/agentview"
 	"github.com/sirin-interact/worky/daemon/internal/auth"
+	"github.com/sirin-interact/worky/daemon/internal/claude"
+	"github.com/sirin-interact/worky/daemon/internal/codex"
 	"github.com/sirin-interact/worky/daemon/internal/device"
+	"github.com/sirin-interact/worky/daemon/internal/folders"
 	"github.com/sirin-interact/worky/daemon/internal/lockfile"
 	"github.com/sirin-interact/worky/daemon/internal/logfile"
 	"github.com/sirin-interact/worky/daemon/internal/orchestration"
@@ -164,6 +168,7 @@ type options struct {
 	share        string
 	teamShare    string
 	allowOrigins string
+	search       string
 	runSlots     int
 	idleExit     time.Duration
 	// given has the flags that start another daemon the same way, whatever
@@ -182,6 +187,7 @@ func newFlags(w io.Writer) (*flag.FlagSet, *options) {
 	flags.StringVar(&o.share, "share", "", "does nothing any more; workyd link connects other devices")
 	flags.StringVar(&o.teamShare, "team-share", "all", "comma-separated network interfaces on which other devices and the members of a team reach this one, such as tailscale; all: every private one, none: this machine only")
 	flags.StringVar(&o.allowOrigins, "allow-origin", "", "comma-separated web origins that may connect besides the app, such as a dev server")
+	flags.StringVar(&o.search, "search", "all", "where folders are looked for by name: on all disks of this machine, or in the user's home only")
 	flags.IntVar(&o.runSlots, "run-slots", 2, "maximum simultaneous active workers and verifiers (1-16)")
 	flags.DurationVar(&o.idleExit, "idle-exit", 0, "end after this long without a client or a session (0: never)")
 	return flags, o
@@ -206,6 +212,9 @@ func parseOptions(args []string, w io.Writer) (*options, error) {
 func (o *options) complete(flags *flag.FlagSet) (err error) {
 	if o.runSlots < 1 || o.runSlots > 16 {
 		return fmt.Errorf("-run-slots must be between 1 and 16")
+	}
+	if o.search != "all" && o.search != "home" {
+		return errors.New("-search must be all or home")
 	}
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
@@ -381,6 +390,9 @@ func run(ctx context.Context, o *options) error {
 		return fmt.Errorf("load projects: %w", err)
 	}
 	defer projects.Close()
+	// They end after the terminals that show them.
+	codexes := codex.NewServers(filepath.Join(dir, "codex"))
+	defer codexes.Close()
 	sessions, err := session.Open(filepath.Join(dir, "sessions.json"), termlog.Options{})
 	if err != nil {
 		return fmt.Errorf("load sessions: %w", err)
@@ -390,7 +402,13 @@ func run(ctx context.Context, o *options) error {
 	sessions.SetHold(outputHold)
 	if executable, err := os.Executable(); err == nil {
 		sessions.SetReporting("http://"+localAddr(ln.Addr())+"/v1/report/", executable)
+		sessions.SetHooks("http://"+localAddr(ln.Addr())+"/v1/hook", claude.Works)
+		go claude.Prepare()
 	}
+	sessions.SetCodex(codexes.Start)
+	// The agents that the app can show, each by its own source.
+	agents := agentview.New(sessions, filepath.Join(dir, "sent"), claude.New, codexes.New)
+	defer agents.Close()
 	accounts, err := account.Open(account.Options{
 		File: filepath.Join(dir, "accounts.json"), Dir: filepath.Join(dir, "accounts"), Projects: projects,
 	})
@@ -434,17 +452,23 @@ func run(ctx context.Context, o *options) error {
 		}
 	}
 
+	finder := folders.New
+	if o.search == "home" {
+		finder = folders.AtHome
+	}
 	srv := &http.Server{
 		Handler: server.New(server.Options{
 			Runs:           runs,
 			Accounts:       accounts,
 			Teams:          teams,
 			Devices:        devices,
+			Agents:         agents,
 			Token:          token,
 			Version:        version,
 			Sessions:       sessions,
 			Projects:       projects,
 			Watcher:        watcher,
+			Folders:        finder,
 			AllowedOrigins: list(o.allowOrigins),
 			Stop:           cancel,
 		}),
@@ -480,6 +504,7 @@ func run(ctx context.Context, o *options) error {
 	}
 	slog.Info("workyd is stopping")
 	runs.Stop()
+	agents.Close() // which ends the calls of hooks that wait for an answer
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelShutdown()
 	if err := srv.Shutdown(shutdownCtx); err != nil {

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { GitRemote } from "@worky/protocol";
-import { remoteAddress, remoteNameValid, syncBlock } from "./sync.ts";
+import { remoteAddress, remoteNameValid, syncBlock, syncStep } from "./sync.ts";
 
 const info: GitRemote = {
   remotes: ["origin"], remote: "origin", fetchUrl: "/source", pushUrl: "/source",
@@ -28,6 +28,22 @@ test("show the chosen destination and disallow mismatched or ambiguous pushes", 
   for (const state of [{ target: "release" }, { pushUrl: "" }, { behind: 1 }]) {
     assert.ok(syncBlock({ ...info, ...state }, "push", false));
   }
+});
+
+test("one thing to do between a branch and its remote", () => {
+  const step = (state: Partial<GitRemote>) => syncStep({ ...info, ...state });
+  assert.equal(step({}), "fetch");
+  assert.equal(step({ ahead: 2 }), "push");
+  assert.equal(step({ behind: 1 }), "pull");
+  assert.equal(step({ ahead: 2, behind: 1 }), "merge");
+  // A new branch is sent. One whose remote was not read yet is read first.
+  assert.equal(step({ known: false, tracking: "" }), "push");
+  assert.equal(step({ known: false }), "fetch");
+  for (const state of [{ branch: "" }, { head: "" }]) assert.equal(step({ ...state, ahead: 1 }), "fetch");
+  // With a place of its own to push to, that is always possible.
+  assert.equal(step({ pushUrl: "/fork" }), "push");
+  assert.equal(step({ pushUrl: "/fork", ahead: 1, behind: 1 }), "push");
+  assert.equal(step({ pushUrl: "/fork", behind: 1 }), "pull");
 });
 
 test("validate the remote name before updating Git configuration", () => {

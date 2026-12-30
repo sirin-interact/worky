@@ -1,9 +1,17 @@
 import { signal } from "@preact/signals";
 import type { Run, RunPlan, RunReceipt, RunTask } from "@worky/protocol";
 import type { DaemonClient } from "./daemon.ts";
+import { load, save } from "./util.ts";
 
 export const activeRuns = signal<Record<string, Run[]>>({});
 const feeds = new Map<string, RunFeed>();
+
+/** The key of the task each run was started from, by the id of the run. The daemon only knows the commit. */
+export const origins = signal<Record<string, string>>(load("runOrigins", {}));
+export function rememberOrigin(runId: string, task: string): void {
+  origins.value = { ...Object.fromEntries(Object.entries(origins.peek()).slice(-50)), [runId]: task };
+  save("runOrigins", origins.peek());
+}
 
 export function needsAnswer(task: RunTask): boolean {
   const d = task.attempt?.decision;

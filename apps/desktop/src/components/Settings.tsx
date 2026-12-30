@@ -12,11 +12,13 @@ import { leftOpen, leftWidth, nativeWindow, outlineHeight, outlineOpen, rightWid
 import { classes } from "../lib/util.ts";
 import { version } from "../../package.json";
 import { ProjectAccount } from "./Accounts.tsx";
+import { revealProject } from "./AddProject.tsx";
 import { AgentSettings, CommandField } from "./AgentSettings.tsx";
 import { Devices } from "./Devices.tsx";
 import { hostName } from "./Form.tsx";
 import { Icon, type IconName } from "./Icons.tsx";
-import { revealProject } from "./ProjectDialog.tsx";
+import { named, renaming } from "./Rename.tsx";
+import { nameOf, ProjectName } from "./Sidebar.tsx";
 import { Choice, Copy, Pick, Row, Section, Step, Toggle, useSettingsHost } from "./SettingControls.tsx";
 import license from "../../../../LICENSE?raw";
 import fonts from "../fonts/LICENSES.md?raw";
@@ -55,7 +57,7 @@ function General() {
     <Section title={t("Reset", "초기화")}>
       <Row title={t("Panel layout", "패널 배치")}><button type="button" class="btn line s" onClick={() => { resetPanels(); say(t("Layout reset", "패널 배치를 초기화했습니다")); }}>{t("Reset", "초기화")}</button></Row>
       <Row title={t("Display settings", "표시 설정")}><button type="button" class="btn line s" onClick={async () => {
-        if (!await ask(t("Reset the display settings?", "표시 설정을 초기화할까요?"), t("Reset", "초기화"), t("The theme, editor and terminal go back to how they were at first. Projects and devices stay.", "테마, 편집기, 터미널 설정이 처음으로 돌아갑니다. 프로젝트와 기기는 그대로입니다."))) return;
+        if (!await ask(t("Reset the display settings?", "표시 설정을 초기화할까요?"), t("Reset", "초기화"), t("The theme, editor and terminal go back to how they were at first. Projects and devices stay.", "테마, 편집기, 터미널 설정이 처음으로 돌아갑니다. 프로젝트와 기기는 그대로입니다."), true)) return;
         theme.value = "ink";
         prefs.value = { ...defaults };
         resetPanels();
@@ -70,10 +72,11 @@ function ProjectSettings() {
     <Section title={t("Projects", "프로젝트")} action={<button type="button" class="btn s" onClick={() => (dialog.value = { kind: "project" })}><Icon name="plus" size={14} />{t("Add project", "프로젝트 추가")}</button>}>
       {!rows.length && <Row title={t("No projects yet", "추가한 프로젝트가 없습니다")} />}
       {rows.map(({ host, project }) => <Row key={host.config.id + project.id} icon={<Icon name="folder-git-2" size={18} color="var(--apricot)" />}
-        title={<button type="button" class="plain" disabled={!host.ready} title={project.path} onClick={() => revealProject(host, project)}>{project.name}</button>}
+        title={renaming.value === nameOf({ host, project }) ? <ProjectName host={host} project={project} />
+          : <button type="button" class="plain" disabled={!host.ready} title={project.path} onClick={() => revealProject(host, project)}>{project.name}</button>}
         detail={[hosts.value.length > 1 && hostName(host), tilde(project.path, host.home, host.os), many(project.worktrees.length, "task", "tasks", "작업 #개"), projectAccounts(host, project)].filter(Boolean).join(" · ")}>
         <ProjectAccount host={host} project={project} />
-        <button type="button" class="ib" title={t("Rename", "이름 바꾸기")} aria-label={t(`Rename ${project.name}`, `${project.name} 이름 바꾸기`)} disabled={!host.ready} onClick={() => (dialog.value = { kind: "rename", hostId: host.config.id, projectId: project.id, name: project.name })}><Icon name="pencil" size={15} /></button>
+        <button type="button" class="ib" title={t("Rename", "이름 바꾸기")} aria-label={t(`Rename ${project.name}`, `${project.name} 이름 바꾸기`)} disabled={!host.ready} {...named(nameOf({ host, project }))} onClick={() => (renaming.value = nameOf({ host, project }))}><Icon name="pencil" size={15} /></button>
         <button type="button" class="ib" title={t("Remove from the list", "목록에서 빼기")} aria-label={t(`Remove ${project.name} from the list`, `${project.name} 목록에서 빼기`)} disabled={!host.ready} onClick={() => void forgetProject(host, project)}><Icon name="x" /></button>
       </Row>)}
     </Section>

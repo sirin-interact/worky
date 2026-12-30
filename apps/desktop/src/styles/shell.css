@@ -200,10 +200,10 @@ mark { border-radius: 3px; background: color-mix(in oklab, var(--wait) 30%, tran
 .box .case + .case { margin-left: -8px; }
 
 /* ---- Changes ---- */
-.branch-line { display: flex; align-items: center; gap: 8px; flex: none; height: 36px; padding: 0 10px; }
+.branch-line { display: flex; align-items: center; gap: 8px; flex: none; height: 36px; margin: 0 10px; }
 .branch-line > .cut { flex: 1; height: 28px; padding: 0 10px; border-radius: var(--r); }
-.branch-line > .cut:hover:not(:disabled) { background: var(--hov); color: var(--text); }
 .sync { height: 28px; padding: 0 11px; font-size: 13px; }
+.branch-line > .cut:hover:not(:disabled) { background: var(--hov); color: var(--text); }
 .branch-line + .list { padding-top: 8px; }
 .branch-line + .list section + section { margin-top: 12px; }
 .list .heading { padding-right: 0; }
@@ -224,6 +224,42 @@ mark { border-radius: 3px; background: color-mix(in oklab, var(--wait) 30%, tran
 .commit:focus-within { box-shadow: inset 0 0 0 1px var(--edge); }
 .commit textarea { display: block; width: 100%; height: 44px; min-height: 44px; max-height: 240px; resize: none; field-sizing: content; color: var(--text); line-height: 21px; word-break: normal; }
 .commit > div { display: flex; align-items: center; margin-top: 10px; color: var(--dim); font-size: 12.5px; }
+
+/* ---- The line of an empty task ---- */
+.quick-task { flex: none; padding: 0 12px 12px; }
+.say { display: flex; align-items: flex-start; gap: 8px; min-height: 46px; padding: 0 9px 0 12px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--edge); }
+.say:focus-within { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text) 34%, transparent); }
+.say > span { padding: 13px 0; color: var(--dim); font: 14px/20px var(--mono); }
+.say textarea { flex: 1; min-width: 0; max-height: 40vh; padding: 13px 0; resize: none; field-sizing: content; color: var(--text); font-size: 14px; line-height: 20px; }
+.say .ib { align-self: flex-end; margin: 10px 0; }
+.say-foot { display: flex; align-items: center; gap: 10px; height: 34px; margin-bottom: -8px; padding: 0 4px 0 12px; color: var(--muted); font-size: 12.5px; }
+.say-foot .chip { height: 26px; color: var(--muted); font-size: 12.5px; }
+
+/* ---- What waits for the user, and runs beside each other ---- */
+.questions { display: flex; align-items: center; gap: 11px; flex: none; height: 38px; margin: 0 10px 6px; padding: 0 10px; border-radius: var(--r); background: color-mix(in oklab, var(--wait) 12%, transparent); color: var(--wait); font-size: 13.5px; }
+.questions:is(:hover, [aria-expanded="true"]) { background: color-mix(in oklab, var(--wait) 18%, transparent); }
+.questions.progress { background: color-mix(in oklab, var(--sky) 10%, transparent); color: var(--sky); }
+.questions.progress:hover { background: color-mix(in oklab, var(--sky) 16%, transparent); }
+[data-theme="paper"] .questions:not(.progress) { color: var(--apricot); }
+.asked { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-height: 60%; margin: 0 12px; padding: 12px 0; overflow-y: auto; border-top: 1px solid var(--edge); }
+.asked h2 { display: flex; gap: 9px; padding: 0 2px; color: var(--text); font-size: 14px; font-weight: 500; line-height: 21px; user-select: text; }
+.asked h2 svg { margin-top: 5px; }
+.asked h2 span { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.asked h2 small { flex: none; color: var(--dim); font-size: 12.5px; font-weight: 400; }
+.asked p { padding: 0 2px; color: var(--muted); font-size: 13px; line-height: 19px; overflow-wrap: anywhere; user-select: text; }
+.asked .aside { color: var(--dim); font-size: 12.5px; }
+.asked .wrong { color: var(--del); }
+.asked .say { background: var(--main); }
+.asked .acts { display: flex; justify-content: flex-end; gap: 8px; }
+.asked pre, .run pre { max-height: 180px; margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.asked summary, .run summary { color: var(--muted); font-size: 12.5px; }
+.strip.step .aside { margin-left: 10px; color: var(--dim); font-size: 12.5px; }
+.phase { flex: none; color: var(--dim); font-size: 12.5px; }
+.phase.passed { color: var(--done); }
+.phase:is(.failed, .conflict, .unknown) { color: var(--del); }
+.phase:is(.running, .verifying) { color: var(--run); }
+.phase:is(.waiting_input, .awaiting_approval) { color: var(--wait); }
+[data-theme="paper"] .phase:is(.waiting_input, .awaiting_approval) { color: var(--apricot); }
 
 /* ---- Home ---- */
 .home { display: flex; flex: 1; min-height: 0; padding: 0 32px 60px; }

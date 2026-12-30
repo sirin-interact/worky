@@ -8,7 +8,7 @@ import { newId, send } from "../lib/teamActions.ts";
 import { lists, showTeam, teamKey, teamOf, type TeamRef } from "../lib/teams.ts";
 import { ago } from "../lib/util.ts";
 import { messageFor } from "../lib/validation.ts";
-import { close, Field, Frame } from "./Form.tsx";
+import { close, Field, Foot, Frame } from "./Form.tsx";
 import { Icon } from "./Icons.tsx";
 
 export function JoinTeam({ hostId }: { hostId: string }) {
@@ -24,7 +24,7 @@ export function JoinTeam({ hostId }: { hostId: string }) {
     try {
       const { team } = await join(false).catch(async (e) => {
         if (e.code !== "in_use") throw e;
-        const sure = await ask(t("Give up the list on this computer?", "이 PC의 목록 대신 링크의 목록을 쓸까요?"), t("Use the other one", "링크의 목록 쓰기"));
+        const sure = await ask(t("Give up the list on this computer?", "이 PC의 목록 대신 링크의 목록을 쓸까요?"), t("Use the other one", "링크의 목록 쓰기"), t("The one on this computer is replaced.", "이 PC의 목록은 링크의 목록으로 바뀝니다."), true);
         if (!sure) throw Error("");
         return join(true);
       });
@@ -32,9 +32,13 @@ export function JoinTeam({ hostId }: { hostId: string }) {
       showTeam({ hostId, teamId: team.id });
     } catch (e) { setError(messageFor(e)); setBusy(false); }
   };
-  return <Frame title={t("Join a team", "팀 참여")} action={t("Join", "참여")} busy={busy} busyText={t("Connecting…", "연결 중…")} error={error} disabled={!link.trim()} onSubmit={() => void submit()}>
-    <Field label={t("Invitation link", "초대 링크")}><input data-first class="box mono" aria-label={t("Invitation link", "초대 링크")} placeholder="worky://team/…" value={link} spellcheck={false} autoComplete="off" onInput={(e) => setLink(e.currentTarget.value)} /></Field>
-    <Field label={t("Your name (optional)", "내 이름 (선택)")}><input class="box" aria-label={t("Your name", "내 이름")} value={name} maxLength={60} onInput={(e) => setName(e.currentTarget.value)} /></Field>
+  return <Frame title={t("Join a team", "팀 참여")} width={400} busy={busy} onSubmit={() => { if (link.trim()) void submit(); }}>
+    <div class="fields">
+      <Field label={t("Link", "링크")} wrong={error}><input data-first class="box mono" aria-label={t("Invitation link", "초대 링크")} placeholder="worky://team/…" value={link} readOnly={busy} spellcheck={false} autoComplete="off"
+        onInput={(e) => { setLink(e.currentTarget.value); setError(""); }} /></Field>
+      <Field label={t("Your name", "내 이름")}><input class="box" aria-label={t("Your name", "내 이름")} placeholder={t("Optional", "선택")} value={name} readOnly={busy} maxLength={60} onInput={(e) => setName(e.currentTarget.value)} /></Field>
+    </div>
+    <Foot action={t("Join", "참여")} busy={busy} busyText={t("Connecting…", "연결 중…")} disabled={!link.trim()} />
   </Frame>;
 }
 
@@ -57,20 +61,24 @@ export function Members({ hostId, teamId }: TeamRef) {
     dialog.value = { kind: "team-members", ...at };
   };
   const days = invite ? Math.max(1, Math.round((Date.parse(invite.expiresAt) - now.value) / 86400000)) : 0;
-  return <Frame title={t("Members", "구성원")} error={error}
-    footer={host && <button type="button" class="btn quiet flush" onClick={() => void load(true)}>{t("New link", "새 링크로 바꾸기")}</button>}>
-    {host && <Field label={t("Invitation link", "초대 링크")} aside={!!days && <span class="aside">{t(`${days} days left`, `${days}일 남음`)}</span>}>
-      <div class="box"><input data-first class="mono" aria-label={t("Invitation link", "초대 링크")} readOnly value={invite?.link ?? ""} onFocus={(e) => e.currentTarget.select()} />
-        <button type="button" class="ib s" disabled={!invite} aria-label={t("Copy the link", "링크 복사")} title={t("Copy the link", "링크 복사")} onClick={copy}><Icon name="copy" size={15} /></button></div>
-    </Field>}
-    <div class="file-list members">{members.map((m) => {
-      const here = team.online.includes(m.id);
-      return <div key={m.id} class="row">
-        <span class="dot" style={{ background: here ? "var(--done)" : "var(--dim)" }} /><span class="cut grow">{m.name}{m.id === team.me && <span class="where">{t("Me", "나")}</span>}{m.host && <span class="where">{t("Host", "팀장")}</span>}</span>
-        <span class="aside">{here ? t("Online", "접속 중") : ago(m.host && team.hostSeenAt || m.seenAt, now.value)}</span>
-        {host && m.id !== team.me && <button type="button" class="ib s" aria-label={t(`Remove ${m.name}`, `${m.name} 내보내기`)} title={t("Remove", "내보내기")} onClick={() => void remove(m.id, m.name)}><Icon name="x" size={14} /></button>}
-      </div>;
-    })}</div>
+  return <Frame title={t("Members", "구성원")} width={380} closes>
+    <div class="fields">
+      {host && <div class="box"><input data-first class="mono" aria-label={t("Invitation link", "초대 링크")} readOnly value={invite?.link ?? ""} onFocus={(e) => e.currentTarget.select()} />
+        {!!days && <span class="aside" title={t(`Good for ${days} days`, `${days}일 동안 쓸 수 있음`)}>{t(`${days}d`, `${days}일`)}</span>}
+        <button type="button" class="ib s" disabled={!invite} aria-label={t("Copy the link", "링크 복사")} title={t("Copy the link", "링크 복사")} onClick={copy}><Icon name="copy" size={14} /></button>
+        <button type="button" class="ib s" aria-label={t("New link", "새 링크로 바꾸기")} title={t("New link", "새 링크로 바꾸기")} onClick={() => void load(true)}><Icon name="refresh-cw" size={13} /></button></div>}
+      {error && <p class="wrong" role="alert">{error}</p>}
+      <div class="people scroll">{members.map((m) => {
+        const here = team.online.includes(m.id);
+        const state = here ? t("Online", "접속 중") : t("Not connected", "연결되지 않음");
+        return <div key={m.id} class="row">
+          <span class={here ? "dot here" : "dot faint"} role="img" aria-label={state} title={state} />
+          <span class="cut grow">{m.name}<span class="where">{[m.id === team.me && t("Me", "나"), m.host && t("Host", "팀장")].filter(Boolean).join(" · ")}</span></span>
+          {!here && <span class="aside">{ago(m.host && team.hostSeenAt || m.seenAt, now.value)}</span>}
+          {host && m.id !== team.me && <button type="button" class="ib s" aria-label={t(`Remove ${m.name}`, `${m.name} 내보내기`)} title={t("Remove", "내보내기")} onClick={() => void remove(m.id, m.name)}><Icon name="x" size={13} /></button>}
+        </div>;
+      })}</div>
+    </div>
   </Frame>;
 }
 
@@ -89,9 +97,12 @@ export function ItemDialog({ data }: { data: Extract<Dialog, { kind: "team-item"
       close();
     } catch (e) { setError(messageFor(e)); setBusy(false); }
   };
-  return <Frame title={old ? t("Edit", "할 일 수정") : t("Add something to do", "할 일 추가")} action={old ? t("Save", "저장") : t("Add", "추가")} busy={busy} error={error} size="task"
-    disabled={!title.trim()} onSubmit={() => void submit()}>
-    <Field label={t("Title", "제목")}><input data-first class="box" aria-label={t("Title", "제목")} value={title} maxLength={200} onInput={(e) => setTitle(e.currentTarget.value)} /></Field>
-    <Field label={t("Details", "내용")}><textarea class="box" aria-label={t("Details", "내용")} rows={8} value={body} maxLength={8000} onInput={(e) => setBody(e.currentTarget.value)} /></Field>
+  return <Frame title={old ? t("Edit", "할 일 수정") : t("Add something to do", "할 일 추가")} header={false} width={460} busy={busy} onSubmit={() => { if (title.trim()) void submit(); }}>
+    <div class="written">
+      <input data-first aria-label={t("Title", "제목")} placeholder={t("Title", "제목")} value={title} readOnly={busy} maxLength={200} autoComplete="off" onInput={(e) => setTitle(e.currentTarget.value)} />
+      <textarea class="scroll" aria-label={t("Details", "내용")} placeholder={t("Details", "내용")} rows={4} value={body} readOnly={busy} maxLength={8000} onInput={(e) => setBody(e.currentTarget.value)}
+        onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); if (title.trim() && !busy) void submit(); } }} />
+    </div>
+    <Foot action={old ? t("Save", "저장") : t("Add", "추가")} busy={busy} disabled={!title.trim()} error={error} />
   </Frame>;
 }

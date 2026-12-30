@@ -223,6 +223,10 @@ type Session struct {
 	// Limited is set when the agent's last turn ended because its account had
 	// reached a limit.
 	Limited bool `json:"limited,omitempty"`
+	// Readable says that agent.open can show the conversation of the agent.
+	Readable bool `json:"readable,omitempty"`
+	// Agents are the subagents that run now.
+	Agents []SessionAgent `json:"agents,omitempty"`
 }
 
 // Report is the body of POST /v1/report/<key>, by which a session's program

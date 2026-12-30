@@ -64,7 +64,7 @@ def make_link(page):
 
 
 def paste(page, link):
-    field = page.locator(".dialog.for-link input")
+    field = page.locator(".dialog").get_by_role("combobox", name="링크")
     field.fill(link)
     return field
 
@@ -72,9 +72,10 @@ def paste(page, link):
 def rename(page, row, name):
     row.get_by_role("button", name=re.compile("메뉴$")).click()
     page.get_by_role("menuitem", name="이름 바꾸기").click()
-    page.locator(".dialog").get_by_label("이름", exact=True).fill(name)
-    page.locator(".dialog button[type=submit]").click()
-    page.locator(".dialog").wait_for(state="hidden")
+    field = page.get_by_label("이름", exact=True)
+    field.fill(name)
+    field.press("Enter")
+    expect(field).to_have_count(0)
 
 
 def check_qr(page, modules):
@@ -149,7 +150,7 @@ def check(studio, laptop, there, here, root, codes):
     size = studio.locator(".dialog").bounding_box()
 
     paste(laptop, renamed(link, "작업실"))
-    expect(laptop.locator(".dialog button[type=submit]")).to_have_text("작업실에 연결")
+    expect(laptop.locator(".dialog [role=option]")).to_have_text("작업실에 연결")
     shot(laptop, "device-add")
     laptop.keyboard.press("Enter")
     laptop.locator(".dialog").wait_for(state="hidden")
@@ -173,8 +174,9 @@ def check(studio, laptop, there, here, root, codes):
     laptop.keyboard.press("Escape")
     task = laptop.locator(".task", has_text="작업실").first
     task.click()
-    expect(laptop.locator(".home h1")).to_be_visible()
-    laptop.locator(".home-row", has_text="터미널").click()
+    expect(laptop.get_by_label("작업 요청", exact=True)).to_be_visible()
+    laptop.get_by_role("button", name="새 탭", exact=True).click()
+    laptop.get_by_role("menuitem", name=re.compile("^터미널")).click()
     laptop.locator(".group.main .xterm-screen").first.wait_for()
     laptop.wait_for_timeout(1500)
     type_command(laptop, "git tag over-the-link")
@@ -188,6 +190,40 @@ def check(studio, laptop, there, here, root, codes):
     studio.locator(".group.main .xterm-screen").first.wait_for()
     shot(laptop, "device-terminal")
     print("A terminal on the other computer works over the link")
+
+    # A project of the other computer is found from here: its folders are gone
+    # through in the same line, and a name is looked for over there.
+    studio.get_by_role("button", name="추가", exact=True).click()
+    studio.get_by_role("menuitem", name="프로젝트 추가").click()
+    studio.locator(".dialog").get_by_role("combobox").fill("~/projects/api")
+    studio.locator(".dialog [role=option]", has_text="api-server").click()
+    studio.locator(".dialog").wait_for(state="hidden")
+    laptop.get_by_role("button", name="추가", exact=True).click()
+    laptop.get_by_role("menuitem", name="프로젝트 추가").click()
+    line = laptop.locator(".dialog").get_by_role("combobox")
+    rows = laptop.locator(".dialog [role=option]")
+    expect(laptop.locator(".dialog .chip")).to_contain_text("작업실")
+    laptop.locator(".dialog .chip").click()
+    laptop.get_by_role("menuitemradio", name=re.compile("이 컴퓨터")).click()
+    expect(laptop.locator(".dialog .chip")).to_contain_text("이 컴퓨터")
+    laptop.locator(".dialog .chip").click()
+    laptop.get_by_role("menuitemradio", name=re.compile("작업실")).click()
+    rows.filter(has_text="폴더 찾아보기").click()
+    expect(line).to_have_value("~/")
+    line.fill("~/projects/")
+    expect(rows.first).to_contain_text("mobile-app")
+    expect(rows.first).to_contain_text("develop")
+    expect(rows.nth(1)).to_contain_text("api-server추가됨")
+    shot(laptop, "win-far")
+    rows.filter(has_text="design-notes").click()
+    expect(line).to_have_value("~/projects/design-notes/")
+    line.fill("mobile")
+    expect(rows).to_have_count(1)
+    laptop.keyboard.press("Enter")
+    laptop.locator(".dialog").wait_for(state="hidden")
+    expect(laptop.locator(".project-fold", has_text="mobile-app")).to_be_visible()
+    task.click()
+    print("A project is found on the other computer")
 
     # The other one goes down without a word, and comes back.
     there.kill()
@@ -325,6 +361,11 @@ def main():
         env.update(HOME=str(root), USERPROFILE=str(root), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(config))
         agent_fixtures.install(root, env, Path(binary))
         repository(root / "studio app", env, "Studio")
+        for name in ("archive", "design-notes"):
+            (root / "projects" / name).mkdir(parents=True)
+        repository(root / "projects/api-server", env, "API")
+        repository(root / "projects/mobile-app", env, "Mobile")
+        subprocess.run(["git", "-C", root / "projects/mobile-app", "branch", "-M", "develop"], env=env, check=True)
         with frontend() as origin, sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=os.environ.get("WORKY_BROWSER"))
             daemons, errors, pages, codes = [], [], [], []

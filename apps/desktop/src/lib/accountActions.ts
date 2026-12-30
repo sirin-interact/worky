@@ -65,7 +65,7 @@ export async function removeAccount(host: Host, account: Account): Promise<void>
     try { await remove(false); } catch (error) {
       if (!(error instanceof RequestError) || error.code !== "not_empty") throw error;
       const what = /has (.+) in /.exec(error.message)?.[1] ?? "";
-      if (!(await ask(t("Delete what only this account has?", "이 계정에만 있는 파일도 지울까요?"), t("Delete", "지우기"), what))) return;
+      if (!(await ask(t("Delete what only this account has?", "이 계정에만 있는 파일도 지울까요?"), t("Delete", "지우기"), what, true))) return;
       await remove(true);
     }
   });
@@ -98,7 +98,7 @@ export async function moveSession(hostId: string, session: Session, account: Acc
         const sure = await ask(
           code === "busy" ? t("Stop what Claude is doing?", "Claude가 하던 일을 멈출까요?") : t("Drop the text you haven't sent?", "보내지 않은 글을 버릴까요?"),
           code === "busy" ? t("Stop and continue there", "멈추고 이어 가기") : t("Drop and continue there", "버리고 이어 가기"),
-          t(`The conversation goes on with ${name}. Text you haven't sent is lost.`, `대화는 ${name} 계정으로 이어집니다. 보내지 않은 글은 사라집니다.`));
+          t(`The conversation goes on with ${name}. Text you haven't sent is lost.`, `대화는 ${name} 계정으로 이어집니다. 보내지 않은 글은 사라집니다.`), code !== "busy");
         if (!sure) return;
         await move(true);
       }
