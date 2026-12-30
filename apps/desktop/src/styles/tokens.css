@@ -18,6 +18,11 @@
   --lilac: #bcaaf2;
   --apricot: #f0bd7c;
   --mint: #8fdcb4;
+  /* The modes of Claude Code, as it draws them on dark and on light. */
+  --mode-edits: #af87ff;
+  --mode-plan: #48968c;
+  --mode-auto: #ffc107;
+  --mode-all: #ff6b80;
   --plus: #8ed3a0;
   --minus: #ee9089;
   --del: #f08a83;
@@ -36,6 +41,7 @@
 [data-theme="paper"] {
   --side: #f4f2ec; --main: #fdfcf9; --raise: #f0eee7; --text: #1b1a1e; --soft: #38363d; --muted: #625f69; --dim: #6e6b75;
   --wait: #e08a2c; --run: #3f86d8; --done: #1c7d55; --coral: #c4562c; --sky: #2b6cc4; --lilac: #7552cf; --apricot: #a8650a; --mint: #1c7d55;
+  --mode-edits: #8700ff; --mode-plan: #004c4c; --mode-auto: #804c00; --mode-all: #ab003f;
   --plus: #23794a; --minus: #b8433b; --del: #b8372e; --key: #1f1d23; --on-key: #fdfcf9; --on-del: #fdfcf9;
   --shade: rgb(40 37 46 / 0.32);
   --pop: 0 0 0 1px var(--edge), 0 16px 40px rgb(40 37 46 / 0.18);

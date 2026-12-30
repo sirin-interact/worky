@@ -40,6 +40,7 @@ var Script = map[string]string{
 	"/clear":     "begin another conversation",
 	"/context":   "put something out",
 	"/menu":      "open a menu that has nothing to do with a tool",
+	"/model":     "choose a model and an effort",
 }
 
 func randomHex(n int) string {
@@ -62,6 +63,8 @@ func (s *standin) command(text string) {
 		s.open(d)
 		<-d.chosen
 		s.shut(d)
+	case "/model":
+		s.chooseModel(told)
 	case "/context":
 		told("\x1b[1mContext usage\x1b[22m\n\x1b[38;2;8;145;178m⛁ ⛁\x1b[39m 62%")
 		s.say("Context usage 62%")

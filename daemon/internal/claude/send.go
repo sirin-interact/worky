@@ -403,6 +403,8 @@ var _ interface {
 	agentview.Sender
 	agentview.Discarder
 	agentview.Interrupter
+	agentview.ModeSetter
+	agentview.ModelSetter
 	agentview.Follower
 	agentview.Commander
 	agentview.HookReceiver

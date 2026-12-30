@@ -149,6 +149,13 @@ func (s *Session) Submits(text string) {
 	s.typing.enter()
 }
 
+// Moded notes that the daemon has changed the mode, with the user's own key.
+func (s *Session) Moded() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.typing.mode, s.typing.moded = true, true
+}
+
 // remoteControlled reports whether a Claude can be used from its user's phone,
 // where nobody could wake it.
 func remoteControlled(command []string, home string) bool {

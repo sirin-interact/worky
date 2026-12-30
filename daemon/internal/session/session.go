@@ -611,6 +611,9 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 		login.Done()
 		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
 	}
+	if hooks.url != "" && !slices.ContainsFunc(env, func(entry string) bool { return strings.HasPrefix(entry, envCursor+"=") }) {
+		env = append(env, envCursor+"=1")
+	}
 	// The process has the files it was given until it is done.
 	var server CodexServer
 	cleanup := func() {
@@ -1566,6 +1569,11 @@ func defaultShell() []string {
 
 // utf8Locale is the name of a UTF-8 locale that is always there.
 var utf8Locale = map[bool]string{true: "UTF-8", false: "C.UTF-8"}[runtime.GOOS == "darwin"]
+
+// envCursor has Claude Code show the terminal's own cursor in its input. It draws
+// one there instead for some accounts, and then nothing tells that the input has
+// the focus. See findInput in package claude.
+const envCursor = "CLAUDE_CODE_ACCESSIBILITY"
 
 // buildEnv returns base with each of extra applied on top, one entry per
 // variable. Off Windows it also describes the terminal the clients emulate.

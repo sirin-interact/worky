@@ -418,8 +418,12 @@ func (c *Source) setMode(mode string) {
 		c.before = c.mode
 	}
 	c.mode = mode
+	c.free = c.free || mode == "bypassPermissions"
+	offered := c.offered()
 	c.a.Set(func(s *agentview.State) {
-		s.Mode = nil
+		if s.Mode = nil; len(s.Can) > 0 {
+			s.Modes = offered
+		}
 		if m, ok := modes[mode]; ok {
 			s.Mode = &m
 		}

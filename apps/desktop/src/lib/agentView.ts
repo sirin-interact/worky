@@ -3,7 +3,7 @@
 // agent and not sent yet, and the messages that are on their way.
 
 import { effect, signal } from "@preact/signals";
-import { MAX_AGENT_MESSAGE, MAX_FILE_CHUNK, type AgentAnswerParams, type AgentCommand, type Session } from "@worky/protocol";
+import { MAX_AGENT_MESSAGE, MAX_FILE_CHUNK, type AgentAnswerParams, type AgentCommand, type AgentMode, type Session } from "@worky/protocol";
 
 import { t } from "./i18n.ts";
 import { join } from "./paths.ts";
@@ -165,6 +165,10 @@ export async function interrupt(hostId: string, sessionId: string, turn: string)
     if ((error as { code?: string }).code !== "conflict") report(error);
   }
 }
+
+export const setMode = async (hostId: string, sessionId: string, mode: AgentMode): Promise<void> => void await clientOf(hostId).request("agent.setMode", { sessionId, mode });
+export const setModel = async (hostId: string, sessionId: string, model: string, effort?: string): Promise<void> =>
+  void await clientOf(hostId).request("agent.setModel", { sessionId, model, ...(effort ? { effort } : {}) });
 
 const MOST_UPLOAD = 8 * 1024 * 1024;
 /** Brings a file from this computer to the agent's device. */
