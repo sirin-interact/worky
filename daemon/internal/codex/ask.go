@@ -170,7 +170,7 @@ func (c *Source) askCommand(a *asked, params json.RawMessage) {
 		a.ask.Tool = &protocol.AgentTool{Name: "Network", Type: protocol.ToolOther, What: agentview.Line(is.Network.Protocol + "://" + is.Network.Host)}
 	case a.ask.Tool == nil:
 		it := item{ID: a.item, Type: "commandExecution", Command: is.Command, Actions: is.Actions}
-		if step, ok := it.step(c.cwd, func(_, text string, limit int) *protocol.AgentText { return agentview.Cut(text, limit, "") }); ok {
+		if step, ok := it.step(c.in, func(_, text string, limit int) *protocol.AgentText { return agentview.Cut(text, limit, "") }); ok {
 			a.ask.Tool = step.Tool
 		}
 	}

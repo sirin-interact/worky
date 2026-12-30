@@ -128,7 +128,7 @@ type taskNote struct {
 type where struct {
 	agent string
 	at    int64
-	cwd   string
+	in    agentview.Folder
 	// catch, when it is set, gets the texts instead.
 	catch func(block int, part, text string)
 }
@@ -285,7 +285,7 @@ func items(r *record, w where) []item {
 			case "tool_use", "server_tool_use":
 				s := step(protocol.StepTool, i)
 				s.ID, s.State = b.ID, protocol.AgentRunning
-				s.Tool = describe(b.Name, b.Input, w.cwd, w.cutter(i))
+				s.Tool = describe(b.Name, b.Input, w.in, w.cutter(i))
 				out = append(out, item{step: s, tool: b.Name})
 			}
 		}
@@ -442,6 +442,7 @@ func (r *record) result(b block, i int, w where) item {
 			s.State = protocol.AgentStopped
 		case denial != "":
 			s.State = protocol.AgentRefused
+			text = refused(text)
 		case b.Failed:
 			s.State = protocol.AgentFailed
 		}

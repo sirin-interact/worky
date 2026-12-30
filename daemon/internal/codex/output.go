@@ -82,7 +82,7 @@ func (c *Source) Follow(id string, more func(agentview.Output)) (agentview.Outpu
 	if err != nil {
 		return agentview.Output{}, nil, err
 	}
-	text, cut := agentview.Tail(it.text(partOutput, c.cwd), followTail)
+	text, cut := agentview.Tail(it.text(partOutput, c.in), followTail)
 	now := agentview.Output{Text: text, Skipped: cut, Ended: true}
 	if cut {
 		r.kind = refItem

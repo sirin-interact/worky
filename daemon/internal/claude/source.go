@@ -29,7 +29,8 @@ type Source struct {
 	a    *agentview.Agent
 	home string // Claude's directory
 	cwd  string
-	live bool // the program runs and calls the daemon
+	in   agentview.Folder // the same
+	live bool             // the program runs and calls the daemon
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -99,7 +100,7 @@ func New(sess *session.Session, a *agentview.Agent) agentview.Source {
 		return nil // it is too old, or was given settings we do not touch
 	}
 	c := &Source{
-		sess: sess, a: a, home: sess.ClaudeHome(), cwd: info.Cwd, live: live, wake: make(chan struct{}, 1),
+		sess: sess, a: a, home: sess.ClaudeHome(), cwd: info.Cwd, in: agentview.InFolder(info.Cwd), live: live, wake: make(chan struct{}, 1),
 		tails: make(map[string]*tail), calls: make(map[string]*call), asks: make(map[string]*asked),
 		tasks: make(map[string]*task), follow: make(map[string]*reader), sent: make(map[string]string),
 	}
@@ -214,7 +215,7 @@ func (c *Source) History(ctx context.Context, agent, before string, limit int) (
 		}
 		end = at
 	}
-	p, err := page(ctx, f, end, agent, c.cwd, limit)
+	p, err := page(ctx, f, end, agent, c.in, limit)
 	if err != nil {
 		return p, err
 	}
@@ -262,7 +263,7 @@ func (c *Source) Read(_ context.Context, text string) (string, string, error) {
 		return "", "", agentview.ErrNotFound
 	}
 	defer f.Close()
-	all, err := readText(f, r, c.cwd)
+	all, err := readText(f, r, c.in)
 	if err != nil {
 		return "", "", err
 	}

@@ -26,6 +26,7 @@ type Source struct {
 	sess *session.Session
 	a    *agentview.Agent
 	cwd  string
+	in   agentview.Folder // the same
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -124,7 +125,7 @@ func (s *Servers) New(sess *session.Session, a *agentview.Agent) agentview.Sourc
 		return nil
 	}
 	c := &Source{
-		srv: srv, sess: sess, a: a, cwd: info.Cwd, threads: make(map[string]*thread), others: make(map[string]bool),
+		srv: srv, sess: sess, a: a, cwd: info.Cwd, in: agentview.InFolder(info.Cwd), threads: make(map[string]*thread), others: make(map[string]bool),
 		asks: make(map[string]*asked), cmds: make(map[string]*task),
 	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
@@ -762,7 +763,7 @@ func (c *Source) start(t *thread, turn string, it item) {
 	if it.Type == "commandExecution" {
 		w.out = newOutput()
 	}
-	w.add(it.text(partText, c.cwd))
+	w.add(it.text(partText, c.in))
 	c.look(t, w)
 	if t.agent != "" {
 		return
@@ -797,7 +798,7 @@ func (w *work) add(text string) {
 
 // look tells how an item that goes on looks now.
 func (c *Source) look(t *thread, w *work) {
-	step, ok := w.item.step(c.cwd, c.cutter(t, w.turn, w.item.ID))
+	step, ok := w.item.step(c.in, c.cutter(t, w.turn, w.item.ID))
 	if !ok {
 		return
 	}
@@ -824,7 +825,7 @@ func (c *Source) finish(t *thread, turn string, it item) {
 	if w != nil && w.out != nil {
 		w.out.end()
 	}
-	step, ok := it.step(c.cwd, c.cutter(t, turn, it.ID))
+	step, ok := it.step(c.in, c.cutter(t, turn, it.ID))
 	switch it.Type {
 	case "contextCompaction":
 		sizes := t.compacted[it.ID]
@@ -833,7 +834,7 @@ func (c *Source) finish(t *thread, turn string, it item) {
 		c.sizes(t, &step)
 	case "reasoning":
 		if t == c.main {
-			if says := title(it.text(partText, c.cwd)); says != "" {
+			if says := title(it.text(partText, c.in)); says != "" {
 				c.a.Doing(protocol.DoingThink, says)
 			}
 		}

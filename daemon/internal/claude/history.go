@@ -32,7 +32,7 @@ func newRecord(line []byte) *record {
 }
 
 // page returns the last steps that end at or before end.
-func page(ctx context.Context, f io.ReaderAt, end int64, agent, cwd string, limit int) (out agentview.Page, err error) {
+func page(ctx context.Context, f io.ReaderAt, end int64, agent string, in agentview.Folder, limit int) (out agentview.Page, err error) {
 	lines := backFrom(f, end)
 	var steps []protocol.AgentStep // the last one first
 	results := make(map[string]func(*protocol.AgentStep))
@@ -67,7 +67,7 @@ func page(ctx context.Context, f io.ReaderAt, end int64, agent, cwd string, limi
 			continue
 		}
 		var prompts bool
-		for _, it := range slices.Backward(items(r, where{agent: agent, at: begin, cwd: cwd})) {
+		for _, it := range slices.Backward(items(r, where{agent: agent, at: begin, in: in})) {
 			switch {
 			case it.finish != nil:
 				results[it.result] = it.finish
@@ -214,7 +214,7 @@ func lastOf(f io.ReaderAt, end int64) (l last) {
 func (u *usage) total() int64 { return u.In + u.Written + u.Read + u.Out }
 
 // readText returns the text that a ref names.
-func readText(f *os.File, r ref, cwd string) (string, error) {
+func readText(f *os.File, r ref, in agentview.Folder) (string, error) {
 	line, err := lineAt(f, r.at)
 	if err != nil {
 		return "", agentview.ErrNotFound
@@ -224,7 +224,7 @@ func readText(f *os.File, r ref, cwd string) (string, error) {
 		return "", agentview.ErrNotFound
 	}
 	found, text := false, ""
-	w := where{agent: r.agent, at: r.at, cwd: cwd, catch: func(block int, part, all string) {
+	w := where{agent: r.agent, at: r.at, in: in, catch: func(block int, part, all string) {
 		if block == r.block && part == r.part && !found {
 			found, text = true, strings.TrimRight(all, "\r\n")
 		}
@@ -235,7 +235,7 @@ func readText(f *os.File, r ref, cwd string) (string, error) {
 	}
 	for _, it := range items(rec, w) {
 		if it.finish != nil {
-			it.finish(&protocol.AgentStep{Kind: protocol.StepTool, Tool: describe(tool, json.RawMessage("{}"), cwd, func(string, int, string) *protocol.AgentText { return nil })})
+			it.finish(&protocol.AgentStep{Kind: protocol.StepTool, Tool: describe(tool, json.RawMessage("{}"), in, func(string, int, string) *protocol.AgentText { return nil })})
 		}
 	}
 	if !found {

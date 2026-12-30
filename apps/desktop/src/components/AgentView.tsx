@@ -240,6 +240,8 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
   const send = (how: { now?: boolean; clear?: boolean } = {}, text = draft.text.trim()) => {
     if (!ready || blocks || !text && !draft.files.length) return;
     setDraft(id, { text: "", files: [] });
+    // What was typed is on its way. An ask that comes now meets nobody who types.
+    typed.current = -Infinity;
     void deliver(text, draft.files, how);
   };
   const write = (text: string) => { setDraft(id, { text }); if (stuck === "busy" || !text) setStuck(null); };

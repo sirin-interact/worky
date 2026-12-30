@@ -108,6 +108,15 @@ func TestPermission(t *testing.T) {
 	c.answer(protocol.AgentAnswerParams{AskID: c.asked(1)[0].ID, Choice: "deny", Text: "Use the other one."})
 	c.says("tool refused Bash pnpm test auth")
 	c.idle()
+	// Claude is told who says that, and the user sees only what they said.
+	if raw := d.record(s); !strings.Contains(raw, `"The user doesn't want to proceed with this tool use.`) || !strings.Contains(raw, `the user said:\nUse the other one."`) {
+		t.Error("Claude does not know that the user refused")
+	}
+	c.wait("the refusal has their words", func(_ *protocol.AgentStatus, steps []protocol.AgentStep, _ []protocol.AgentTask) bool {
+		return slices.ContainsFunc(steps, func(s protocol.AgentStep) bool {
+			return s.State == protocol.AgentRefused && s.Tool.Output != nil && s.Tool.Output.Text == "Use the other one."
+		})
+	})
 	c.send("ask")
 	c.answer(protocol.AgentAnswerParams{AskID: c.asked(1)[0].ID, Choice: "deny"})
 	c.idle()

@@ -174,7 +174,7 @@ func (c *Source) History(ctx context.Context, agent, before string, limit int) (
 			if !ok {
 				continue
 			}
-			step, ok := it.step(c.cwd, c.cutter(t, e.Turn, it.ID))
+			step, ok := it.step(c.in, c.cutter(t, e.Turn, it.ID))
 			if step.State == protocol.AgentRunning {
 				step.State = protocol.AgentStopped // its Codex is gone
 			}
@@ -282,7 +282,7 @@ func (c *Source) Read(ctx context.Context, text string) (string, string, error) 
 		if err != nil {
 			return "", "", err
 		}
-		all = it.text(r.part, c.cwd)
+		all = it.text(r.part, c.in)
 	}
 	part, next := agentview.Part(all, r.from)
 	if next < 0 {

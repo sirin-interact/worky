@@ -289,7 +289,7 @@ func (c *Source) takeRecord(t *tail, f *os.File, l line) {
 			return
 		}
 	}
-	w := where{agent: t.agent, at: l.at, cwd: c.cwd}
+	w := where{agent: t.agent, at: l.at, in: c.in}
 	for _, it := range items(r, w) {
 		switch {
 		case it.finish != nil:

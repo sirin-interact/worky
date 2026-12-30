@@ -321,7 +321,7 @@ func (c *Source) called(e event) {
 	if t := c.tails[e.Agent]; t != nil && t.open[e.ToolUse] == nil {
 		now.step = &protocol.AgentStep{
 			ID: e.ToolUse, Kind: protocol.StepTool, State: protocol.AgentRunning, At: agentview.Now(),
-			Tool: describe(e.Tool, e.Input, c.cwd, noRef),
+			Tool: describe(e.Tool, e.Input, c.in, noRef),
 		}
 		c.a.Live(e.Agent, *now.step)
 	}

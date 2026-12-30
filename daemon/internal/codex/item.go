@@ -112,7 +112,7 @@ const (
 )
 
 // text returns all of a part.
-func (it *item) text(part, cwd string) string {
+func (it *item) text(part string, in agentview.Folder) string {
 	switch it.Type + " " + part {
 	case "userMessage " + partText:
 		texts, _ := it.said()
@@ -148,7 +148,7 @@ func (it *item) text(part, cwd string) string {
 		_ = json.Unmarshal(it.Output, &out)
 		return out
 	case "fileChange " + partPatch:
-		return it.patch(cwd)
+		return it.patch(in)
 	case "mcpToolCall " + partInput, "dynamicToolCall " + partInput:
 		return fields(it.Arguments)
 	case "mcpToolCall " + partOutput:
@@ -210,7 +210,7 @@ type cutter func(part, text string, limit int) *protocol.AgentText
 
 // step returns what a client sees of an item. ok is false for what is not
 // shown.
-func (it *item) step(cwd string, cut cutter) (s protocol.AgentStep, ok bool) {
+func (it *item) step(in agentview.Folder, cut cutter) (s protocol.AgentStep, ok bool) {
 	s = protocol.AgentStep{ID: it.ID, State: protocol.AgentDone, At: agentview.Now()}
 	if it.Started > 0 {
 		s.At = time.UnixMilli(it.Started).UTC().Format(time.RFC3339Nano)
@@ -229,7 +229,7 @@ func (it *item) step(cwd string, cut cutter) (s protocol.AgentStep, ok bool) {
 		s.State = protocol.AgentRefused
 	}
 	part := func(name string, limit int) *protocol.AgentText {
-		text := it.text(name, cwd)
+		text := it.text(name, in)
 		if strings.TrimSpace(text) == "" {
 			return nil
 		}
@@ -260,10 +260,10 @@ func (it *item) step(cwd string, cut cutter) (s protocol.AgentStep, ok bool) {
 	case "plan":
 		tool("Plan", protocol.ToolPlan, heading(it.Text)).Input = part(partInput, agentview.MaxPatch)
 	case "commandExecution":
-		t := it.command(tool, cwd)
+		t := it.command(tool, in)
 		t.Input, t.Output, t.ExitCode = part(partInput, agentview.MaxInOut), part(partOutput, agentview.MaxInOut), it.ExitCode
 	case "fileChange":
-		it.edit(tool, cwd)
+		it.edit(tool, in)
 		s.Tool.Patch = part(partPatch, agentview.MaxPatch)
 	case "mcpToolCall":
 		t := tool(it.Server, protocol.ToolMCP, it.Tool+"("+strings.Join(short(it.Arguments), ", ")+")")
@@ -304,7 +304,7 @@ func (it *item) step(cwd string, cut cutter) (s protocol.AgentStep, ok bool) {
 			tool("Web search", protocol.ToolWeb, what)
 		}
 	case "imageView":
-		tool("View image", protocol.ToolRead, relative(it.Path, cwd)).Path = it.Path
+		tool("View image", protocol.ToolRead, in.Short(it.Path)).Path = it.Path
 	case "imageGeneration":
 		tool("Image", protocol.ToolOther, it.Revised).Path = it.Saved
 	case "sleep":
@@ -328,7 +328,7 @@ type newTool func(name string, kind protocol.AgentToolType, what string) *protoc
 
 // command says what a command does, as far as Codex can tell. A command of
 // several parts is of a kind only when all of them are.
-func (it *item) command(tool newTool, cwd string) *protocol.AgentTool {
+func (it *item) command(tool newTool, in agentview.Folder) *protocol.AgentTool {
 	kind := ""
 	var what []string
 	for _, a := range it.Actions {
@@ -338,15 +338,15 @@ func (it *item) command(tool newTool, cwd string) *protocol.AgentTool {
 		}
 		switch kind = a.Type; kind {
 		case "read":
-			what = append(what, relative(a.Path, cwd))
+			what = append(what, in.Short(a.Path))
 		case "search":
 			where := ""
 			if a.Path != "" {
-				where = " in " + relative(a.Path, cwd)
+				where = " in " + in.Short(a.Path)
 			}
 			what = append(what, a.Query+where)
 		case "listFiles":
-			what = append(what, relative(a.Path, cwd))
+			what = append(what, in.Short(a.Path))
 		}
 	}
 	line := strings.TrimSpace(strings.Join(what, ", "))
@@ -393,13 +393,13 @@ func unwrap(line string) string {
 
 // edit says which files were changed. All that one call of the tool changes is
 // one step.
-func (it *item) edit(tool newTool, cwd string) {
+func (it *item) edit(tool newTool, in agentview.Folder) {
 	name := "Edit"
 	var files []string
 	for i, c := range it.Changes {
-		path := relative(c.Path, cwd)
+		path := in.Short(c.Path)
 		if c.Kind.Move != "" {
-			path += " → " + relative(c.Kind.Move, cwd)
+			path += " → " + in.Short(c.Kind.Move)
 		}
 		files = append(files, path)
 		is := map[string]string{"add": "Add", "delete": "Delete"}[c.Kind.Type]
@@ -442,15 +442,15 @@ func (c change) hunks() string {
 
 // patch returns what changed in all files. With more than one, each begins with
 // the two lines that name it.
-func (it *item) patch(cwd string) string {
+func (it *item) patch(in agentview.Folder) string {
 	if len(it.Changes) == 1 {
 		return it.Changes[0].hunks()
 	}
 	var out strings.Builder
 	for _, c := range it.Changes {
-		before, after := "a/"+relative(c.Path, cwd), "b/"+relative(c.Path, cwd)
+		before, after := "a/"+in.Short(c.Path), "b/"+in.Short(c.Path)
 		if c.Kind.Move != "" {
-			after = "b/" + relative(c.Kind.Move, cwd)
+			after = "b/" + in.Short(c.Kind.Move)
 		}
 		switch c.Kind.Type {
 		case "add":
@@ -461,17 +461,6 @@ func (it *item) patch(cwd string) string {
 		out.WriteString("--- " + before + "\n+++ " + after + "\n" + strings.TrimSuffix(c.hunks(), "\n") + "\n")
 	}
 	return out.String()
-}
-
-// relative returns a path as it is written in the directory cwd.
-func relative(path, cwd string) string {
-	if path == "" {
-		return ""
-	}
-	if rel, err := filepath.Rel(cwd, path); err == nil && filepath.IsAbs(path) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		path = rel
-	}
-	return agentview.Line(filepath.ToSlash(path))
 }
 
 // heading returns the first line of a Markdown text that says something.

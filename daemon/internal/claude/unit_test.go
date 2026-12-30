@@ -192,7 +192,7 @@ func TestRewound(t *testing.T) {
 	}
 	text := say("a", "", "user", "one") + say("b", "a", "assistant", "two") + say("c", "b", "user", "wrong") + say("d", "c", "assistant", "wrong as well") +
 		say("e", "b", "user", "better") + say("f", "e", "assistant", "yes")
-	p, err := page(t.Context(), strings.NewReader(text), int64(len(text)), "", "", 50)
+	p, err := page(t.Context(), strings.NewReader(text), int64(len(text)), "", nil, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,9 +237,9 @@ func FuzzRecord(f *testing.F) {
 			return
 		}
 		steps := 0
-		for _, it := range items(r, where{cwd: "/work"}) {
+		for _, it := range items(r, where{in: agentview.Folder{"/work"}}) {
 			if it.finish != nil {
-				it.finish(&protocol.AgentStep{Kind: protocol.StepTool, Tool: describe("Bash", json.RawMessage(`{}`), "/work", noRef)})
+				it.finish(&protocol.AgentStep{Kind: protocol.StepTool, Tool: describe("Bash", json.RawMessage(`{}`), nil, noRef)})
 			}
 			if it.step != nil {
 				steps++

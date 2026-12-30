@@ -151,6 +151,7 @@ func Main(args []string) int {
 			}
 		}
 	}()
+	keys = whole(keys)
 	fmt.Print("\x1b[?2004h\x1b]0;Claude Code\a")
 	if os.Getenv(EnvTrust) != "" {
 		d := &dialog{title: "Trust this folder?", options: []string{"No, exit", "Yes, I trust this folder"}, menu: true, chosen: make(chan int, 1)}
@@ -347,6 +348,45 @@ var (
 	pasteBegin = []byte("\x1b[200~")
 	pasteEnd   = []byte("\x1b[201~")
 )
+
+// whole joins what a terminal has cut in two in the middle of a key, as it does
+// on a Mac after 1024 bytes. An Escape on its own is one after a moment.
+func whole(read <-chan []byte) chan []byte {
+	out := make(chan []byte)
+	go func() {
+		defer close(out)
+		var p []byte
+		for {
+			var late <-chan time.Time
+			if len(p) > 0 {
+				late = time.After(50 * time.Millisecond)
+			}
+			select {
+			case more, ok := <-read:
+				if !ok {
+					return
+				}
+				if p = append(p, more...); isCut(p) {
+					continue
+				}
+			case <-late:
+			}
+			out <- p
+			p = nil
+		}
+	}()
+	return out
+}
+
+// isCut reports whether a key at the end of p has more to come.
+func isCut(p []byte) bool {
+	i := bytes.LastIndexByte(p, '\x1b')
+	if i < 0 {
+		return false
+	}
+	key := p[i:]
+	return len(key) == 1 || key[1] == '[' && !bytes.ContainsFunc(key[2:], func(r rune) bool { return r >= 0x40 && r <= 0x7e })
+}
 
 // keys takes what was typed. It reports whether that ends the program.
 func (s *standin) keys(p []byte) (exit bool) {

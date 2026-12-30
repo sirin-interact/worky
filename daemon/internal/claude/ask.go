@@ -110,7 +110,7 @@ func (c *Source) describeAsk(a *asked, p permission) protocol.AgentAsk {
 			add(mode)
 		}
 	default:
-		ask.Tool = describe(p.tool, p.input, c.cwd, noRef)
+		ask.Tool = describe(p.tool, p.input, c.in, noRef)
 		if in.Description != "" {
 			ask.Text = noRef(in.Description, agentview.MaxInOut, "")
 		}
@@ -263,6 +263,28 @@ func (c *Source) HandBack(id string) {
 	}
 }
 
+// What Claude Code tells Claude after a No in the terminal, as of 2.1.354. What
+// the user said about it comes behind it. On its own Claude takes that for what
+// the tool gave back, and tries the tool again.
+const (
+	refusal     = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). "
+	refusalSaid = "To tell you how to proceed, the user said:\n"
+	refusalStop = "STOP what you are doing and wait for the user to tell you how to proceed."
+)
+
+// refused returns what the user said when they refused a call.
+func refused(text string) string {
+	rest, ok := strings.CutPrefix(text, refusal)
+	if !ok {
+		return text
+	}
+	said, _ := strings.CutPrefix(rest, refusalSaid)
+	if strings.HasPrefix(said, refusalStop) {
+		return ""
+	}
+	return said
+}
+
 type decision struct {
 	Behavior    string            `json:"behavior"`
 	Input       json.RawMessage   `json:"updatedInput,omitempty"`
@@ -290,9 +312,9 @@ func (c *Source) Answer(_ context.Context, ask protocol.AgentAsk, p protocol.Age
 	case p.Choice == "deny":
 		// Without a word it is as if No was chosen in the terminal, which ends
 		// the turn.
-		d.Behavior, d.Message = "deny", p.Text
+		d.Behavior, d.Message = "deny", refusal+refusalSaid+p.Text
 		if strings.TrimSpace(p.Text) == "" {
-			d.Message, d.Interrupt = "The user doesn't want to proceed with this. Wait for them to say how to go on.", true
+			d.Message, d.Interrupt = refusal+refusalStop, true
 		}
 	case ask.Kind == protocol.AskPlan:
 		d.Input = a.input

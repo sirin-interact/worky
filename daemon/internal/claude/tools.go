@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -90,12 +89,12 @@ const (
 )
 
 // describe says what a call of a tool is about.
-func describe(name string, raw json.RawMessage, cwd string, cut cutter) *protocol.AgentTool {
+func describe(name string, raw json.RawMessage, folder agentview.Folder, cut cutter) *protocol.AgentTool {
 	in := decode(raw)
 	t := &protocol.AgentTool{Name: name, Type: protocol.ToolOther}
 	input := func(text string) { t.Input = cut(text, agentview.MaxInOut, "in") }
 	file := func(path string) {
-		t.Path, t.What = path, relative(path, cwd)
+		t.Path, t.What = path, folder.Short(path)
 	}
 	switch {
 	case isShell(name) || name == "Monitor":
@@ -186,17 +185,6 @@ func todoState(status string) protocol.AgentTodoState {
 		return protocol.AgentTodoDoing
 	}
 	return protocol.AgentTodoOpen
-}
-
-// relative returns a path as it is written in the directory cwd.
-func relative(path, cwd string) string {
-	if path == "" {
-		return ""
-	}
-	if rel, err := filepath.Rel(cwd, path); err == nil && filepath.IsAbs(path) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		path = rel
-	}
-	return agentview.Line(filepath.ToSlash(path))
 }
 
 // plainInput writes an input as one line for every field, in its order.

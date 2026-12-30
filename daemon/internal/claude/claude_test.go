@@ -144,6 +144,20 @@ func (d *daemon) launch(env map[string]string, args ...string) *session.Session 
 }
 
 // open waits until a session can be read, and opens it.
+// record returns what Claude has written down of the conversation of a session.
+func (d *daemon) record(s *session.Session) string {
+	d.t.Helper()
+	files, _ := filepath.Glob(filepath.Join(d.home, "projects", "*", s.Info().Conversation+".jsonl"))
+	if len(files) != 1 {
+		d.t.Fatalf("the conversation is in %q", files)
+	}
+	raw, err := os.ReadFile(files[0])
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func (d *daemon) open(s *session.Session) *client {
 	d.t.Helper()
 	until(d.t, "the session can be read", func() bool { return s.Info().Readable })
