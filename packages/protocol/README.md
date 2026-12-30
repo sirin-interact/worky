@@ -1397,6 +1397,7 @@ proxy that `NO_PROXY` does not keep the daemon's address from.
 | `agent.setMode` | `{ sessionId, mode }` | `{}` |
 | `agent.setModel` | `{ sessionId, model, effort? }` | `{}` |
 | `agent.commands` | `{ sessionId }` | `{ commands }` |
+| `agent.context` | `{ sessionId }` | `{ tokens, window, parts }` |
 
 | Event | Data |
 |---|---|
@@ -1557,6 +1558,15 @@ is a `conflict` while text is there that was not sent. Claude Code can also ask 
 terminal whether to change the model of a long conversation. That is `busy` as well.
 What Claude turns out not to have is `not_found`, and such a mode is gone from
 `status.modes` afterwards.
+
+`agent.context` tells what fills the context, for an agent with the ability
+`context`. `parts` add up to `window`. A part has the `id` and the `name` that the
+agent's program gives it, a `state` (`used`, `free`, or `kept` for what the program
+does not fill), its `tokens`, and `items` where it is known what it consists of. With
+Claude Code the daemon runs `claude -p /context` for it, on a copy of the conversation
+that is not saved and without hooks. That takes a second or more and starts the MCP
+servers once more, so a client asks when its user wants to see it. It is
+`unavailable` while there is no conversation yet, or when Claude does not say.
 
 ## Optional desktop methods
 

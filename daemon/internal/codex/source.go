@@ -1009,7 +1009,7 @@ func (c *Source) spent(t *thread, params json.RawMessage) {
 	c.a.Used(max(0, t.total.Input-t.base.Input), max(0, t.total.Output-t.base.Output))
 	if window := is.Usage.Window; window > 0 {
 		c.a.Set(func(s *agentview.State) {
-			s.Context = &protocol.AgentContext{Tokens: t.size, UsedPercent: min(100, float64(t.size)*100/float64(window))}
+			s.Context = &protocol.AgentContext{Tokens: t.size, UsedPercent: min(100, float64(t.size)*100/float64(window)), Window: window}
 		})
 	}
 }

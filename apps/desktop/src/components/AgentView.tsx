@@ -14,7 +14,7 @@ import { Guard } from "../lib/agentKeys.ts";
 import { isRunning } from "../lib/agentRows.ts";
 import { commandWords, span, tokens } from "../lib/agentWords.ts";
 import {
-  answerAsk, commandsOf, dockOf, draftOf, foldsOf, forgetCommands, interrupt, isUnfolded, outgoingOf, sendMessage, setDock, setDraft, setMode, setModel, showTerminal, takeBack, unfoldAll, upload,
+  answerAsk, commandsOf, dockOf, draftOf, foldsOf, forgetAsked, interrupt, isUnfolded, outgoingOf, sendMessage, setDock, setDraft, setMode, setModel, showTerminal, takeBack, unfoldAll, upload,
   type Attached,
 } from "../lib/agentView.ts";
 import { terminals } from "../lib/docViews.ts";
@@ -25,7 +25,8 @@ import { SessionAccount } from "./Accounts.tsx";
 import { AskPanel, type Answer } from "./AgentAsk.tsx";
 import { DockList, useFeed, WholeBar, WholeOutput } from "./AgentDock.tsx";
 import { AgentFlow, type FlowControl } from "./AgentFlow.tsx";
-import { ContextButton, ModeButton, ModelButton } from "./AgentLine.tsx";
+import { ContextButton } from "./AgentContext.tsx";
+import { ModeButton, ModelButton } from "./AgentLine.tsx";
 import { Ring, StageContext, useNow, type Stage } from "./AgentRows.tsx";
 import { Icon } from "./Icons.tsx";
 
@@ -44,7 +45,7 @@ export function AgentView({ ws, session, children }: { ws: Workspace; session: S
 
   // Then there is only the terminal, as with an agent that nobody understands.
   useEffect(() => { if (failed) showTerminal(host, session); }, [failed]);
-  useEffect(() => () => forgetCommands(id), [id]);
+  useEffect(() => () => forgetAsked(id), [id]);
 
   // The user is looking at this session, so what it does is seen at once.
   useEffect(() => {
@@ -351,7 +352,7 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
         {lists.map(({ list, n, label }) => (n > 0 || dock?.list === list) && <button key={list} type="button" class={dock?.list === list ? "on" : undefined} aria-expanded={dock?.list === list} onClick={() => setDock(id, dock?.list === list ? undefined : { list })}>{n > 0 && <Ring />}{label}</button>)}
         <span class="grow" />
         <SessionAccount ws={ws} session={session} />
-        <ContextButton status={status} commands={new Set(commands.map((command) => command.name))} send={(command) => { flow.current?.toEnd(); void change(sendMessage(hostId, id, command, []), t("This command is not available here.", "여기서는 쓸 수 없는 명령입니다.")); }} />
+        <ContextButton hostId={hostId} id={id} status={status} live={() => feed.status.value} commands={new Set(commands.map((command) => command.name))} send={(command) => { flow.current?.toEnd(); void change(sendMessage(hostId, id, command, []), t("This command is not available here.", "여기서는 쓸 수 없는 명령입니다.")); }} />
         <ModelButton agent={kind} status={status} waits={waits} told={host.info ?? {}} set={(model, effort) => void change(setModel(hostId, id, model, effort), t("This model is not available here.", "여기서는 쓸 수 없는 모델입니다."))} />
       </div>
     </div>

@@ -129,6 +129,10 @@ func (c *conn) agentWork(req protocol.Request) work {
 			list, perr := a.Commands(c.ctx)
 			return protocol.AgentCommandsResult{Commands: list}, perr
 		}, func(p protocol.AgentCommandsParams) string { return p.SessionID })
+	case protocol.MethodAgentContext:
+		return withAgent(hub, req, func(a *agentview.Agent, _ protocol.AgentContextParams) (protocol.AgentContextResult, *protocol.Error) {
+			return a.Context(c.ctx)
+		}, func(p protocol.AgentContextParams) string { return p.SessionID })
 	}
 	return nil
 }

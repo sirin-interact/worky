@@ -47,6 +47,13 @@ func (a *Agent) Set(change func(s *State)) {
 	}
 }
 
+// Model returns the model that was told of, or "".
+func (a *Agent) Model() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.state.Model
+}
+
 // Begin says that a turn has begun. id is what Interrupter gets.
 func (a *Agent) Begin(id string) {
 	a.mu.Lock()

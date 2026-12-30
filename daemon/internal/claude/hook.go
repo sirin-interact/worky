@@ -165,7 +165,7 @@ func (c *Source) hear(e event) {
 	case "StatusLine":
 		if e.Percent != nil {
 			c.status = true
-			now := &protocol.AgentContext{Tokens: e.Tokens, UsedPercent: *e.Percent}
+			now := &protocol.AgentContext{Tokens: e.Tokens, UsedPercent: *e.Percent, Window: c.window}
 			c.a.Set(func(s *agentview.State) { s.Context = now })
 		}
 	case "UserPromptSubmit":

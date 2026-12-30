@@ -39,6 +39,8 @@ type Source struct {
 
 	// typeMu is held while keys go to the terminal.
 	typeMu sync.Mutex
+	// readMu is held while Claude is asked what fills the context.
+	readMu sync.Mutex
 
 	mu     sync.Mutex
 	closed bool
@@ -150,7 +152,7 @@ func (c *Source) SessionChanged() {
 // abilities are what a client can do with a Claude that runs.
 var abilities = []protocol.AgentAbility{
 	protocol.CanSend, protocol.CanSendNow, protocol.CanSendFiles, protocol.CanInterrupt,
-	protocol.CanSetMode, protocol.CanSetModel, protocol.CanCommands,
+	protocol.CanSetMode, protocol.CanSetModel, protocol.CanCommands, protocol.CanContext,
 }
 
 // converse notes which conversation the session is in.

@@ -129,6 +129,8 @@ func Main(args []string) int {
 		case "auth":
 			fmt.Println(`{"loggedIn":true,"email":"me@example.com","orgName":"","subscriptionType":"max"}`)
 			return 0
+		case "-p":
+			return printed(args)
 		case "--settings":
 			i++
 			data, err := os.ReadFile(args[i])

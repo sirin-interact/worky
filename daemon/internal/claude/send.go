@@ -408,6 +408,7 @@ var _ interface {
 	agentview.ModelSetter
 	agentview.Follower
 	agentview.Commander
+	agentview.ContextReader
 	agentview.HookReceiver
 	agentview.SessionWatcher
 } = (*Source)(nil)

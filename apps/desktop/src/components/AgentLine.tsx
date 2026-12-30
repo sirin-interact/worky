@@ -1,11 +1,11 @@
-// What stands under the input: what the agent may do without asking, how full
-// its context is, and its model. Each opens a menu that changes it, where the
-// agent can be told to from here.
+// What stands under the input: what the agent may do without asking, and its
+// model. Each opens a menu that changes it, where the agent can be told to from
+// here. How full its context is stands there too, see AgentContext.
 
 import type { AgentMode, AgentStatus } from "@worky/protocol";
 
 import { modelName } from "../lib/agents.ts";
-import { modeLook, tokens, type Sign } from "../lib/agentWords.ts";
+import { modeLook, type Sign } from "../lib/agentWords.ts";
 import { t } from "../lib/i18n.ts";
 import { abilities, fit, type Told } from "../lib/options.ts";
 import { openMenu, type MenuItem } from "./Menu.tsx";
@@ -64,18 +64,4 @@ export function ModelButton({ agent, status, waits, told, set }: Props & { told:
   }
   return <button type="button" class="cut" aria-haspopup="menu" title={t("Model and effort", "모델과 effort")} disabled={waits}
     onClick={(e) => openMenu(e.currentTarget, items)}><span class="cut">{words || t("Model", "모델")}</span></button>;
-}
-
-export function ContextButton({ status, commands, send }: { status: AgentStatus; commands: ReadonlySet<string>; send: (command: string) => void }) {
-  if (!status.context) return null;
-  const { tokens: used, usedPercent } = status.context;
-  const words = t(`${Math.round(usedPercent)}% context`, `컨텍스트 ${Math.round(usedPercent)}%`);
-  const count = t(`${tokens(used)} tokens`, `${tokens(used)} 토큰`);
-  // While it works they would wait, and come when nobody thinks of them any more.
-  const disabled = !!status.now?.turn;
-  const items: (MenuItem | null)[] = [];
-  if (commands.has("compact")) items.push({ label: t("Shorten the conversation", "대화 줄이기"), hint: "/compact", disabled, onPick: () => send("/compact") });
-  if (commands.has("clear")) items.push({ label: t("Start over", "대화 비우기"), hint: "/clear", disabled, danger: true, onPick: () => send("/clear") });
-  if (!items.length) return <span class="num" title={count}>{words}</span>;
-  return <button type="button" class="num" aria-haspopup="menu" title={count} onClick={(e) => openMenu(e.currentTarget, [{ label: count, disabled: true, onPick: () => {} }, null, ...items])}>{words}</button>;
 }

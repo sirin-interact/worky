@@ -109,6 +109,11 @@ type Commander interface {
 	Commands(ctx context.Context) ([]protocol.AgentCommand, error)
 }
 
+// ContextReader is a source that knows what fills the context (CanContext).
+type ContextReader interface {
+	Context(ctx context.Context) (protocol.AgentContextResult, error)
+}
+
 // With Claude Code the user does the next two in the terminal.
 
 // ModeSetter is a source that can change the mode (CanSetMode).
