@@ -1,24 +1,25 @@
-package codex
+// Package tie starts programs that do not outlive the daemon, nor leave behind
+// what they have started themselves.
+package tie
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-// tie holds a server and all that it runs together, and ends them when this
+// Tie holds a program and all that it runs together, and ends them when this
 // process is gone, however that comes.
-type tie struct {
+type Tie struct {
 	cmd *exec.Cmd
 	job windows.Handle
 }
 
-// start starts a program that ends with this process. The job that the
+// Start starts a program that ends with this process. The job that the
 // processes are in ends with its last handle, and only this process has one.
-func start(cmd *exec.Cmd) (*tie, error) {
+func Start(cmd *exec.Cmd) (*Tie, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("make a job: %w", err)
@@ -33,7 +34,7 @@ func start(cmd *exec.Cmd) (*tie, error) {
 		_ = windows.CloseHandle(job)
 		return nil, err
 	}
-	t := &tie{cmd: cmd, job: job}
+	t := &Tie{cmd: cmd, job: job}
 	// What the program starts from here on is in the job as well.
 	process, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
 	if err == nil {
@@ -49,34 +50,11 @@ func start(cmd *exec.Cmd) (*tie, error) {
 	return t, nil
 }
 
-// wait returns once the program has ended.
-func (t *tie) wait() { _ = t.cmd.Wait() }
+// Wait returns once the program has ended, with what became of it.
+func (t *Tie) Wait() error { return t.cmd.Wait() }
 
-// cut ends the program and all that it runs. It is called once.
-func (t *tie) cut() {
+// Cut ends the program and all that it runs. It is called once.
+func (t *Tie) Cut() {
 	_ = windows.TerminateJobObject(t.job, 1)
 	_ = windows.CloseHandle(t.job)
-}
-
-// makePrivate makes a directory that only this user can get at. Codex wants
-// that of the place for its socket.
-func makePrivate(dir string) error {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		return err
-	}
-	descriptor, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;" + user.User.Sid.String() + ")")
-	if err != nil {
-		return err
-	}
-	path, err := windows.UTF16PtrFromString(dir)
-	if err != nil {
-		return err
-	}
-	attributes := windows.SecurityAttributes{SecurityDescriptor: descriptor}
-	attributes.Length = uint32(unsafe.Sizeof(attributes))
-	if err := windows.CreateDirectory(path, &attributes); err != nil {
-		return &os.PathError{Op: "mkdir", Path: dir, Err: err}
-	}
-	return nil
 }

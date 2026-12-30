@@ -39,8 +39,6 @@ type Source struct {
 
 	// typeMu is held while keys go to the terminal.
 	typeMu sync.Mutex
-	// readMu is held while Claude is asked what fills the context.
-	readMu sync.Mutex
 
 	mu     sync.Mutex
 	closed bool
@@ -56,6 +54,8 @@ type Source struct {
 	said    []*spoken
 	status  bool // a status line has told how full the context is
 	window  int64
+	sized   string // the model that has this window, without the size in its name
+	reading *reading
 	dir     string // of the output files
 	follow  map[string]*reader
 

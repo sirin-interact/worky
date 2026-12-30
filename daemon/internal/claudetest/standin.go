@@ -42,6 +42,11 @@ const (
 	// EnvPlain gives it a list of models from which none can be taken for one
 	// session.
 	EnvPlain = "WORKY_STANDIN_PLAIN"
+	// EnvContext is how long claude -p /context takes, such as "2s".
+	EnvContext = "WORKY_STANDIN_CONTEXT"
+	// AskedFile is written in Claude's directory by claude -p /context. It has a
+	// line with the model for each time.
+	AskedFile = "asked"
 	// ChosenFile is written in Claude's directory when a key has chosen
 	// something in a menu, which no test wants.
 	ChosenFile = "chosen"

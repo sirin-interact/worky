@@ -154,6 +154,9 @@ func (c *Source) hear(e event) {
 		if e.Model != "" {
 			c.changes(e.Model)
 		}
+		if e.Window.Size > 0 && e.Event != "StatusLine" {
+			c.sized = plain(c.a.Model())
+		}
 		if e.Effort.Level != "" {
 			c.a.Set(func(s *agentview.State) { s.Effort = e.Effort.Level })
 		}
@@ -165,7 +168,7 @@ func (c *Source) hear(e event) {
 	case "StatusLine":
 		if e.Percent != nil {
 			c.status = true
-			now := &protocol.AgentContext{Tokens: e.Tokens, UsedPercent: *e.Percent, Window: c.window}
+			now := &protocol.AgentContext{Tokens: e.Tokens, UsedPercent: *e.Percent}
 			c.a.Set(func(s *agentview.State) { s.Context = now })
 		}
 	case "UserPromptSubmit":

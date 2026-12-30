@@ -1,6 +1,8 @@
 package session
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,11 +10,16 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/sirin-interact/worky/daemon/internal/tie"
 )
 
-// Of the options a Claude was started with, these reach out to others that
-// must not find a second one there.
-var claudeTogether = []string{"--ide", "--remote-control"}
+// together tells the options that have a Claude reach out to others, which must
+// not find a second one there.
+func together(arg string) bool {
+	name, _, _ := strings.Cut(arg, "=")
+	return name == "--ide" || name == "--rc" || name == "--remote-control"
+}
 
 // Aside runs the Claude of the session a second time, unseen, with a copy of a
 // conversation, and returns what it prints as JSON for a command such as
@@ -63,7 +70,18 @@ func (s *Session) Aside(ctx context.Context, conversation, model, command string
 		key, _, _ := strings.Cut(entry, "=")
 		return key == envReport || key == envDaemon || key == envCursor || strings.HasPrefix(key, "WORKY_WORKER_")
 	}), "DISABLE_AUTOUPDATER=1")
-	return cmd.Output()
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	t, err := tie.Start(cmd)
+	if err != nil {
+		return nil, err
+	}
+	// Its MCP servers go with it, also when it is ended before it is through.
+	defer t.Cut()
+	if err := t.Wait(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		return nil, cmp.Or(ctx.Err(), err)
+	}
+	return out.Bytes(), nil
 }
 
 // asideArguments are those of such a Claude, from the ones the session has.
@@ -72,7 +90,7 @@ func asideArguments(args []string, conversation, model string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	args = slices.DeleteFunc(args, func(arg string) bool { return slices.Contains(claudeTogether, arg) })
+	args = slices.DeleteFunc(args, together)
 	settings, args, given := inlineSettings(args)
 	if given && settings == nil {
 		return nil, errors.New("its settings are in a file")
@@ -80,7 +98,7 @@ func asideArguments(args []string, conversation, model string) ([]string, error)
 	if settings == nil {
 		settings = make(map[string]any)
 	}
-	settings["disableAllHooks"] = true
+	settings["disableAllHooks"], settings["remoteControlAtStartup"] = true, false
 	inline, err := json.Marshal(settings)
 	if err != nil {
 		return nil, err

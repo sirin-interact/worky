@@ -20,22 +20,63 @@ const (
 	maxItems = 50
 )
 
+// reading is a second Claude that tells what fills the context. Whoever wants to
+// know that meanwhile waits for the same one.
+type reading struct {
+	conv, model string
+	done        chan struct{}
+	out         protocol.AgentContextResult
+	err         error
+}
+
 // Context has a second Claude say what fills the context, since the one in the
 // terminal would write it into the conversation. It asks no model.
-func (c *Source) Context(ctx context.Context) (out protocol.AgentContextResult, err error) {
-	c.readMu.Lock()
-	defer c.readMu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, contextLimit)
-	defer cancel()
-	defer context.AfterFunc(c.ctx, cancel)()
+func (c *Source) Context(ctx context.Context) (protocol.AgentContextResult, error) {
 	c.mu.Lock()
-	conv := c.conv
-	c.mu.Unlock()
-	raw, err := c.sess.Aside(ctx, conv, c.a.Model(), "/context")
-	if err != nil {
-		return out, err
+	r := c.reading
+	if model := c.fullModel(); c.closed {
+		c.mu.Unlock()
+		return protocol.AgentContextResult{}, context.Canceled
+	} else if r == nil || r.conv != c.conv || r.model != model {
+		r = &reading{conv: c.conv, model: model, done: make(chan struct{})}
+		c.reading = r
+		c.wg.Go(func() { c.measure(r) })
 	}
-	return readContext(raw)
+	c.mu.Unlock()
+	select {
+	case <-r.done:
+		return r.out, r.err
+	case <-ctx.Done():
+		return protocol.AgentContextResult{}, ctx.Err()
+	}
+}
+
+func (c *Source) measure(r *reading) {
+	defer close(r.done)
+	ctx, cancel := context.WithTimeout(c.ctx, contextLimit)
+	defer cancel()
+	var raw []byte
+	if raw, r.err = c.sess.Aside(ctx, r.conv, r.model, "/context"); r.err == nil {
+		r.out, r.err = readContext(raw)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.reading == r {
+		c.reading = nil
+	}
+}
+
+// fullModel returns the model with the size of its window, or "" when that is
+// not known and the options of the session say more. The caller holds c.mu.
+func (c *Source) fullModel() string {
+	model := c.a.Model()
+	switch {
+	case c.sized == "":
+		return ""
+	case model == c.sized && c.window >= 1_000_000: // it can also be larger without
+		return model + "[1m]"
+	}
+	return model
 }
 
 type contextItem struct {

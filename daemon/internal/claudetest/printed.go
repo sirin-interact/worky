@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // printed does what claude -p /context does with a conversation, and nothing
@@ -46,6 +47,13 @@ func printed(args []string) int {
 	files, _ := filepath.Glob(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "*", value("--resume")+".jsonl"))
 	if len(files) != 1 {
 		return fail("No conversation found with session ID: " + value("--resume"))
+	}
+	if f, err := os.OpenFile(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), AskedFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+		fmt.Fprintln(f, value("--model"))
+		_ = f.Close()
+	}
+	if d, err := time.ParseDuration(os.Getenv(EnvContext)); err == nil {
+		time.Sleep(d)
 	}
 	data, _ := os.ReadFile(files[0])
 	total := 0

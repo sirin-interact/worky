@@ -397,7 +397,7 @@ func (c *Source) setContext(tokens int64) {
 	if c.status {
 		return
 	}
-	now := &protocol.AgentContext{Tokens: tokens, Window: c.window}
+	now := &protocol.AgentContext{Tokens: tokens}
 	if c.window > 0 {
 		now.UsedPercent = float64(min(100, tokens*100/c.window))
 	}

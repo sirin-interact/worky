@@ -13,14 +13,14 @@ func TestAsideArguments(t *testing.T) {
 		model string
 		want  []string
 	}{
-		{nil, "", []string{"--settings", `{"disableAllHooks":true}`, "--resume", id}},
+		{nil, "", []string{"--settings", `{"disableAllHooks":true,"remoteControlAtStartup":false}`, "--resume", id}},
 		{
-			[]string{"--ide", "--model", "opus", "--mcp-config", "a.json", "--remote-control", "do this"}, "claude-sonnet-5-6",
-			[]string{"--settings", `{"disableAllHooks":true}`, "--resume", id, "--model", "opus", "--mcp-config", "a.json"},
+			[]string{"--ide", "--model", "opus", "--mcp-config", "a.json", "--remote-control=phone", "--rc", "do this"}, "claude-sonnet-5-6",
+			[]string{"--settings", `{"disableAllHooks":true,"remoteControlAtStartup":false}`, "--resume", id, "--model", "opus", "--mcp-config", "a.json"},
 		},
 		{
 			[]string{"--continue", "--settings", `{"model":"opus","disableAllHooks":false}`}, "",
-			[]string{"--settings", `{"disableAllHooks":true,"model":"opus"}`, "--resume", id},
+			[]string{"--settings", `{"disableAllHooks":true,"model":"opus","remoteControlAtStartup":false}`, "--resume", id},
 		},
 	} {
 		want := slices.Concat(test.want, end)

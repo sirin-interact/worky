@@ -60,7 +60,7 @@ var (
 	claudeAlone = []string{
 		"--allow-dangerously-skip-permissions", "--ax-screen-reader", "--bare", "--brief", "--chrome",
 		"--dangerously-skip-permissions", "--debug", "--disable-slash-commands", "--exclude-dynamic-system-prompt-sections",
-		"--forward-subagent-text", "--ide", "--no-chrome", "--prompt-suggestions", "--remote-control", "--restricted",
+		"--forward-subagent-text", "--ide", "--no-chrome", "--prompt-suggestions", "--rc", "--remote-control", "--restricted",
 		"--safe-mode", "--strict-mcp-config", "--verbose", "-d",
 	}
 	// Those that take one, and those that take any number.

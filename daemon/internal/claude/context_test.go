@@ -2,8 +2,14 @@ package claude_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 
+	"github.com/sirin-interact/worky/daemon/internal/claudetest"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
@@ -20,6 +26,9 @@ func TestContext(t *testing.T) {
 	got, perr := c.a.Context(context.Background())
 	if perr != nil {
 		t.Fatal(perr)
+	}
+	if asked := d.asked(); !slices.Equal(asked, []string{"claude-sonnet-5-6"}) {
+		t.Errorf("asked with %q", asked)
 	}
 	sum, kinds := int64(0), map[string]protocol.AgentContextPart{}
 	for _, part := range got.Parts {
@@ -45,6 +54,51 @@ func TestContext(t *testing.T) {
 	// The one in the terminal goes on as before.
 	c.send("and again")
 	c.idle()
+	// Now it is known that this one has a large window, which its name does not say.
+	if _, perr := c.a.Context(context.Background()); perr != nil {
+		t.Fatal(perr)
+	}
+	if asked := d.asked(); len(asked) != 2 || asked[1] != "claude-sonnet-5-6[1m]" {
+		t.Errorf("asked with %q", asked)
+	}
+}
+
+// asked returns the models that Claude was asked with what fills the context.
+func (d *daemon) asked() []string {
+	raw, _ := os.ReadFile(filepath.Join(d.home, claudetest.AskedFile))
+	return strings.Fields(string(raw))
+}
+
+// Who opens the panel again and again while Claude is slow does not wait longer
+// each time.
+func TestContextOnce(t *testing.T) {
+	d := start(t)
+	c := d.open(d.launch(map[string]string{claudetest.EnvContext: "1500ms"}))
+	c.send("hello")
+	c.idle()
+	gone, cancel := context.WithCancel(context.Background())
+	left := make(chan *protocol.Error, 1)
+	go func() {
+		_, perr := c.a.Context(gone)
+		left <- perr
+	}()
+	until(t, "Claude is asked", func() bool { return len(d.asked()) == 1 })
+	cancel()
+	if perr := <-left; perr == nil {
+		t.Error("who has left gets an answer")
+	}
+	var all sync.WaitGroup
+	for range 5 {
+		all.Go(func() {
+			if got, perr := c.a.Context(context.Background()); perr != nil || got.Tokens == 0 {
+				t.Errorf("%d tokens, %v", got.Tokens, perr)
+			}
+		})
+	}
+	all.Wait()
+	if asked := d.asked(); len(asked) != 1 {
+		t.Errorf("asked %d times", len(asked))
+	}
 }
 
 func TestContextOfNothing(t *testing.T) {
