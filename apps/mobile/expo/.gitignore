@@ -1,0 +1,9 @@
+/node_modules/
+/android/
+/ios/
+/.expo/
+/dist/
+/modules/worky/android/build/
+/targets/widget/generated.entitlements
+/targets/widget/WorkStatus.swift
+*.tsbuildinfo

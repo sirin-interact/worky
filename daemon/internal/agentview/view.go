@@ -65,6 +65,7 @@ type View struct {
 	// order. It is taken before Agent.mu.
 	sendMu sync.Mutex
 
+	answers bool // can accept asks for this session
 	started bool // the client knows ID
 	over    bool
 	timer   *time.Timer
@@ -487,7 +488,7 @@ func (v *View) Unfollow(id string) {
 func (v *View) Close() {
 	a := v.a
 	a.mu.Lock()
-	was := v.over
+	was, answering := v.over, v.answers
 	v.over = true
 	if v.timer != nil {
 		v.timer.Stop()
@@ -510,9 +511,33 @@ func (v *View) Close() {
 	}
 	a.mu.Unlock()
 	if !was {
+		if answering {
+			_ = a.handBack("", true)
+		}
 		a.sess.Shown(-1)
 	}
 	for _, stop := range stops {
 		stop()
 	}
+}
+
+// SubscribeAnswers holds asks for this session only, until the view closes.
+func (v *View) SubscribeAnswers() {
+	v.a.mu.Lock()
+	defer v.a.mu.Unlock()
+	if !v.over && v.agent == "" {
+		v.answers = true
+	}
+}
+
+// The caller holds a.mu.
+func (a *Agent) answering() bool {
+	if f := a.feeds[""]; f != nil {
+		for _, v := range f.views {
+			if v.answers && !v.over {
+				return true
+			}
+		}
+	}
+	return a.hub.answering()
 }

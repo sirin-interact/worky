@@ -112,7 +112,15 @@ func fits(ask protocol.AgentAsk, p protocol.AgentAnswerParams) *protocol.Error {
 
 // HandBack leaves an ask, or all with "", to the terminal.
 func (a *Agent) HandBack(id string) *protocol.Error {
+	return a.handBack(id, false)
+}
+
+func (a *Agent) handBack(id string, ifUnattended bool) *protocol.Error {
 	a.mu.Lock()
+	if ifUnattended && a.answering() {
+		a.mu.Unlock()
+		return nil
+	}
 	var back []string
 	found := id == ""
 	for i, ask := range a.asks {
@@ -149,6 +157,20 @@ func validID(id string) bool {
 	}) < 0
 }
 
+// matchesTarget is called under a.mu. Omitted fields retain the v1 behavior.
+func (a *Agent) matchesTarget(p protocol.AgentSendParams) bool {
+	if p.ExpectedConversation != nil && a.conversation != *p.ExpectedConversation {
+		return false
+	}
+	if p.ExpectedTurn == nil {
+		return true
+	}
+	if *p.ExpectedTurn == "" {
+		return a.turn == nil
+	}
+	return a.turn != nil && a.turn.id == *p.ExpectedTurn
+}
+
 // Send passes a message to the agent, or puts it in the queue until its turn
 // is over.
 func (a *Agent) Send(ctx context.Context, p protocol.AgentSendParams) (queued bool, perr *protocol.Error) {
@@ -180,6 +202,8 @@ func (a *Agent) Send(ctx context.Context, p protocol.AgentSendParams) (queued bo
 	sender, ok := src.(Sender)
 	working := a.turn != nil
 	switch {
+	case !a.matchesTarget(p):
+		perr = protocol.Errorf(protocol.ErrConflict, "the conversation or turn changed")
 	case !ok || !a.can(protocol.CanSend):
 		perr = refuse("sending messages")
 	case len(p.Files) > 0 && !a.can(protocol.CanSendFiles):
@@ -197,13 +221,22 @@ func (a *Agent) Send(ctx context.Context, p protocol.AgentSendParams) (queued bo
 	}
 	ctx, cancel := context.WithTimeout(ctx, sendLimit)
 	defer cancel()
-	if err := a.free(ctx, src, p.Clear); err != nil {
+	if err := a.free(ctx, src, p); err != nil {
 		return false, failure(err)
 	}
 
 	m := &Message{ID: p.ID, Text: p.Text, Files: p.Files, Now: p.Now && working}
 	a.mu.Lock()
-	if queued = working && !p.Now || !working && len(a.queue) > 0; queued {
+	// Checking a terminal draft can take long enough for the turn to change.
+	// Check after deduplication so a retry can still recover its receipt.
+	if !a.matchesTarget(p) {
+		a.mu.Unlock()
+		return false, protocol.Errorf(protocol.ErrConflict, "the conversation or turn changed")
+	}
+	if p.ExpectedConversation != nil {
+		m.conversation = *p.ExpectedConversation
+	}
+	if queued = working && !p.Now || !working && slices.ContainsFunc(a.queue, a.forConversation); queued {
 		a.queue = append(a.queue, m)
 		a.sent = remember(a.sent, done{p.ID, p.Text})
 		over := a.turn == nil // it ended just now
@@ -225,7 +258,7 @@ func (a *Agent) Send(ctx context.Context, p protocol.AgentSendParams) (queued bo
 }
 
 // free sees to it that no text in the terminal is in the way of a message.
-func (a *Agent) free(ctx context.Context, src Source, clear bool) error {
+func (a *Agent) free(ctx context.Context, src Source, p protocol.AgentSendParams) error {
 	a.mu.Lock()
 	draft := a.state.Draft
 	a.mu.Unlock()
@@ -236,7 +269,13 @@ func (a *Agent) free(ctx context.Context, src Source, clear bool) error {
 	if drafted, err := d.Drafted(ctx); err != nil || !drafted {
 		return err
 	}
-	if !clear {
+	if !p.Clear {
+		return ErrDraft
+	}
+	a.mu.Lock()
+	valid := a.matchesTarget(p)
+	a.mu.Unlock()
+	if !valid {
 		return ErrDraft
 	}
 	return d.Discard(ctx)
@@ -260,6 +299,12 @@ func (a *Agent) pump() {
 	}
 }
 
+// The caller holds a.mu. A different conversation can occupy the same
+// terminal while this message is waiting to be delivered.
+func (a *Agent) forConversation(m *Message) bool {
+	return m.conversation == "" || m.conversation == a.conversation
+}
+
 func (a *Agent) deliver() {
 	a.pumpMu.Lock()
 	defer a.pumpMu.Unlock()
@@ -270,11 +315,23 @@ func (a *Agent) deliver() {
 			a.mu.Unlock()
 			return
 		}
-		m, src := a.queue[0], a.src
+		i := slices.IndexFunc(a.queue, a.forConversation)
+		if i < 0 {
+			a.mu.Unlock()
+			return
+		}
+		m, src := a.queue[i], a.src
 		a.mu.Unlock()
 		ctx, cancel := context.WithTimeout(a.hub.ctx, sendLimit)
-		err := a.free(ctx, src, false)
+		err := a.free(ctx, src, protocol.AgentSendParams{})
 		if err == nil {
+			a.mu.Lock()
+			valid := i < len(a.queue) && a.queue[i] == m && a.forConversation(m) && a.turn == nil && !a.blocked()
+			a.mu.Unlock()
+			if !valid {
+				cancel()
+				return
+			}
 			err = sender.Send(ctx, *m)
 		}
 		cancel()
@@ -291,8 +348,8 @@ func (a *Agent) deliver() {
 			return
 		}
 		a.mu.Lock()
-		if len(a.queue) > 0 && a.queue[0] == m {
-			a.queue = slices.Delete(a.queue, 0, 1)
+		if len(a.queue) > i && a.queue[i] == m {
+			a.queue = slices.Delete(a.queue, i, i+1)
 		}
 		a.mu.Unlock()
 		a.changed()
@@ -304,7 +361,7 @@ func (a *Agent) TakeBack(id string) (out protocol.AgentTakeBackResult, perr *pro
 	a.pumpMu.Lock() // it may be on its way
 	defer a.pumpMu.Unlock()
 	a.mu.Lock()
-	i := slices.IndexFunc(a.queue, func(m *Message) bool { return m.ID == id })
+	i := slices.IndexFunc(a.queue, func(m *Message) bool { return m.ID == id && a.forConversation(m) })
 	if i < 0 {
 		_, sent := find(a.sent, id)
 		sent = sent || slices.ContainsFunc(a.fixed, func(m protocol.AgentMessage) bool { return m.ID == id })

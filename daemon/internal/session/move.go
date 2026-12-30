@@ -341,6 +341,10 @@ func (m *Manager) Move(p protocol.SessionMoveParams) (*Session, *protocol.Error)
 		return nil, perr
 	}
 	info := s.Info()
+	if (p.ExpectedAccount != nil && *p.ExpectedAccount != info.Account) ||
+		(p.ExpectedConversation != nil && *p.ExpectedConversation != id) {
+		return nil, protocolError(protocol.ErrConflict, "the conversation or account changed")
+	}
 	running := info.Status == protocol.StatusRunning
 	if running && info.Account == p.Account {
 		return s, nil
@@ -394,6 +398,10 @@ func (m *Manager) Move(p protocol.SessionMoveParams) (*Session, *protocol.Error)
 	// A report about another conversation can be the last thing it did. One
 	// that is not saved had no message.
 	s.mu.Lock()
+	if p.ExpectedConversation != nil && s.spec.conversation != id {
+		s.mu.Unlock()
+		return nil, protocolError(protocol.ErrConflict, "the conversation changed")
+	}
 	if now := s.spec.conversation; now != id && conversationIn(home, now) {
 		id = now
 	}

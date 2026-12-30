@@ -40,6 +40,7 @@ export function AddDevice({ hostId }: { hostId?: string }) {
   return <Frame title={t("Add device", "기기 추가")} header={false} width={500} line busy={busy}>
     <Line field={field} label={t("Link", "링크")} placeholder="worky://device/…" mono value={link} busy={busy} bad={!!problem} icon={<Icon name="link" size={15} color={read ? "var(--sky)" : "var(--dim)"} />}
       change={(text) => { setLink(text); setError(""); }} items={rows} />
+    {!hostId && !link && <footer><button type="button" class="btn quiet" disabled={busy} onClick={() => (dialog.value = { kind: "mobile" })}><Icon name="smartphone" />{t("Connect a phone with QR", "모바일 연결 · QR 코드")}</button></footer>}
   </Frame>;
 }
 
@@ -91,6 +92,7 @@ export function DeviceLink() {
           {(over || error) && <button type="button" class="btn s" onClick={make}><Icon name="link" size={14} />{t("New link", "새 링크 만들기")}</button>}
         </div>
       </div>
+      <footer><button type="button" class="btn quiet" onClick={() => (dialog.value = { kind: "mobile" })}><Icon name="smartphone" />{t("Show phone QR instead", "휴대폰용 QR 코드 보기")}</button></footer>
     </Frame>
   );
 }

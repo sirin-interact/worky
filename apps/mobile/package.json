@@ -1,0 +1,26 @@
+{
+  "name": "@worky/mobile",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "native:install": "npm --prefix expo ci",
+    "native:android": "npm --prefix expo run android",
+    "native:ios": "npm --prefix expo run ios",
+    "native:check": "npm --prefix expo run typecheck && npm --prefix expo test && npm --prefix expo run bundle",
+    "build": "npm --prefix expo run bundle",
+    "start": "node --experimental-strip-types server/host.mjs",
+    "test": "node --experimental-strip-types --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "qrcode": "1.5.4",
+    "selfsigned": "5.5.0"
+  },
+  "optionalDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.358",
+    "@google/gemini-cli": "0.74.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

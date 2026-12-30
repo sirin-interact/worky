@@ -10,6 +10,7 @@ import { AddProject } from "./AddProject.tsx";
 import { AddDevice, DeviceLink } from "./DeviceDialogs.tsx";
 import { Foot, Frame, hostName } from "./Form.tsx";
 import { FileMark } from "./Icons.tsx";
+import { MobileDialog } from "./MobileDialog.tsx";
 import { NewTask } from "./NewTask.tsx";
 import { AddEdit } from "./Questions.tsx";
 import { SignIn } from "./SignIn.tsx";
@@ -66,6 +67,7 @@ export function DialogLayer() {
   const d = dialog.value;
   if (!d) return null;
   switch (d.kind) {
+    case "mobile": return <MobileDialog />;
     case "save-changes": return <SaveChanges data={d} />;
     case "confirm": return <Confirm key={d.message} data={d} />;
     case "run-add": return <AddEdit hostId={d.hostId} runId={d.runId} />;

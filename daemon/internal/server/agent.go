@@ -220,6 +220,9 @@ func (c *conn) openAgent(hub *agentview.Hub, req protocol.Request) work {
 		}
 		if p.AgentID == "" {
 			out.Files = a.Files()
+			if p.Answers {
+				v.SubscribeAnswers()
+			}
 		}
 		c.agents.mu.Lock()
 		over := c.agents.over

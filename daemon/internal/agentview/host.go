@@ -25,6 +25,7 @@ func (a *Agent) Converse(id string) {
 	a.mu.Unlock()
 	a.StartOver("")
 	a.changed()
+	a.pump()
 }
 
 // Set changes what holds for the agent. The fields are replaced, not changed
@@ -194,7 +195,7 @@ func (a *Agent) Ask(ask protocol.AgentAsk) (held bool) {
 	}
 	// Under a.mu, so that an ask either sees the last client go or is there
 	// for it to be handed back.
-	ask.Here = ask.Here && (a.state.Shown || a.hub.answering())
+	ask.Here = ask.Here && (a.state.Shown || a.answering())
 	ask.At = cmp.Or(ask.At, Now())
 	a.asks = append(a.asks, &ask)
 	a.waits(ask.TaskID)

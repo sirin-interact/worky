@@ -1099,7 +1099,7 @@ stay, to tell whose it was.
 | `account.remove` | `{ accountId, force? }` | `{}` |
 | `account.setDefault` | `{ agent, accountId?, projectId? }` | `{}` |
 | `account.usage` | `{ accountId }` | `{ primary, secondary, at }` |
-| `session.move` | `{ sessionId, account, force? }` | `{ session }` |
+| `session.move` | `{ sessionId, account, force?, expectedAccount?, expectedConversation? }` | `{ session }` |
 
 - `account.list` answers with what is known. The agents are asked about the
   accounts they have not been asked about since the daemon started, or about all
@@ -1128,6 +1128,7 @@ stay, to tell whose it was.
   is not: it says so while it works in a session that was created with
   `claudeStatusLine`. What it said last can be old, so show `at`, and nothing for
   a window whose `resetsAt` has passed.
+- With `session.move.expectedAccount`, pass `expectedAccount` and `expectedConversation` to reject a move if its source changed.
 - `session.move` has a session go on with its conversation in another account.
   The daemon ends the Claude in it, the same way as `session.close` does, and
   starts one that resumes the conversation with the options of the one before.
@@ -1383,7 +1384,7 @@ proxy that `NO_PROXY` does not keep the daemon's address from.
 | Method | Params | Result |
 |---|---|---|
 | `agent.subscribe` | none | `{}` |
-| `agent.open` | `{ sessionId, agentId?, limit? }` | `{ view, status?, steps, tasks?, before?, files? }` |
+| `agent.open` | `{ sessionId, agentId?, limit?, answers? }` | `{ view, status?, steps, tasks?, before?, files? }` |
 | `agent.more` | `{ view, before, limit? }` | `{ steps, before? }` |
 | `agent.close` | `{ view }` | `{}` |
 | `agent.read` | `{ sessionId, ref }` | `{ text, next? }` |
@@ -1391,7 +1392,7 @@ proxy that `NO_PROXY` does not keep the daemon's address from.
 | `agent.unfollow` | `{ view, id }` | `{}` |
 | `agent.answer` | `{ sessionId, askId, choice?, text?, answers? }` | `{}` |
 | `agent.handBack` | `{ sessionId, askId? }` | `{}` |
-| `agent.send` | `{ sessionId, id, text, files?, now?, clear? }` | `{ queued }` |
+| `agent.send` | `{ sessionId, id, text, files?, now?, clear?, expectedTurn?, expectedConversation? }` | `{ queued }` |
 | `agent.takeBack` | `{ sessionId, id }` | `{ text, files }` |
 | `agent.interrupt` | `{ sessionId, turn }` | `{}` |
 | `agent.setMode` | `{ sessionId, mode }` | `{}` |
@@ -1411,6 +1412,9 @@ it does not know by its title, its texts and its `what`, and an ask as one that
 only the terminal can answer.
 
 ### Following a conversation
+
+With `agent.open.answers`, setting `answers` on a main view subscribes to asks for that session until the view closes.
+With `agent.send.expectedConversation`, the daemon checks the conversation before accepting a message.
 
 `agent.open` gives the last steps of a conversation, and `agent.changed` what
 becomes of them. Only the connection that asked receives it, never before the
@@ -1521,6 +1525,11 @@ Codex asks in both places at the same time, so there nothing is handed back and 
 stays.
 
 ### Messages
+
+When the daemon advertises `agent.send.expectedTurn`, a client can pass
+`expectedTurn` to reject a new message if the active turn changed. Pass an
+empty string to require an idle agent. Omit the field for the default behavior.
+Retries of accepted message IDs still return the previous result.
 
 `agent.send` sends a message as if it was typed in the terminal. The client makes
 the `id`, of 8 to 64 letters, digits, `-` and `_`. Sending a message again under the

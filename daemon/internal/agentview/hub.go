@@ -210,7 +210,7 @@ func (h *Hub) Subscribe() (leave func()) {
 		}
 		h.mu.Unlock()
 		for _, a := range agents {
-			_ = a.HandBack("")
+			_ = a.handBack("", true)
 		}
 	})
 }

@@ -26,6 +26,8 @@ try {
     $files = [ordered]@{
         'Worky.exe' = Join-Path $release 'worky.exe'
         'workyd.exe' = Join-Path $release 'workyd.exe'
+        'mobile/node.exe' = Join-Path $release 'mobile/node.exe'
+        'mobile/bridge.mjs' = Join-Path $release 'mobile/bridge.mjs'
         'LICENSE' = Join-Path $root 'LICENSE'
         'THIRD_PARTY_LICENSES.txt' = Join-Path $PSScriptRoot 'src-tauri/binaries/THIRD_PARTY_LICENSES.txt'
         '사용안내.txt' = Join-Path $PSScriptRoot 'WINDOWS.ko.txt'

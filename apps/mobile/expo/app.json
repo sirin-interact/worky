@@ -1,0 +1,69 @@
+{
+  "expo": {
+    "name": "Worky",
+    "slug": "worky-mobile",
+    "version": "0.3.0",
+    "icon": "./assets/icon.png",
+    "newArchEnabled": true,
+    "backgroundColor": "#15181c",
+    "splash": { "backgroundColor": "#15181c" },
+    "ios": {
+      "bundleIdentifier": "dev.sirin.worky.mobile",
+      "buildNumber": "3",
+      "entitlements": { "com.apple.security.application-groups": ["group.dev.sirin.worky.mobile"] },
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "로컬 네트워크에서 등록한 Worky PC에 연결합니다.",
+        "WorkyAppGroup": "group.dev.sirin.worky.mobile",
+        "NSSupportsLiveActivities": true,
+        "UIBackgroundModes": ["fetch"],
+        "BGTaskSchedulerPermittedIdentifiers": ["dev.sirin.worky.mobile.refresh"]
+      }
+    },
+    "android": {
+      "package": "dev.sirin.worky",
+      "versionCode": 3,
+      "allowBackup": false,
+      "softwareKeyboardLayoutMode": "resize",
+      "permissions": [
+        "POST_NOTIFICATIONS",
+        "POST_PROMOTED_NOTIFICATIONS",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_SPECIAL_USE"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "ios": { "deploymentTarget": "17.0" },
+          "android": {
+            "minSdkVersion": 28,
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36,
+            "buildToolsVersion": "36.0.0"
+          }
+        }
+      ],
+      [
+        "expo-camera",
+        { "cameraPermission": "Worky PC 연결용 QR 코드를 스캔합니다.", "recordAudioAndroid": false }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "대화에 첨부할 사진을 선택합니다.",
+          "cameraPermission": "Worky PC 연결용 QR 코드를 스캔합니다.",
+          "microphonePermission": "메시지를 음성으로 입력합니다."
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "메시지를 음성으로 입력합니다.",
+          "speechRecognitionPermission": "음성을 메시지 초안으로 변환합니다."
+        }
+      ],
+      "@bacons/apple-targets"
+    ]
+  }
+}

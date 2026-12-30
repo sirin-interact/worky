@@ -323,6 +323,9 @@ export interface AgentSendParams {
   now?: boolean;
   /** Throws away what is in the terminal and was not sent. */
   clear?: boolean;
+  /** With agent.send.expectedTurn, require this turn or an idle agent for "". */
+  expectedTurn?: string;
+  expectedConversation?: string;
 }
 
 /** What a message can start with to have the agent's program do something. */
@@ -339,7 +342,7 @@ export interface AgentCommand {
 
 export interface AgentMethods {
   "agent.subscribe": { params: Empty; result: Empty };
-  "agent.open": { params: { sessionId: string; agentId?: string; limit?: number }; result: AgentOpenResult };
+  "agent.open": { params: { sessionId: string; agentId?: string; limit?: number; answers?: boolean }; result: AgentOpenResult };
   "agent.more": { params: { view: number; before: string; limit?: number }; result: { steps: AgentStep[]; before?: string } };
   "agent.close": { params: { view: number }; result: Empty };
   "agent.read": { params: { sessionId: string; ref: string }; result: { text: string; next?: string } };

@@ -4,6 +4,7 @@
   "version": "0.2.2",
   "type": "module",
   "scripts": {
+    "mobile:bundle": "node ../mobile/desktop-build.mjs",
     "dev": "vite",
     "build": "tsc && vite build",
     "typecheck": "tsc --noEmit",

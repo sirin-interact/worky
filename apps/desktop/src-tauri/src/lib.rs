@@ -2,6 +2,7 @@
 mod desktop;
 #[cfg(windows)]
 mod minimised;
+mod mobile;
 #[cfg(windows)]
 mod update;
 use std::path::PathBuf;
@@ -64,8 +65,7 @@ fn ensure_daemon(dir: &std::path::Path, port: u16) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-async fn local_connection(app: tauri::AppHandle) -> Result<(String, String), String> {
+fn daemon_endpoint(app: &tauri::AppHandle) -> Result<(PathBuf, u16), String> {
     let dir = match std::env::var_os("WORKY_CONFIG_DIR") {
         Some(path) => PathBuf::from(path),
         None => app
@@ -79,6 +79,12 @@ async fn local_connection(app: tauri::AppHandle) -> Result<(String, String), Str
         .and_then(|v| v.parse::<u16>().ok())
         .filter(|port| *port != 0)
         .unwrap_or(7433);
+    Ok((dir, port))
+}
+
+#[tauri::command]
+async fn local_connection(app: tauri::AppHandle) -> Result<(String, String), String> {
+    let (dir, port) = daemon_endpoint(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(feature = "bundled-daemon")]
         ensure_daemon(&dir, port)?;
@@ -96,13 +102,19 @@ async fn local_connection(app: tauri::AppHandle) -> Result<(String, String), Str
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init());
+        .plugin(tauri_plugin_dialog::init())
+        .manage(mobile::Mobile::default())
+        .setup(|app| {
+            mobile::restore(app.handle());
+            Ok(())
+        });
     #[cfg(windows)]
     let app = app
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::Found::default());
     app.invoke_handler(tauri::generate_handler![
         local_connection,
+        mobile::mobile_command,
         desktop::choose_directory,
         desktop::forget_host_secret,
         #[cfg(windows)]

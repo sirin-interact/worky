@@ -1,0 +1,81 @@
+.phone-dialog {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 16px 16px;
+  gap: 16px;
+  font-size: 13px;
+}
+.phone-dialog > * {
+  flex-shrink: 0;
+}
+.phone-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.phone-note {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.phone-row .phone-note {
+  margin-top: 3px;
+}
+.phone-pair,
+.phone-dialog section {
+  display: grid;
+  gap: 10px;
+}
+.phone-pair {
+  justify-items: center;
+  padding: 16px 10px;
+  background: var(--side);
+  border-radius: 12px;
+  text-align: center;
+}
+.phone-pair img {
+  border-radius: 10px;
+}
+.phone-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.phone-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--sky);
+}
+.phone-switch {
+  background: var(--dim);
+  padding: 3px;
+  width: 38px;
+  border-radius: 20px;
+  flex-shrink: 0;
+}
+.phone-switch span {
+  display: block;
+  width: 16px;
+  height: 16px;
+  background: white;
+  border-radius: 50%;
+}
+.phone-switch[aria-checked="true"] {
+  background: var(--sky);
+}
+.phone-switch[aria-checked="true"] span {
+  margin-left: auto;
+}
+.phone-dialog details {
+  border-top: 1px solid var(--edge);
+  padding-top: 12px;
+}
+.phone-dialog summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+.phone-dialog details > * + * {
+  margin-top: 12px;
+}

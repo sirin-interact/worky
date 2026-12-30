@@ -166,6 +166,7 @@ export const now = signal(Date.now());
 export const notice = signal<{ text: string; failed: boolean; code?: string } | null>(null);
 
 export type Dialog =
+  | { kind: "mobile" }
   | { kind: "run-add"; hostId: string; runId: string }
   | { kind: "workspace"; project?: string }
   | { kind: "project"; mode?: "open" | "clone" }

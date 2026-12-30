@@ -293,6 +293,7 @@ function addMenu(event: MouseEvent) {
     { label: t("New task", "새 작업"), icon: <Icon name="git-branch-plus" size={15} />, hint: "Ctrl Shift N", disabled: !groups.value.length, onPick: () => (dialog.value = { kind: "workspace" }) },
     { label: t("Add project", "프로젝트 추가"), icon: <Icon name="folder-plus" size={15} />, hint: "Ctrl O", onPick: () => (dialog.value = { kind: "project" }) },
     { label: t("Connect a device", "기기 연결"), icon: <Icon name="monitor-smartphone" size={15} />, onPick: () => (dialog.value = { kind: "host" }) },
+    { label: t("Connect a phone", "모바일 연결"), icon: <Icon name="smartphone" size={15} />, onPick: () => (dialog.value = { kind: "mobile" }) },
     ...(host ? [{ label: t("Join a team", "팀 참여"), icon: <Icon name="users" size={15} />, onPick: () => (dialog.value = { kind: "team-join" as const, hostId: host.config.id }) }] : []),
   ]);
 }
@@ -361,6 +362,7 @@ export function Sidebar() {
       <div class="bar side-foot">
         {prefs.value.showUsage && <Usage key={host?.config.id} host={host} />}
         <div class="grow" />
+        <button type="button" class="ib" aria-label={t("Connect a phone", "모바일 연결")} title={t("Connect a phone", "모바일 연결")} onClick={() => (dialog.value = { kind: "mobile" })}><Icon name="smartphone" /></button>
         <button type="button" class="ib" aria-label={t("Settings", "설정")} title={t("Settings (Ctrl+,)", "설정 (Ctrl+,)")} onClick={() => openSettings()}><Icon name="settings" /></button>
       </div>
       <ResizeHandle label={t("Sidebar width", "사이드바 너비")} min={220} max={420} value={width} reset={284} change={(v) => (leftWidth.value = v)} />

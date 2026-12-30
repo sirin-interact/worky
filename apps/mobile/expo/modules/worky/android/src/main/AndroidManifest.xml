@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
+  <application android:networkSecurityConfig="@xml/network">
+    <receiver android:name="dev.sirin.worky.Summary" android:exported="false" android:label="Worky">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget"/>
+    </receiver>
+    <service android:name="dev.sirin.worky.Monitor" android:exported="false" android:foregroundServiceType="specialUse">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Monitor active PC tasks at the user's request until all tasks finish."/>
+    </service>
+  </application>
+</manifest>

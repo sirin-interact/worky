@@ -433,6 +433,31 @@ func TestShownAsks(t *testing.T) {
 	wantCode(t, "answering it", a.Answer(context.Background(), protocol.AgentAnswerParams{AskID: "q", Choice: "yes"}), "")
 }
 
+func TestSendExpectedTurn(t *testing.T) {
+	_, a, _, _ := start(t)
+	a.Converse("one")
+	first, idle := "t1", ""
+	p := protocol.AgentSendParams{ID: "message-1", Text: "hello", ExpectedTurn: &first}
+	send := func() *protocol.Error {
+		_, err := a.Send(context.Background(), p)
+		return err
+	}
+	wantCode(t, "turn ended", send(), protocol.ErrConflict)
+	a.Begin(first)
+	p.ExpectedTurn = &idle
+	wantCode(t, "no longer idle", send(), protocol.ErrConflict)
+	p.ExpectedTurn = &first
+	other := "other"
+	p.ExpectedConversation = &other
+	wantCode(t, "different conversation", send(), protocol.ErrConflict)
+	p.ExpectedConversation = nil
+	wantCode(t, "same turn", send(), "")
+	a.Begin("t2")
+	wantCode(t, "receipt on retry", send(), "")
+	p.ID = "message-2"
+	wantCode(t, "different turn", send(), protocol.ErrConflict)
+}
+
 // Messages wait while the source cannot send, and go on by themselves.
 func TestQueueWaitsForSource(t *testing.T) {
 	_, a, r, _ := start(t)
@@ -608,4 +633,37 @@ func TestTexts(t *testing.T) {
 	if all.String() != big {
 		t.Error("the parts are not the whole")
 	}
+}
+
+func TestViewSubscriptionEndsWithView(t *testing.T) {
+	h, a, _, _ := start(t)
+	a.Converse("one")
+	v, _, _ := open(t, a)
+	v.SubscribeAnswers()
+	h.Subscribe()()
+	if !a.Ask(protocol.AgentAsk{ID: "ask", Here: true, Kind: protocol.AskPermission}) {
+		t.Fatal("not subscribed")
+	}
+	v.Close()
+	if a.Asks()[0].Here {
+		t.Fatal("ask left without an answering client")
+	}
+}
+
+func TestQueuedMessageStaysWithConversation(t *testing.T) {
+	_, a, r, _ := start(t)
+	first := "one"
+	a.Converse(first)
+	a.Begin("t1")
+	if queued, err := a.Send(context.Background(), protocol.AgentSendParams{ID: "message-1", Text: "first", ExpectedConversation: &first}); err != nil || !queued {
+		t.Fatal(queued, err)
+	}
+	a.Converse("two")
+	a.End(false)
+	a.deliver()
+	if !r.get(func(r *remote) bool { return len(r.sent) == 0 }) {
+		t.Fatal("delivered to another conversation")
+	}
+	a.Converse(first)
+	until(t, "original conversation gets its message", func() bool { return r.get(func(r *remote) bool { return len(r.sent) == 1 }) })
 }

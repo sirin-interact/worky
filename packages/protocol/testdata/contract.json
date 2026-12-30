@@ -307,6 +307,7 @@
     "agent.open": {
       "params": {
         "agentId?": "string",
+        "answers?": "boolean",
         "limit?": "number",
         "sessionId": "string"
       },
@@ -659,6 +660,8 @@
     "agent.send": {
       "params": {
         "clear?": "boolean",
+        "expectedConversation?": "string",
+        "expectedTurn?": "string",
         "files?": [
           "string"
         ],
@@ -2094,6 +2097,8 @@
     "session.move": {
       "params": {
         "account": "string",
+        "expectedAccount?": "string",
+        "expectedConversation?": "string",
         "force?": "boolean",
         "sessionId": "string"
       },

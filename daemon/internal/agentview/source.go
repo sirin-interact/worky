@@ -69,10 +69,11 @@ type Sender interface {
 // Message is what a user sends. Now is set when the agent is to read it while
 // it works. Otherwise it does not work.
 type Message struct {
-	ID    string
-	Text  string
-	Files []string
-	Now   bool
+	conversation string // only for a submission bound to this conversation
+	ID           string
+	Text         string
+	Files        []string
+	Now          bool
 }
 
 // Discarder is a source that types into a terminal, where there can be a text

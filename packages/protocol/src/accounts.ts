@@ -50,5 +50,5 @@ export interface AccountMethods {
   "account.remove": { params: { accountId: string; force?: boolean }; result: Empty };
   "account.setDefault": { params: { agent: Agent; accountId?: string; projectId?: string }; result: Empty };
   "account.usage": { params: { accountId: string }; result: AccountUsage };
-  "session.move": { params: { sessionId: string; account: string; force?: boolean }; result: { session: Session } };
+  "session.move": { params: { sessionId: string; account: string; force?: boolean; expectedAccount?: string; expectedConversation?: string }; result: { session: Session } };
 }

@@ -111,7 +111,9 @@ type AccountSetDefaultParams struct {
 }
 
 type SessionMoveParams struct {
-	SessionID string `json:"sessionId"`
+	ExpectedConversation *string `json:"expectedConversation,omitempty"`
+	ExpectedAccount      *string `json:"expectedAccount,omitempty"`
+	SessionID            string  `json:"sessionId"`
 	// Account is the ID of the account to go on with.
 	Account string `json:"account"`
 	// Force moves a session that works, waits for an answer, or has text that

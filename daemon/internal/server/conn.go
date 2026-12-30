@@ -220,9 +220,11 @@ func (c *conn) handshake() bool {
 	result.Capabilities = append(result.Capabilities, protocol.FolderMethods...)
 	if c.srv.Accounts != nil {
 		result.Capabilities = append(result.Capabilities, protocol.AccountMethods...)
+		result.Capabilities = append(result.Capabilities, "session.move.expectedAccount")
 	}
 	if c.srv.Agents != nil {
 		result.Capabilities = append(result.Capabilities, protocol.AgentMethods...)
+		result.Capabilities = append(result.Capabilities, "agent.send.expectedTurn", "agent.send.expectedConversation", "agent.open.answers")
 	}
 	if c.srv.Teams != nil {
 		result.Capabilities = append(result.Capabilities, protocol.TeamMethods...)

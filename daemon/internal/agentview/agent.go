@@ -164,6 +164,9 @@ func (a *Agent) status() *protocol.AgentStatus {
 		s.Asks = append(s.Asks, *ask)
 	}
 	for _, m := range a.queue {
+		if !a.forConversation(m) {
+			continue
+		}
 		s.Queue = append(s.Queue, protocol.AgentMessage{ID: m.ID, Text: m.Text, Files: len(m.Files)})
 	}
 	if s.Modes == nil {
@@ -268,7 +271,7 @@ func (a *Agent) publish() {
 		p.state = protocol.StateWorking
 	case a.said:
 		p.state = protocol.StateDone
-		p.settled = a.state.Settled && len(a.queue)+len(a.fixed) == 0
+		p.settled = a.state.Settled && len(a.fixed) == 0 && !slices.ContainsFunc(a.queue, a.forConversation)
 	}
 	a.mu.Unlock()
 

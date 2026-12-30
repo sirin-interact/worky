@@ -383,6 +383,8 @@ type AgentOption struct {
 }
 
 type AgentOpenParams struct {
+	// Answers subscribes to asks only while this main view is open.
+	Answers   bool   `json:"answers,omitempty"`
 	SessionID string `json:"sessionId"`
 	// AgentID opens the conversation of a subagent, the ID of a TaskAgent.
 	AgentID string `json:"agentId,omitempty"`
@@ -513,6 +515,10 @@ type AgentSendParams struct {
 	Now bool `json:"now,omitempty"`
 	// Clear throws away what is in the terminal and was not sent.
 	Clear bool `json:"clear,omitempty"`
+	// ExpectedTurn binds a new submission to the turn the client saw. An
+	// explicitly empty value requires an idle agent.
+	ExpectedTurn         *string `json:"expectedTurn,omitempty"`
+	ExpectedConversation *string `json:"expectedConversation,omitempty"`
 }
 
 type AgentSendResult struct {

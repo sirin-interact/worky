@@ -1,0 +1,46 @@
+{
+  "name": "worky-native",
+  "version": "0.3.0",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "postinstall": "node prepare.cjs",
+    "preprebuild": "node prepare.cjs",
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "prebuild": "expo prebuild --no-install",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test test/*.test.mjs",
+    "bundle": "expo export --platform all"
+  },
+  "dependencies": {
+    "@bacons/apple-targets": "^4.0.0",
+    "@expo/prebuild-config": "^54.0.9",
+    "@expo/vector-icons": "^15.0.3",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@xterm/headless": "6.0.0",
+    "base64-js": "^1.5.1",
+    "expo": "~54.0.38",
+    "expo-build-properties": "~1.0.10",
+    "expo-camera": "~17.0.10",
+    "expo-clipboard": "~8.0.8",
+    "expo-crypto": "~15.0.9",
+    "expo-font": "~14.0.11",
+    "expo-image-manipulator": "~14.0.8",
+    "expo-image-picker": "~17.0.10",
+    "expo-speech-recognition": "^3.0.0",
+    "highlight.js": "^11.13.0",
+    "markdown-it": "^14.5.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "react-native-safe-area-context": "~5.6.0"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
+    "@types/react": "~19.1.10",
+    "prettier": "^3.6.2",
+    "react-test-renderer": "^19.1.0",
+    "typescript": "~5.9.2"
+  }
+}
