@@ -107,10 +107,10 @@ discussing it first.
 - Never change PTY output. It goes from the PTY to the wire as the same bytes.
   The daemon reads it to track terminal modes, but it does not convert it to a
   string, rewrite it or emulate a terminal. There is one exception: in a session
-  with the agent view, and only while it sends a message there or stops a turn,
-  it works out what the terminal shows, to see that the keys go into the agent's
-  input and answer no question. That screen is thrown away afterwards, and the
-  app still gets the same bytes.
+  with the agent view, and only while it sends a message there, stops a turn or
+  changes the mode or the model for the user, it works out what the terminal
+  shows, to see that the keys go into the agent's input and answer no question.
+  That screen is thrown away afterwards, and the app still gets the same bytes.
 - Record resize events in the same ordered stream as output.
 - The port of the protocol is on loopback, unless `-addr` says otherwise, and
   takes nobody without the token. Other machines have a port of their own, on
