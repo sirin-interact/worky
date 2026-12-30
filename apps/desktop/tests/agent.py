@@ -639,6 +639,7 @@ class Tour:
     def files(self):
         page, t = self.page, self.t
         # A picture from the clipboard goes to the agent's device first.
+        self.line.focus()
         page.evaluate("""() => {
           const data = new DataTransfer();
           data.items.add(new File([new Uint8Array(700000)], "screen shot.png", { type: "image/png" }));
