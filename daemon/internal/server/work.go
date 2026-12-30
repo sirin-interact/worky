@@ -117,6 +117,9 @@ func (c *conn) background(req protocol.Request) work {
 	if work := c.folderWork(req); work != nil {
 		return work
 	}
+	if work := c.agentWork(req); work != nil {
+		return work
+	}
 
 	switch req.Method {
 	case protocol.MethodDaemonStop:

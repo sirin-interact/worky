@@ -24,7 +24,10 @@ import (
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/account"
+	"github.com/sirin-interact/worky/daemon/internal/agentview"
 	"github.com/sirin-interact/worky/daemon/internal/auth"
+	"github.com/sirin-interact/worky/daemon/internal/claude"
+	"github.com/sirin-interact/worky/daemon/internal/codex"
 	"github.com/sirin-interact/worky/daemon/internal/device"
 	"github.com/sirin-interact/worky/daemon/internal/folders"
 	"github.com/sirin-interact/worky/daemon/internal/lockfile"
@@ -372,6 +375,9 @@ func run(ctx context.Context, o *options) error {
 		return fmt.Errorf("load projects: %w", err)
 	}
 	defer projects.Close()
+	// They end after the terminals that show them.
+	codexes := codex.NewServers(filepath.Join(dir, "codex"))
+	defer codexes.Close()
 	sessions, err := session.Open(filepath.Join(dir, "sessions.json"), termlog.Options{})
 	if err != nil {
 		return fmt.Errorf("load sessions: %w", err)
@@ -381,7 +387,13 @@ func run(ctx context.Context, o *options) error {
 	sessions.SetHold(outputHold)
 	if executable, err := os.Executable(); err == nil {
 		sessions.SetReporting("http://"+localAddr(ln.Addr())+"/v1/report/", executable)
+		sessions.SetHooks("http://"+localAddr(ln.Addr())+"/v1/hook", claude.Works)
+		go claude.Prepare()
 	}
+	sessions.SetCodex(codexes.Start)
+	// The agents that the app can show, each by its own source.
+	agents := agentview.New(sessions, filepath.Join(dir, "sent"), claude.New, codexes.New)
+	defer agents.Close()
 	accounts, err := account.Open(account.Options{
 		File: filepath.Join(dir, "accounts.json"), Dir: filepath.Join(dir, "accounts"), Projects: projects,
 	})
@@ -435,6 +447,7 @@ func run(ctx context.Context, o *options) error {
 			Accounts:       accounts,
 			Teams:          teams,
 			Devices:        devices,
+			Agents:         agents,
 			Token:          token,
 			Version:        version,
 			Sessions:       sessions,
@@ -476,6 +489,7 @@ func run(ctx context.Context, o *options) error {
 	}
 	slog.Info("workyd is stopping")
 	runs.Stop()
+	agents.Close() // which ends the calls of hooks that wait for an answer
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelShutdown()
 	if err := srv.Shutdown(shutdownCtx); err != nil {

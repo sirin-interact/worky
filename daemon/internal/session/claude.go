@@ -107,14 +107,15 @@ func inlineSettings(args []string) (settings map[string]any, rest []string, give
 // would garble, and Worky's status line when that is wanted. It never modifies
 // the user's Claude configuration. The session keeps the command as it was
 // given, so a restart gets a fresh file. config is the directory Claude is told
-// to use, or "", and hook the command that hears what becomes of its
-// conversations, or "".
-func claudeArguments(program string, args []string, cwd, config string, statusLine bool, hook string) ([]string, func(), error) {
+// to use, or "", and hooks have it tell what goes on in it. They are cleared
+// when the program does not get them.
+func claudeArguments(program string, args []string, cwd, config string, statusLine bool, hooks *claudeHooks) ([]string, func(), error) {
 	keep := func() {}
 	if !isClaude(program) {
 		if statusLine {
 			return nil, nil, errors.New("Claude status line requires the Claude executable")
 		}
+		*hooks = claudeHooks{}
 		return args, keep, nil
 	}
 	settings, rest, given := inlineSettings(args)
@@ -122,6 +123,7 @@ func claudeArguments(program string, args []string, cwd, config string, statusLi
 		if statusLine {
 			return nil, nil, errors.New("Claude settings already supplied")
 		}
+		*hooks = claudeHooks{}
 		return args, keep, nil
 	}
 	line, own := settings["statusLine"].(map[string]any)
@@ -132,9 +134,9 @@ func claudeArguments(program string, args []string, cwd, config string, statusLi
 	if len(args) > 0 && isWord(args[0]) {
 		// It is a command such as auth, and some of them do not start with
 		// settings. A prompt of one word goes without the hooks as well.
-		hook = ""
+		*hooks = claudeHooks{}
 	}
-	if settings == nil && !statusLine && hook == "" {
+	if settings == nil && !statusLine && hooks.command == "" {
 		return args, keep, nil
 	}
 	if settings == nil {
@@ -147,8 +149,8 @@ func claudeArguments(program string, args []string, cwd, config string, statusLi
 		}
 		settings["statusLine"] = addUsage(line, claudeStatusLine(self))
 	}
-	if hook != "" {
-		addHooks(settings, hook)
+	if hooks.command != "" {
+		addHooks(settings, *hooks)
 	}
 	f, err := os.CreateTemp("", "worky-claude-*.json")
 	if err != nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/sirin-interact/worky/daemon/internal/account"
+	"github.com/sirin-interact/worky/daemon/internal/agentview"
 	"github.com/sirin-interact/worky/daemon/internal/device"
 	"github.com/sirin-interact/worky/daemon/internal/peer"
 	"github.com/sirin-interact/worky/daemon/internal/project"
@@ -110,7 +111,9 @@ func testOptions(t *testing.T, logOptions termlog.Options) Options {
 		t.Fatal(err)
 	}
 	t.Cleanup(devices.Close)
-	return Options{Token: testToken, Version: "test", Sessions: sessions, Projects: projects, Accounts: accounts, Teams: teams, Devices: devices, Watcher: watcher}
+	agents := agentview.New(sessions, "")
+	t.Cleanup(agents.Close)
+	return Options{Token: testToken, Version: "test", Sessions: sessions, Projects: projects, Accounts: accounts, Teams: teams, Devices: devices, Agents: agents, Watcher: watcher}
 }
 
 func dial(t *testing.T, d *testDaemon, origin string) (*websocket.Conn, error) {

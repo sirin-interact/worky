@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +34,32 @@ func newer(before, now *limit) *limit {
 	return now
 }
 
+// tellStatus tells the daemon what the status line says of the conversation,
+// when Claude runs in a session. The limits matter more, so nothing waits for
+// this long.
+func tellStatus(data []byte) {
+	base, key, ok := strings.Cut(os.Getenv("WORKY_REPORT"), "/v1/report/")
+	var status map[string]json.RawMessage
+	if !ok || key == "" || json.Unmarshal(data, &status) != nil {
+		return
+	}
+	body, err := json.Marshal(map[string]any{
+		"hook_event_name": "StatusLine", "context_window": status["context_window"], "model": status["model"], "effort": status["effort"],
+	})
+	if err != nil {
+		return
+	}
+	req, err := http.NewRequest(http.MethodPost, base+"/v1/hook", bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{}}
+	if resp, err := client.Do(req); err == nil {
+		resp.Body.Close()
+	}
+}
+
 func same(a, b *limit) bool {
 	if a == nil || b == nil || a.Used == nil || b.Used == nil {
 		return a == b
@@ -51,6 +79,7 @@ func importUsage(args []string, home, id string, in io.Reader, out io.Writer) er
 	if err != nil || len(data) > maxInput || json.Unmarshal(data, &input) != nil {
 		return errors.New("invalid status-line JSON")
 	}
+	tellStatus(data)
 	input.Updated = time.Now().UnixMilli()
 	var labels []string
 	for i, item := range []*limit{input.Limits.Five, input.Limits.Week} {

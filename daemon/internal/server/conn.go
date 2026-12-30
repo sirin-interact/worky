@@ -47,6 +47,7 @@ type outgoing struct {
 // conn is one client connection.
 type conn struct {
 	uploads files.Uploads
+	agents  agentConn // see agent.go
 	srv     *server
 	ws      *websocket.Conn
 	ctx     context.Context
@@ -146,6 +147,7 @@ func (c *conn) serve() {
 	}
 	defer c.detachAll()
 	defer c.unwatchAll()
+	defer c.closeAgents()
 
 	go c.writeLoop()
 	go c.pingLoop()
@@ -218,6 +220,9 @@ func (c *conn) handshake() bool {
 	result.Capabilities = append(result.Capabilities, protocol.FolderMethods...)
 	if c.srv.Accounts != nil {
 		result.Capabilities = append(result.Capabilities, protocol.AccountMethods...)
+	}
+	if c.srv.Agents != nil {
+		result.Capabilities = append(result.Capabilities, protocol.AgentMethods...)
 	}
 	if c.srv.Teams != nil {
 		result.Capabilities = append(result.Capabilities, protocol.TeamMethods...)
