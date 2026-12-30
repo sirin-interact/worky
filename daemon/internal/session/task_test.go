@@ -28,6 +28,24 @@ func TestTaskTakesTheAgentsOptions(t *testing.T) {
 	}
 }
 
+func TestAsked(t *testing.T) {
+	for _, prompt := range []string{"Fix it", "고쳐줘\n\n요청\n둘째 줄", "a\n\nRequest\nb"} {
+		if got := Asked(taskGuide(prompt) + prompt); got != prompt {
+			t.Errorf("%q became %q", prompt, got)
+		}
+		if got := Asked(prompt); got != prompt {
+			t.Errorf("without a guide %q became %q", prompt, got)
+		}
+	}
+	// Worded in another way, as by an earlier version, and one that is cut off.
+	if got := Asked("요청 범위만 직접 처리하세요. 짧게 하세요.\n\n요청\n분석해봐"); got != "분석해봐" {
+		t.Errorf("an earlier guide leaves %q", got)
+	}
+	if cut := "Do only what is asked, yourself. Keep"; Asked(cut) != cut {
+		t.Errorf("a guide without a request leaves %q", Asked(cut))
+	}
+}
+
 func TestTaskGuideSpeaksTheLanguageOfTheRequest(t *testing.T) {
 	for prompt, start := range map[string]string{
 		"Check the failing test":         "Do only what is asked",

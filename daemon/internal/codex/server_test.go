@@ -274,3 +274,14 @@ func TestTask(t *testing.T) {
 	c := d.open(d.launch(nil, "say hello to me"))
 	c.says("You said:\nsay hello to me")
 }
+
+// The guide that Worky puts in front of a request is for the agent alone.
+func TestGuide(t *testing.T) {
+	d := start(t)
+	c := d.open(d.launch(nil, "Do only what is asked, yourself. Be brief.\n\nRequest\nsay hello to me"))
+	c.says("say hello to me")
+	step, ok := c.find(func(s protocol.AgentStep) bool { return s.Kind == protocol.StepPrompt })
+	if !ok || step.Text == nil || step.Text.Text != "say hello to me" {
+		t.Errorf("the view has %s", show(step))
+	}
+}

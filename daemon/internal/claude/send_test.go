@@ -86,6 +86,26 @@ func TestQueue(t *testing.T) {
 	c.again()
 }
 
+// The guide that Worky puts in front of a request is for Claude alone, whether
+// the request begins a turn or waits for one.
+func TestGuide(t *testing.T) {
+	const guide = "요청 범위만 직접 처리하세요. 짧게 하세요.\n\n요청\n"
+	d := start(t)
+	c := d.open(d.launch(nil))
+	c.send(guide + "slow 40")
+	c.working()
+	if _, perr := c.trySend(protocol.AgentSendParams{Text: guide + "둘째", Now: true}); perr != nil {
+		t.Fatal(perr)
+	}
+	c.wait("both are there", func(_ *protocol.AgentStatus, steps []protocol.AgentStep, _ []protocol.AgentTask) bool {
+		lines := brief(steps)
+		return slices.Contains(lines, "prompt done slow 40") && slices.Contains(lines, "prompt done 둘째")
+	})
+	c.idle()
+	c.queued()
+	c.again()
+}
+
 // Claude Code tells of the text that it was writing after it has told that it was
 // stopped, which is no new turn.
 func TestStopWriting(t *testing.T) {

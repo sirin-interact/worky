@@ -110,6 +110,21 @@ func taskGuide(prompt string) string {
 	return taskGuideEnglish
 }
 
+// Asked returns what the user said without the guide in front of it, which the
+// agent keeps as part of the first message. The guide has been worded in other
+// ways before, always with the same first sentence and the same end.
+func Asked(text string) string {
+	for _, guide := range []string{taskGuideEnglish, taskGuideKorean} {
+		first, _, _ := strings.Cut(guide, ". ")
+		if rest, ok := strings.CutPrefix(text, first+". "); ok {
+			if _, asked, ok := strings.Cut(rest, guide[strings.LastIndex(guide, "\n\n"):]); ok {
+				return asked
+			}
+		}
+	}
+	return text
+}
+
 // A task is appended to a normal interactive launch. Recognize only the
 // argument pairs emitted by the built-in pickers. In particular a shell, a
 // custom command, a positional prompt or a permission override is never inferred.

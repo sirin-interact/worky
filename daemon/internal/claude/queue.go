@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
+	"github.com/sirin-interact/worky/daemon/internal/session"
 )
 
 // Claude keeps messages itself: what was sent to be read at its next step, and
@@ -53,6 +54,7 @@ func (c *Source) waits(id, text string) {
 	text = strings.TrimSpace(text)
 	id = cmp.Or(id, c.sent[text])
 	delete(c.sent, text)
+	text = session.Asked(text) // as the conversation is read
 	for _, m := range c.queue {
 		if m.queued && !m.prompt && !m.note && same(m.text, text) {
 			m.prompt, m.id = true, cmp.Or(id, m.id)
@@ -68,7 +70,7 @@ func (c *Source) waits(id, text string) {
 func (c *Source) beginsWith(text string) {
 	// With anything else that waited it would have begun before.
 	c.unwait(func(m *waiting) bool { return !m.begun })
-	m := &waiting{text: strings.TrimSpace(text), prompt: true, begun: true}
+	m := &waiting{text: session.Asked(strings.TrimSpace(text)), prompt: true, begun: true}
 	c.wait(m)
 	c.later(missedLimit, func() {
 		c.mu.Lock()
@@ -116,8 +118,9 @@ func (c *Source) handsOn() bool {
 
 // queued follows what the conversation says of the queue.
 func (c *Source) queued(r *record) {
-	text, _ := texts(r.Content)
-	text = strings.TrimSpace(text)
+	sent, _ := texts(r.Content)
+	sent = strings.TrimSpace(sent)
+	text := session.Asked(sent)
 	switch r.Operation {
 	case "enqueue":
 		if n := asNote(text); n != nil {
@@ -134,8 +137,8 @@ func (c *Source) queued(r *record) {
 			c.queue[i].queued = true
 			break
 		}
-		c.wait(&waiting{id: c.sent[text], text: text, queued: true})
-		delete(c.sent, text)
+		c.wait(&waiting{id: c.sent[sent], text: text, queued: true})
+		delete(c.sent, sent)
 	case "dequeue":
 		at, _ := time.Parse(time.RFC3339, r.Time)
 		// The first that the conversation has as queued, or what was queued

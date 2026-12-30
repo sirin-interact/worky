@@ -10,6 +10,7 @@ import (
 
 	"github.com/sirin-interact/worky/daemon/internal/agentview"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
+	"github.com/sirin-interact/worky/daemon/internal/session"
 )
 
 // record is a line of a conversation of Claude Code, as of 2.1.354. The format
@@ -413,7 +414,7 @@ func (r *record) prompt(text string, images int, step func(protocol.AgentStepKin
 	return []item{{step: s}}
 }
 
-// said returns a prompt without what Claude Code has put around it.
+// said returns a prompt without what Claude Code and Worky have put around it.
 func said(text string) string {
 	if strings.Contains(text, "<system-reminder>") {
 		text = reminder.ReplaceAllString(text, "")
@@ -421,7 +422,7 @@ func said(text string) string {
 	if strings.Contains(text, "pasted_content") {
 		text = pasted.ReplaceAllString(text, "\n")
 	}
-	return strings.TrimSpace(text)
+	return session.Asked(strings.TrimSpace(text))
 }
 
 // result returns what ends a call.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/sirin-interact/worky/daemon/internal/agentview"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
+	"github.com/sirin-interact/worky/daemon/internal/session"
 )
 
 // item is what is used of the parts that a conversation of Codex has. Which
@@ -115,8 +116,8 @@ const (
 func (it *item) text(part string, in agentview.Folder) string {
 	switch it.Type + " " + part {
 	case "userMessage " + partText:
-		texts, _ := it.said()
-		return texts
+		text, _ := it.said()
+		return session.Asked(text)
 	case "agentMessage " + partText, "plan " + partInput:
 		return it.Text
 	case "agentMessage " + partInput:
