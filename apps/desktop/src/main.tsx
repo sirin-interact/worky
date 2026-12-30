@@ -6,6 +6,7 @@ import "./styles/windows.css";
 import "./styles/settings.css";
 import "./styles/team.css";
 import "./styles/devices.css";
+import "./styles/agent.css";
 
 import { effect } from "@preact/signals";
 import { render } from "preact";
@@ -128,7 +129,7 @@ window.addEventListener("auxclick", keepWindow);
 // being edited.
 window.addEventListener("contextmenu", (event) => {
   const target = event.target as HTMLElement;
-  if (!target.closest("input, textarea, .cm-content, .xterm, .md-body, .diff, .viewer")) event.preventDefault();
+  if (!target.closest("input, textarea, .cm-content, .xterm, .md-body, .diff, .viewer, .cli-flow, .cli-pick")) event.preventDefault();
 });
 
 effect(() => {

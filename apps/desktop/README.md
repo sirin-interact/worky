@@ -95,8 +95,8 @@ and shells still open as terminals.
 If a worker asks through Worky, **Your decisions** above the tasks leads to the
 task it works in, where the question is answered at the bottom. With several,
 it lists them first. A worker may have to regain an execution slot after you
-answer. Approving a verified commit is a separate action. Prompts from
-the CLI itself stay in its terminal.
+answer. Approving a verified commit is a separate action. What
+the CLI itself asks is answered in its own tab.
 
 For independent edits, start with `In parallel` or `병렬로 처리해줘` and list
 two to four edits with exact repository-relative paths on separate lines.
@@ -121,7 +121,8 @@ project and a CLI already configured to edit and commit in its worktree.
 Worky does not raise its permissions. No commit, edits outside the
 specified path or a failing check stop that result from being integrated.
 **Parallel tasks** above the task list has verification details and the
-integration branch. Its menu, which the tasks of the workers have as well,
+integration branch. The workers stand under the task they were started from.
+The menu of the run, which each of them has as well,
 retries and stops them. Before the merge starts, **Add an edit** there
 takes one more file and edit instruction with the same launcher settings,
 up to four edits in total. It uses the original base and includes the new
@@ -140,6 +141,31 @@ update was never confirmed. Worky verifies the resulting files separately.
 Your starting branch stays where it was. Review and
 merge the result yourself. **Release worktrees** removes reservations and
 keeps the branches, files and history.
+
+### What an agent does
+
+Where the daemon can read what an agent writes down, its tab shows the
+conversation and not the terminal: what was said, each tool with its input and
+output, changed files, and what it is doing now. That goes for Claude Code from
+2.1.340 on and Codex from 0.180.0 on. Others show their terminal, and so does
+everything with an older daemon. Nothing about the agent changes. It runs
+in its terminal as before, and the second button at the top right goes there and
+back. The first one opens every line, with times.
+
+Enter sends. While the agent works, a message waits until its turn is over and
+can be taken back until then. `/` lists the commands. Pictures and files are
+pasted or dropped, up to 8 MB each. The line under the input shows the mode,
+how full the context is and the model. The mode and the model are changed in the
+terminal. Its buttons list the subagents and the commands in the background.
+Subagents also stand under their task on the left, and lead to what each does.
+
+A question or a request for leave takes the place of the input. Keys are not
+taken for an answer in the first half second, or longer while you were typing,
+and what you typed is still there afterwards. What only the terminal can answer
+says so and leads there.
+
+Only the lines near the screen are drawn, and of a long conversation only a part
+is kept. The rest is read again when you scroll there.
 
 ### Other devices
 
@@ -163,7 +189,9 @@ or when they are removed.
 | Shortcut | Action |
 | --- | --- |
 | Ctrl+Shift+N | New task |
-| Ctrl+O | Add project |
+| Ctrl+O | Add project. In a conversation, open every line |
+| Ctrl+Enter | In a conversation, have the agent read the message right away |
+| Esc | In a conversation, stop the agent |
 | Ctrl+K | Find a task |
 | Ctrl+Shift+J | Next task that needs input |
 | Ctrl+T / Ctrl+W | New tab, close tab |
@@ -272,6 +300,9 @@ and two windows. It kills the host, brings it back and then has the other one
 take over. `python apps/desktop/tests/device.py` connects two daemons with a link
 and works in a terminal over it. `python apps/desktop/tests/windows.py` goes
 through the windows with the keyboard alone, in both languages and all themes.
+`python apps/desktop/tests/agent.py` goes through a conversation with the
+daemon's stand-ins for Claude Code and Codex. Names of its parts, such as
+`asks queue`, run only these.
 
 ## Usage data
 

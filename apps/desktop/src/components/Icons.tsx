@@ -38,9 +38,9 @@ export function AgentMark({ kind, size = 16 }: { kind: Pick<AgentKind, "id">; si
 }
 
 /** What a task or a session is doing. Each state has a shape of its own. */
-export function StateMark({ status, size = 13 }: { status: Status | "off"; size?: number }) {
+export function StateMark({ status, size = 13 }: { status: Status | "off" | "none"; size?: number }) {
   if (status === "idle") return null;
-  const label = status === "off" ? t("Disconnected", "연결 끊김") : STATUS_LABEL[status]();
+  const label = status === "off" ? t("Disconnected", "연결 끊김") : status === "none" ? t("Not running", "실행 전") : STATUS_LABEL[status]();
   return (
     <svg class="mark" width={size} height={size} viewBox="0 0 16 16" fill="none" role="img" aria-label={label}>
       <title>{label}</title>
@@ -50,7 +50,7 @@ export function StateMark({ status, size = 13 }: { status: Status | "off"; size?
         <path class="turn" d="M8 2.8a5.2 5.2 0 0 1 5.2 5.2" stroke="var(--run)" stroke-width="2" stroke-linecap="round" />
       </>}
       {status === "done" && <path d="m3.2 8.4 3.2 3.2 6.4-7" stroke="var(--done)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />}
-      {status === "off" && <circle cx="8" cy="8" r="4.6" stroke="var(--dim)" stroke-width="1.6" />}
+      {(status === "off" || status === "none") && <circle cx="8" cy="8" r="4.6" stroke="var(--dim)" stroke-width="1.6" />}
     </svg>
   );
 }

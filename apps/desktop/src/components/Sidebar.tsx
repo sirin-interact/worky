@@ -5,12 +5,14 @@ import type { Team } from "@worky/protocol";
 import { useEffect } from "preact/hooks";
 
 import { agentOf, modelName, type Status } from "../lib/agents.ts";
+import { showAgent } from "../lib/agentView.ts";
 import { RequestError } from "../lib/daemon.ts";
-import { josa, t } from "../lib/i18n.ts";
+import { familyOf, openFamilies, openFamily, workerTasks, type Family } from "../lib/family.ts";
+import { josa, many, t } from "../lib/i18n.ts";
 import { dirtyUnder, forgetProject } from "../lib/operations.ts";
 import { knownModels } from "../lib/options.ts";
 import { openSettings, prefs } from "../lib/preferences.ts";
-import { stepOf } from "../lib/questions.ts";
+import { stepName, stepOf } from "../lib/questions.ts";
 import {
   ask, clientOf, closedProjects, connectionDetail, counts, current, dialog, filter, groups, hosts, modelOf, now, query, titleOf,
   reconnectHost, report, select, startSession, supports,
@@ -19,7 +21,8 @@ import {
 import { openTeam, showTeam, teams, type TeamRef } from "../lib/teams.ts";
 import { createTeam } from "../lib/teamActions.ts";
 import { findProject, focusField, leftWidth, panels, projectSearch, toggleLeft } from "../lib/ui.ts";
-import { ago, classes } from "../lib/util.ts";
+import { ago, classes, lasting } from "../lib/util.ts";
+import { workerState } from "../lib/workers.ts";
 import { ResizeHandle } from "./Chrome.tsx";
 import { hostName } from "./Form.tsx";
 import { AgentMark, Icon, StateMark } from "./Icons.tsx";
@@ -76,8 +79,9 @@ export function taskMenu(ws: Workspace): (MenuItem | null)[] {
   const icon = (name: Parameters<typeof Icon>[0]["name"]) => <Icon name={name} size={15} />;
   const step = stepOf(ws);
   return [
-    { label: t("Rename", "이름 바꾸기"), icon: icon("pencil"), disabled: !ws.host.ready,
-      onPick: () => renameTask(ws) },
+    // A worker goes by its id.
+    ...(workerTasks.value.has(ws.key) ? [] : [{ label: t("Rename", "이름 바꾸기"), icon: icon("pencil"), disabled: !ws.host.ready,
+      onPick: () => renameTask(ws) }]),
     { label: t("New terminal", "새 터미널"), icon: icon("square-terminal"), disabled: !ws.host.ready,
       onPick: () => { select(ws); void startSession(ws); } },
     { label: t("Copy path", "경로 복사"), icon: icon("copy"), onPick: () => void navigator.clipboard.writeText(ws.path).catch(report) },
@@ -87,8 +91,47 @@ export function taskMenu(ws: Workspace): (MenuItem | null)[] {
   ];
 }
 
-function TaskRow({ ws }: { ws: Workspace }) {
-  const active = !openTeam.value && current.value?.key === ws.key;
+/** A task with what is under it. The fold is there only while there is something. */
+function TaskGroup({ ws, reveal }: { ws: Workspace; reveal: boolean }) {
+  const family = familyOf(ws);
+  const n = family.agents.length + family.workers.length;
+  if (!n) return <TaskRow ws={ws} />;
+  const inside = !openTeam.value && family.workers.some((worker) => worker.ws?.key === current.value?.key);
+  const open = reveal || (openFamilies.value[ws.key] ?? inside);
+  const label = open ? t(`Hide what runs under ${ws.title}`, `${ws.title}에 딸린 작업 ${n}개 접기`) : many(n, `more under ${ws.title}`, `more under ${ws.title}`, `${ws.title}에 딸린 작업 #개 펼치기`);
+  return <>
+    <div class="task-with"><TaskRow ws={ws} holds={inside && !open} />
+      <button type="button" class="kids-fold" aria-expanded={open} aria-label={label} title={open ? t("Collapse", "접기") : t("Expand", "펼치기")} onClick={() => openFamily(ws.key, !open)}>{n}<Icon name={open ? "chevron-down" : "chevron-right"} size={13} /></button></div>
+    {open && <Kids ws={ws} family={family} />}
+  </>;
+}
+
+const WORKER: Record<ReturnType<typeof workerState>, () => string> = {
+  asks: () => t("Needs input", "답변 대기"), waits: () => t("Queued", "대기"), works: () => "", checks: () => t("Checking", "검증 중"),
+  passed: () => t("Passed", "통과"), failed: () => t("Failed", "실패"), stopped: () => t("Cancelled", "취소"),
+};
+function KidMark({ state }: { state: ReturnType<typeof workerState> }) {
+  if (state === "failed") return <Icon name="x" size={11} color="var(--del)" />;
+  return <StateMark size={11} status={state === "asks" ? "wait" : state === "passed" ? "done" : state === "works" || state === "checks" ? "run" : "none"} />;
+}
+
+function Kids({ ws, family }: { ws: Workspace; family: Family }) {
+  return <div class="kids" role="group" aria-label={t(`Under ${ws.title}`, `${ws.title}에 딸린 작업`)}>
+    {family.agents.map(({ session, agent }) => <button key={session.id + agent.id} type="button" class="kid" title={agent.title} onClick={() => showAgent(ws, session, agent.id)}>
+      <KidMark state={agent.waiting ? "asks" : "works"} /><span class="cut">{agent.name}</span><small>{agent.waiting ? WORKER.asks() : lasting(agent.startedAt, now.value)}</small></button>)}
+    {family.workers.map(({ run, task, name, ws: own }) => {
+      const state = workerState(task.status);
+      const active = !openTeam.value && !!own && current.value?.key === own.key;
+      return <button key={run.id + task.id} type="button" class={classes("kid", active && "on")} aria-current={active ? "page" : undefined} title={task.paths?.length === 1 ? task.paths[0] : stepName(task)}
+        onClick={() => select(own ?? ws)} onContextMenu={(event) => openMenu(event, own ? taskMenu(own) : runMenu(ws.host, run, task))}>
+        <KidMark state={state} /><span class="cut">{name}</span><small>{WORKER[state]() || (task.attempt && lasting(task.attempt.startedAt, now.value))}</small></button>;
+    })}
+  </div>;
+}
+
+/** `holds` when what is open stands under it, and out of sight. */
+function TaskRow({ ws, holds }: { ws: Workspace; holds?: boolean }) {
+  const active = holds || !openTeam.value && current.value?.key === ws.key;
   const model = ws.agent && modelName(modelOf(ws.agent), knownModels(agentOf(ws.agent).id, ws.host.info?.models));
   // With nothing more to say than its branch, one line is enough.
   const quiet = !ws.agent && (ws.title === ws.branch || !ws.tree.title);
@@ -153,8 +196,10 @@ export function ProjectName({ host, project }: Member) {
 function ProjectFolder({ group }: { group: ProjectGroup }) {
   const text = query.value.trim().toLowerCase();
   const filtered = !!text || filter.value !== "all";
-  const items = group.workspaces.filter((ws) =>
-    passes(ws, filter.value) && (!text || group.name.toLowerCase().includes(text) || matches(ws, text)));
+  const fits = (ws: Workspace) => passes(ws, filter.value) && (!text || group.name.toLowerCase().includes(text) || matches(ws, text));
+  const under = (ws: Workspace) => familyOf(ws).workers.flatMap((worker) => worker.ws ?? []);
+  // A worker is found through the task it stands under.
+  const items = group.workspaces.filter((ws) => !workerTasks.value.has(ws.key) && (fits(ws) || under(ws).some(fits)));
   if (filtered && !items.length) return null;
   const open = filtered || !closedProjects.value[group.name];
   const create = () => (dialog.value = { kind: "workspace", project: group.name });
@@ -176,7 +221,7 @@ function ProjectFolder({ group }: { group: ProjectGroup }) {
     }),
   ]);
   const edited = group.members.find((member) => renaming.value === nameOf(member));
-  const inside = (["wait", "run", "done"] as Status[]).map((status) => [status, items.filter((ws) => ws.status === status).length] as const).filter(([, n]) => n);
+  const inside = (["wait", "run", "done"] as Status[]).map((status) => [status, items.flatMap((ws) => [ws, ...under(ws)]).filter((ws) => ws.status === status).length] as const).filter(([, n]) => n);
   return (
     <section class="project">
       <div class="project-head" onContextMenu={menu}>
@@ -190,7 +235,7 @@ function ProjectFolder({ group }: { group: ProjectGroup }) {
         <button type="button" class="ib" aria-label={t(`New task in ${group.name}`, `${group.name} 새 작업`)} title={t("New task", "새 작업")} onClick={create}><Icon name="plus" size={15} /></button>
       </div>
       {open && !filtered && shared.map((s) => <TeamRow key={s.at.hostId + s.at.teamId} {...s} />)}
-      {open && items.map((ws) => <TaskRow key={ws.key} ws={ws} />)}
+      {open && items.map((ws) => <TaskGroup key={ws.key} ws={ws} reveal={filtered && !fits(ws)} />)}
     </section>
   );
 }

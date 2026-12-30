@@ -816,11 +816,11 @@ def check(page, root, env):
     expect(progress.locator(".work-step")).to_have_count(4)
     wait_for_steps(2)
     expect(progress.locator(".waiting_input")).to_have_count(1)
-    # The question of a worker leads to the worker's own task, whose menu has the run as well.
+    # The question of a worker leads to the worker, which stands under its task and whose menu has the run as well.
     page.keyboard.press("Escape")
     question.click()
     expect(page.locator(".asked h2 > span")).to_have_text("문서에 쓸 언어를 골라 주세요.")
-    page.locator(".task[aria-current]").click(button="right")
+    page.locator(".kid[aria-current]").click(button="right")
     expect(page.get_by_role("menuitem", name="병렬 작업 중단")).to_be_visible()
     page.keyboard.press("Escape")
     shot("question")

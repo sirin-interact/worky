@@ -16,6 +16,7 @@ import type {
 } from "@worky/protocol";
 
 import { accountsChanged, loadAccounts } from "./accounts.ts";
+import { agentChanged, agentOutput, agentsLost } from "./agentFeed.ts";
 import { checkTeams, forgetTeams, loadTeams, openTeam, teamChanged, teamRemoved } from "./teams.ts";
 import { agentOf, isShell, modelOf, statusOf, titleOf, worst, type Status } from "./agents.ts";
 import { DaemonClient, type ConnectionState } from "./daemon.ts";
@@ -28,7 +29,7 @@ import { load, save } from "./util.ts";
 import { canIntegrateClaude } from "./usage.ts";
 import { agentCommand, forgetProfile, launcherCommand, optionsFor, overrides, prefs, settings, showsUsage } from "./preferences.ts";
 import { parallelPlan, splitRequest, type Edit } from "./planning.ts";
-import { runChanged, submitPlan, watchRuns } from "./runs.ts";
+import { rememberOrigin, runChanged, submitPlan, watchRuns } from "./runs.ts";
 import { canRequest, recordLaunch } from "./requests.ts";
 import { messageFor } from "./validation.ts";
 import { changed, reconnected, watchDir, type Listener } from "./watch.ts";
@@ -268,6 +269,8 @@ async function loadHost(hostId: string): Promise<void> {
   patchHost(hostId, { os: hello.host.os, hostname: hello.host.hostname, clientId: hello.clientId,
     version: hello.daemon.version, capabilities: hello.capabilities ?? [], taskAgents: hello.taskAgents, runSlots: hello.runSlots });
   watchRuns(hostId, client, report);
+  // From now on this window can show what an agent asks, also a subagent.
+  if (hello.capabilities?.includes("agent.subscribe")) void client.request("agent.subscribe").catch(() => {});
   const changes = new Map<string, Project | null>();
   projectChanges.set(hostId, changes);
   void readPrograms(hostId).catch(() => {});
@@ -311,6 +314,8 @@ function onEvent(hostId: string, message: EventMessage): void {
   const list = sessions.value[hostId] ?? [];
   switch (message.event) {
     case "run.changed": runChanged(hostId, message.data); break;
+    case "agent.changed": agentChanged(clientOf(hostId), message.data); break;
+    case "agent.output": agentOutput(clientOf(hostId), message.data); break;
     case "session.created":
     case "session.updated": {
       const next = message.data.session;
@@ -385,7 +390,10 @@ function connect(config: HostConfig): void {
         save("lastOpen", lastOpen);
       }
       patchHost(config.id, { state, detail, ready: false, lastOpen: lastOpen[config.id] });
-      if (state !== "open") watchRuns(config.id);
+      if (state !== "open") {
+        watchRuns(config.id);
+        agentsLost(client);
+      }
       if (state === "open") {
         // What was known before the connection dropped may be out of date.
         sessions.value = { ...sessions.value, [config.id]: [] };
@@ -877,6 +885,7 @@ async function startParallel(ws: Workspace, command: string[], request: string, 
     }
     const plan = parallelPlan(ws.projectId, status.head, edits, command, hello.runSlots!, hello.capabilities?.includes("worker.inbox"));
     const receipt = await submitPlan(client, plan);
+    rememberOrigin(receipt.runId, ws.key);
     runChanged(ws.hostId, receipt);
     recordLaunch(start);
     say(t("Started in separate branches", "별도 브랜치에서 작업을 시작했습니다"));

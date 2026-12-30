@@ -21,8 +21,8 @@ from team import Daemon
 
 THEMES = ("charcoal", "black", "paper", "ink")
 # What is wrong with the window or the list in front, if anything is.
-LOOK = """() => {
-  const box = [...document.querySelectorAll(".popover, .dialog")].at(-1), wrong = [];
+LOOK = """(what) => {
+  const box = [...document.querySelectorAll(what ?? ".popover, .dialog")].at(-1), wrong = [];
   if (!box) return ["nothing is open"];
   const at = box.getBoundingClientRect();
   if (at.left < 0 || at.top < 0 || at.right > innerWidth + .5 || at.bottom > innerHeight + .5) wrong.push("outside of the window: " + JSON.stringify(at));
@@ -41,7 +41,7 @@ LOOK = """() => {
   const light = ([r, g, b]) => { const f = (v) => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; return .2126 * f(r) + .7152 * f(g) + .0722 * f(b); };
   const back = light(rgb(getComputedStyle(box).backgroundColor));
   for (const el of box.querySelectorAll("*")) {
-    if (![...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) || el.closest(":disabled, .btn, title, [inert]") || !el.getClientRects().length) continue;
+    if (![...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) || el.closest(":disabled, .btn, .cli-tick, title, [inert]") || !el.getClientRects().length) continue;
     if (el.closest(".pick:has(button:disabled), .off, .set:has(:disabled)") || el.closest("details:not([open])") && !el.closest("summary")) continue;
     const mine = light(rgb(getComputedStyle(el).color)), ratio = (Math.max(mine, back) + .05) / (Math.min(mine, back) + .05);
     if (ratio < 3) wrong.push("hard to read (" + ratio.toFixed(1) + "): " + el.textContent.slice(0, 40));

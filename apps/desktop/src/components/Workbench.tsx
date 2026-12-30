@@ -3,13 +3,16 @@
 
 import { signal } from "@preact/signals";
 import type { Session } from "@worky/protocol";
+import type { ComponentChildren } from "preact";
 import { lazy, Suspense } from "preact/compat";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { isShell, labelOf, STATUS_LABEL, statusOf, type Status } from "../lib/agents.ts";
+import { handBack, isReadable, showsView } from "../lib/agentView.ts";
 import { totals, sides } from "../lib/changes.ts";
 import { docKey, docs, saveAll, saveDoc, unsavedKeys } from "../lib/docs.ts";
 import { terminals } from "../lib/docViews.ts";
+import { workerTasks } from "../lib/family.ts";
 import { josa, many, t } from "../lib/i18n.ts";
 import { fresh, installed, offered, startsWith } from "../lib/launch.ts";
 import type { Pane } from "../lib/layout.ts";
@@ -23,6 +26,7 @@ import {
 import { nativeWindow, panels, splitRatio, terminalHeight, toggleLeft, toggleRight } from "../lib/ui.ts";
 import { classes, lasting } from "../lib/util.ts";
 import { LimitStrip, SessionAccount } from "./Accounts.tsx";
+import { AgentTools } from "./AgentTools.tsx";
 import { ResizeHandle } from "./Chrome.tsx";
 import { closeFileTab, FileView } from "./FileView.tsx";
 import { hostName } from "./Form.tsx";
@@ -35,6 +39,7 @@ import { named, NameField, renaming } from "./Rename.tsx";
 import { taskMenu } from "./Sidebar.tsx";
 
 const TerminalView = lazy(async () => ({ default: (await import("./TerminalView.tsx")).TerminalView }));
+const AgentView = lazy(async () => ({ default: (await import("./AgentView.tsx")).AgentView }));
 const Review = lazy(async () => ({ default: (await import("./Review.tsx")).Review }));
 
 const small = (name: IconName) => <Icon name={name} size={15} />;
@@ -196,6 +201,7 @@ function TabBar({ ws, group, pane, front, last }: { ws: Workspace; group: Tab[];
       </div>
       <button type="button" class="ib tab-add" aria-label={t("New tab", "새 탭")} title={t("New tab (Ctrl+T)", "새 탭 (Ctrl+T)")} onClick={(e) => openMenu(e.currentTarget, launchItems(ws, pane, e.currentTarget))}><Icon name="plus" size={15} /></button>
       <div class="grow drag" data-tauri-drag-region="" />
+      <AgentTools host={ws.host} session={front?.session} />
       {last && <>
         <button type="button" class="ib" title={split ? t("One group again", "분할 합치기") : t("Split to the right", "오른쪽으로 분할")} aria-label={split ? t("One group again", "분할 합치기") : t("Split to the right", "오른쪽으로 분할")} aria-pressed={split} disabled={!canSplit}
           onClick={() => split ? mergePanes(ws) : front && moveTab(ws, front.id, "side")}><Icon name="columns-2" /></button>
@@ -213,7 +219,7 @@ function Crumbs({ ws }: { ws: Workspace | null }) {
     <div class="crumbs">
       <button type="button" class="ib" title={t("Show the sidebar (Ctrl+B)", "사이드바 열기 (Ctrl+B)")} aria-label={t("Show the sidebar", "사이드바 열기")} onClick={() => toggleLeft(true)}><Icon name="panel-left" /></button>
       {ws && <button type="button" class="crumb" title={[ws.project.name, ws.title, ws.branch].join("\n")}
-        onClick={(e) => openMenu(e.currentTarget, allWorkspaces.value.map((w) => ({
+        onClick={(e) => openMenu(e.currentTarget, allWorkspaces.value.filter((w) => w.key === ws.key || !workerTasks.value.has(w.key)).map((w) => ({
           label: w.title, hint: w.project.name, checked: w.key === ws.key, icon: w.agent ? <AgentMark kind={agentOf(w.agent)} size={15} /> : <Icon name="git-branch" size={15} color="var(--dim)" />, onPick: () => select(w),
         })))}><span class="cut">{ws.project.name}</span><Icon name="chevrons-up-down" size={13} color="var(--dim)" /></button>}
     </div>
@@ -272,6 +278,20 @@ function SessionStrips({ ws, session }: { ws: Workspace; session: Session }) {
   );
 }
 
+/** The terminal of a session, with what is to say about it. */
+function SessionTerminal({ ws, session, children }: { ws: Workspace; session: Session; children?: ComponentChildren }) {
+  const { host } = ws;
+  // The agent holds back a question that the app could show, and here only the terminal can.
+  const asks = isReadable(host, session) && (session.state === "waiting" || !!session.agents?.some((agent) => agent.waiting));
+  useEffect(() => { if (asks && host.ready) handBack(host, session); }, [asks, session.stateAt, host.ready]);
+  return <>
+    <div class="body"><Suspense fallback={null}><TerminalView key={session.id} host={host} session={session} /></Suspense></div>
+    <SessionStrips ws={ws} session={session} />
+    {children}
+    <SessionFoot ws={ws} session={session} />
+  </>;
+}
+
 function TerminalDock({ ws, session, available }: { ws: Workspace; session: Session; available: number }) {
   const [expanded, setExpanded] = useState(false);
   const max = Math.max(140, available - 220);
@@ -322,12 +342,10 @@ function TabGroup({ ws, side, group, front, width, available, last, dock }: Grou
         {ws ? <TabBar ws={ws} group={group} pane={side} front={front} last={last} /> : <div class="grow drag" data-tauri-drag-region="" />}
       </div>
       {front && ws ? <section class="sheet" onPointerDown={activate} onFocusIn={activate}>
-        {front.session && <>
-          <div class="body"><Suspense fallback={null}><TerminalView key={front.session.id} host={ws.host} session={front.session} /></Suspense></div>
-          <SessionStrips ws={ws} session={front.session} />
-          {side === "main" && <Asked ws={ws} />}
-          <SessionFoot ws={ws} session={front.session} />
-        </>}
+        {front.session && (showsView(ws.host, front.session)
+          ? <Suspense fallback={<div class="body" />}><AgentView key={front.session.id} ws={ws} session={front.session}>
+            <SessionStrips ws={ws} session={front.session} />{side === "main" && <Asked ws={ws} />}</AgentView></Suspense>
+          : <SessionTerminal ws={ws} session={front.session}>{side === "main" && <Asked ws={ws} />}</SessionTerminal>)}
         {front.path && <FileView key={front.id} ws={ws} path={front.path} />}
         {front.kind === "review" && <Suspense fallback={<div class="body" />}><Review key={ws.key} ws={ws} /></Suspense>}
         {side === "main" && !front.session && <Asked ws={ws} />}
