@@ -7,7 +7,10 @@ import (
 )
 
 func TestFolder(t *testing.T) {
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir()) // which is behind a link itself on a Mac
+	if err != nil {
+		t.Fatal(err)
+	}
 	real, link := filepath.Join(root, "real"), filepath.Join(root, "link")
 	if err := os.Mkdir(real, 0o700); err != nil {
 		t.Fatal(err)

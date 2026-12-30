@@ -137,21 +137,21 @@ func Main(args []string) int {
 	if state, err := term.MakeRaw(os.Stdin.Fd()); err == nil {
 		defer func() { _ = term.Restore(os.Stdin.Fd(), state) }()
 	}
-	keys := make(chan []byte)
+	read := make(chan []byte)
 	go func() {
-		defer close(keys)
+		defer close(read)
 		buf := make([]byte, 64<<10)
 		for {
 			n, err := os.Stdin.Read(buf)
 			if n > 0 {
-				keys <- slices.Clone(buf[:n])
+				read <- slices.Clone(buf[:n])
 			}
 			if err != nil {
 				return
 			}
 		}
 	}()
-	keys = whole(keys)
+	keys := whole(read)
 	fmt.Print("\x1b[?2004h\x1b]0;Claude Code\a")
 	if os.Getenv(EnvTrust) != "" {
 		d := &dialog{title: "Trust this folder?", options: []string{"No, exit", "Yes, I trust this folder"}, menu: true, chosen: make(chan int, 1)}
@@ -351,7 +351,7 @@ var (
 
 // whole joins what a terminal has cut in two in the middle of a key, as it does
 // on a Mac after 1024 bytes. An Escape on its own is one after a moment.
-func whole(read <-chan []byte) chan []byte {
+func whole(read <-chan []byte) <-chan []byte {
 	out := make(chan []byte)
 	go func() {
 		defer close(out)

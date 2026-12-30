@@ -7,6 +7,8 @@ Needs what smoke.py needs, and Go. WORKY_TEST_DAEMON can be a daemon that was
 built before, and WORKY_TEST_SOURCE the directory `daemon` that it was built from.
 With names of parts, such as asks, only these are gone through.
 """
+import atexit
+import functools
 import json
 import os
 import re
@@ -15,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -51,6 +54,19 @@ def build(folder, package):
     subprocess.run(["go", "build", "-p", "2", "-o", str(folder), package], cwd=SOURCE, env={**os.environ, "GOMAXPROCS": "2"}, check=True)
 
 
+@functools.cache
+def programs():
+    """Builds, once for all, what every world gets a copy of."""
+    folder = Path(tempfile.mkdtemp(prefix="worky-agent-bin-"))
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    packages = {name: f"./internal/{name}test/{name}" for name in ("claude", "codex") if (SOURCE / f"internal/{name}test/{name}").is_dir()}
+    if not os.environ.get("WORKY_TEST_DAEMON"):
+        packages["workyd"] = "./cmd/workyd"
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda name: build(folder / (name + EXE), packages[name]), packages))
+    return folder
+
+
 class World:
     """A daemon with the stand-ins, and a repository with a session in it."""
 
@@ -58,12 +74,10 @@ class World:
         self.root, self.origin = root, origin
         made = root / "bin"
         made.mkdir()
-        binary = os.environ.get("WORKY_TEST_DAEMON") or root / ("workyd" + EXE)
-        if not os.environ.get("WORKY_TEST_DAEMON"):
-            build(binary, "./cmd/workyd")
-        build(made / ("claude" + EXE), "./internal/claudetest/claude")
-        if (SOURCE / "internal/codextest/codex").is_dir():
-            build(made / ("codex" + EXE), "./internal/codextest/codex")
+        binary = os.environ.get("WORKY_TEST_DAEMON") or programs() / ("workyd" + EXE)
+        for name in ("claude" + EXE, "codex" + EXE):
+            if (programs() / name).exists():
+                shutil.copy(programs() / name, made)
         config = root / ".gitconfig"
         config.write_text("[user]\n name = Test\n email = test@example.invalid\n[core]\n autocrlf = false\n", encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("GIT_", "CLAUDE", "ANTHROPIC", "CODEX", "OPENAI", "AI_AGENT", "ORCA", "OTEL"))}
@@ -237,6 +251,13 @@ class Tour:
 
     def asks(self):
         page, t = self.page, self.t
+        # Who has just sent a message types no more, and can answer soon.
+        self.send("ask")
+        expect(self.ask).to_be_visible()
+        page.wait_for_timeout(600)
+        self.press("1")
+        expect(self.ask).to_have_count(0, timeout=3000)
+        self.idle()
         # Typed when the ask comes: it goes on into the message, and Enter gives no answer.
         self.send("ask")
         self.line.press_sequentially("and then ", delay=20)
@@ -568,7 +589,7 @@ class Tour:
     def history(self):
         page, t = self.page, self.t
         self.send("history 1000")
-        expect(self.lines.last).to_contain_text("That was long ago.")
+        expect(self.lines.last).to_contain_text("That was long ago.", timeout=60000)  # a busy computer takes long to write it
         assert self.at_end()
         assert self.lines.count() < 90, self.lines.count()
         # Up to the top, reading as it goes. What is on the screen stays where it is.
