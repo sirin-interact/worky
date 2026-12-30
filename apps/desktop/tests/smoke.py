@@ -256,6 +256,19 @@ def check(page, root, env, heard):
     page.keyboard.press("Control+Shift+n")
     branch = page.get_by_role("combobox", name="브랜치")
     expect(branch).to_be_focused()
+    # The main branch is there at first, and opens one more agent where it is.
+    expect(branch).to_have_value("main")
+    expect(page.locator(".chips")).to_contain_text("기존 브랜치")
+    expect(page.locator(".dialog [role=option], .dialog [role=alert]")).to_have_count(0)
+    branch.press("Enter")
+    page.locator(".dialog").wait_for(state="hidden")
+    expect(page.locator(".task[aria-current]")).to_contain_text("main")
+    expect(page.get_by_label("작업 요청", exact=True)).to_be_focused()
+    expect(page.locator(".md-body")).to_have_count(0)
+    page.locator(".tab", has_text="README.md").locator(".tab-main").click()
+    expect(page.locator(".md-body h1")).to_have_text("Worky")
+    assert git(checkout, "worktree", "list", "--porcelain").count("worktree ") == 1
+    page.keyboard.press("Control+Shift+n")
     chip("에이전트").click()
     sizes = set()
     for agent in ("Codex CLI", "Antigravity CLI", "Gemini CLI", "터미널", "Claude Code"):
@@ -271,6 +284,9 @@ def check(page, root, env, heard):
     git(checkout, "branch", "feat/there")
     chip("프로젝트").click()
     page.get_by_role("menuitemradio", name="새 프로젝트").click()
+    # Without a commit there is only the branch that it starts with.
+    expect(button("열기")).to_be_enabled()
+    branch.fill("feat/first")
     expect(page.locator(".dialog [role=alert]")).to_contain_text("첫 커밋")
     chip("프로젝트").click()
     page.get_by_role("menuitemradio", name=checkout.name).click()
@@ -281,6 +297,7 @@ def check(page, root, env, heard):
     rows = page.locator(".dialog [role=option]")
     expect(rows).to_have_count(2)
     expect(rows.first).to_contain_text("새 브랜치")
+    expect(button("만들기")).to_be_enabled()
     branch.press("ArrowDown")
     expect(rows.nth(1)).to_have_attribute("aria-selected", "true")
     branch.press("Enter")

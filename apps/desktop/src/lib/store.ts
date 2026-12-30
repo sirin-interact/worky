@@ -86,6 +86,8 @@ export interface Workspace extends WorkspaceRef {
   title: string;
   /** The session that says most about the workspace, if it has an agent. */
   agent?: Session;
+  /** All that are in it now, asleep or not. */
+  crew: Session[];
   /** When its agents last changed between working and waiting. */
   activityAt: string;
 }
@@ -662,6 +664,7 @@ function describe(host: Host, project: Project, tree: Worktree, all: Session[], 
     status,
     title: tree.title || (latest ? titleOf(latest) : tree.branch ?? baseName(tree.path)),
     agent: latest,
+    crew: agents.filter((s) => s.status !== "exited" || s.asleep),
     activityAt: latest?.activityAt ?? "",
   };
 }

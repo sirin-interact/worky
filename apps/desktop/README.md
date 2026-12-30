@@ -44,7 +44,9 @@ whatever runs in it.
    with several repositories in it you choose the ones to add. Git handles
    authentication. Embedded passwords are rejected. A directory inside a linked
    worktree opens that worktree. A clone goes on when the window is closed.
-2. Use **+** on a project to create a task. Type its branch, new or existing.
+2. Use **+** on a project to start something in it. The main branch is filled in,
+   and opens one more agent there, beside the tabs it has. So does any branch that
+   a task has already. Type another one, new or existing, to create a task for it.
    Under it are the project, where the branch starts, and what to work with: an
    agent or a shell. An agent can be given a model, an effort and a mode, as far
    as its CLI takes them, and an account where there are several. What is not

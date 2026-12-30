@@ -131,6 +131,17 @@ function Kids({ ws, family }: { ws: Workspace; family: Family }) {
   </div>;
 }
 
+/** Who is in a task, where that is more than one. */
+function Crew({ ws }: { ws: Workspace }) {
+  if (ws.crew.length < 2) return null;
+  const kinds = ws.crew.map(agentOf);
+  const each = kinds.filter((kind, i) => kinds.findIndex((other) => other.id === kind.id) === i)
+    .map((kind) => ({ kind, count: kinds.filter((other) => other.id === kind.id).length }));
+  const label = each.map(({ kind, count }) => count > 1 ? `${kind.name} ${count}` : kind.name).join(", ");
+  return <span class="crew" role="img" aria-label={label} title={label}>
+    {each.map(({ kind, count }) => <span key={kind.id}><AgentMark kind={kind} size={12} />{count > 1 && <span class="num">{count}</span>}</span>)}</span>;
+}
+
 /** `holds` when what is open stands under it, and out of sight. */
 function TaskRow({ ws, holds }: { ws: Workspace; holds?: boolean }) {
   const active = holds || !openTeam.value && current.value?.key === ws.key;
@@ -167,7 +178,7 @@ function TaskRow({ ws, holds }: { ws: Workspace; holds?: boolean }) {
       {mark}
       <span class="task-top"><span class="cut grow title">{ws.title}</span><StateMark status={ws.host.state === "open" ? ws.status : "off"} />
         {age && age_}</span>
-      <span class="task-meta">{device}{model && <span class="model cut">{model}</span>}<span class="cut">{ws.branch}</span></span>
+      <span class="task-meta">{device}{model && <span class="model cut">{model}</span>}<span class="cut">{ws.branch}</span><Crew ws={ws} /></span>
     </button>
   );
 }
