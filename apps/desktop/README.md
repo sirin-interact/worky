@@ -2,7 +2,7 @@
 
 ## Windows
 
-The 0.2.1 Windows x64 build needs Git on PATH and the WebView2 runtime.
+The 0.2.2 Windows x64 build needs Git on PATH and the WebView2 runtime.
 Get them from the [releases](https://github.com/sirin-interact/worky/releases).
 Open the installer and choose Install. It installs the app for the current user
 and starts it. `/S` installs without a window, and `/D=D:\Apps\Worky`, as the

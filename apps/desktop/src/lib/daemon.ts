@@ -49,7 +49,7 @@ export interface DaemonOptions {
   onEvent: (message: EventMessage) => void;
 }
 
-const CLIENT = { name: "worky-desktop", version: "0.2.1" };
+const CLIENT = { name: "worky-desktop", version: "0.2.2" };
 const CLOSE_UNAUTHORIZED = 4401;
 const RETRY_MIN = 500;
 const RETRY_MAX = 8000;
