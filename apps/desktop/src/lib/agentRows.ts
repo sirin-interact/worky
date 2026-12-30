@@ -77,7 +77,7 @@ export function lineOf(row: Row): "mine" | "says" | "does" | undefined {
 export function inColumns(text: string): boolean {
   if (/[\t\u2500-\u259f]|^ *[\^~]+ *$/m.test(text)) return true;
   // One such line may be a slip, and two spaces after a sentence are a habit.
-  return text.split("\n").filter((line) => /[^\s.!?:] {2,}\S/.test(line) || /^ *[|+].*[|+] *$/.test(line)).length > 1;
+  return text.split("\n").filter((line) => /[^\s.!?:] {2,}\S|: {3,}\S|^ *[|+].*[|+] *$|^[ |]*[|`+\\]--/.test(line)).length > 1;
 }
 
 /** Whether two rows look the same. Steps are never changed in place. */

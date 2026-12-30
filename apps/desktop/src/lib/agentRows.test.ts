@@ -35,8 +35,8 @@ test("a line is told apart by who speaks and by what is done", () => {
 });
 
 test("a text in columns is told from one that is only written", () => {
-  for (const text of ["\tmodified:   a.ts", "src\n├── a.ts\n└── b.ts", "NAME   STATE\nweb    up", "| a | b |\n|---|---|", "let x = y;\n        ^", "+---+\n| a |"]) assert.ok(inColumns(text), text);
-  for (const text of ["", "Fix the refund.  Then test it.\nThat is all.  Thanks.", "환불 흐름을 봐 줘\n- 금액\n  - 일부", "one  slip", "a | b", "if (a) {\n  b();\n}"]) assert.ok(!inColumns(text), text);
+  for (const text of ["\tmodified:   a.ts", "src\n├── a.ts\n└── b.ts", "NAME   STATE\nweb    up", "| a | b |\n|---|---|", "let x = y;\n        ^", "+---+\n| a |", "Name:         web\nNamespace:    default", "src\n|-- a.ts\n|   `-- b.ts\n`-- c.ts"]) assert.ok(inColumns(text), text);
+  for (const text of ["", "Fix the refund.  Then test it.\nThat is all.  Thanks.", "환불 흐름을 봐 줘\n- 금액\n  - 일부", "one  slip", "a | b", "if (a) {\n  b();\n}", "First:  the form.\nThen:  the tests.", "- a\n--flag"]) assert.ok(!inColumns(text), text);
 });
 
 test("a line keeps its name while more joins it, and is drawn again only then", () => {
