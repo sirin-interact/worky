@@ -111,7 +111,7 @@ func remoteInfo(p protocol.GitRemoteParams, preview bool) (protocol.GitRemote, *
 	}
 	tracking := "refs/remotes/" + info.Remote + "/" + info.Target
 	counts, err := git(queryLimit, dir, "rev-list", "--left-right", "--count", info.Head+"..."+tracking, "--")
-	outgoing := info.Head
+	outgoing := ""
 	if parts := strings.Fields(counts); err == nil && len(parts) == 2 {
 		info.Known = true
 		info.Ahead, _ = strconv.Atoi(parts[0])
@@ -121,15 +121,25 @@ func remoteInfo(p protocol.GitRemoteParams, preview bool) (protocol.GitRemote, *
 			info.Incoming = commitSubjects(dir, info.Head+".."+tracking)
 		}
 	}
-	if !info.Known || info.Ahead > 0 {
+	if !info.Known {
+		// The branch would be new there, but most of its commits need not be.
+		elsewhere := []string{info.Head, "--not", "--remotes=" + info.Remote}
+		if count, err := git(queryLimit, dir, append([]string{"rev-list", "--count"}, elsewhere...)...); err == nil {
+			info.Ahead, _ = strconv.Atoi(strings.TrimSpace(count))
+		}
+		if info.Ahead > 0 {
+			info.Outgoing = commitSubjects(dir, elsewhere...)
+		}
+	} else if info.Ahead > 0 {
 		info.Outgoing = commitSubjects(dir, outgoing)
 	}
 	return info, nil
 }
 
-func commitSubjects(dir, revision string) []string {
+func commitSubjects(dir string, revisions ...string) []string {
 	lines := []string{}
-	out, err := git(queryLimit, dir, "log", "-4", "--no-show-signature", "--no-decorate", "--format=%h %s", revision, "--")
+	args := append([]string{"log", "-4", "--no-show-signature", "--no-decorate", "--format=%h %s"}, revisions...)
+	out, err := git(queryLimit, dir, append(args, "--")...)
 	if err == nil {
 		for row := range strings.Lines(out) {
 			text := []rune(strings.TrimSpace(row))
@@ -205,9 +215,12 @@ func Sync(ctx context.Context, p protocol.GitSyncParams) (protocol.GitSyncResult
 		}
 		return result, nil
 	}
-	refspec := "refs/heads/*:" + prefix + "*"
+	// The plus is what a remote has by default: a branch that was rewritten
+	// there is followed. Without it one rewrite would fail every later fetch.
+	// Only what says where the remote is moves, never a branch of the user's.
+	refspec := "+refs/heads/*:" + prefix + "*"
 	if p.Action == protocol.SyncPull {
-		refspec = "refs/heads/" + p.Target + ":" + prefix + p.Target
+		refspec = "+refs/heads/" + p.Target + ":" + prefix + p.Target
 	}
 	if execute("fetch", "--no-recurse-submodules", "--no-prune", "--no-tags", "--refmap=", "--", p.Remote, refspec) != nil {
 		return result, syncFailure("Git fetch failed")

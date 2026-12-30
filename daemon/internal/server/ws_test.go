@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,11 +18,13 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/sirin-interact/worky/daemon/internal/account"
+	"github.com/sirin-interact/worky/daemon/internal/agentview"
+	"github.com/sirin-interact/worky/daemon/internal/device"
+	"github.com/sirin-interact/worky/daemon/internal/peer"
 	"github.com/sirin-interact/worky/daemon/internal/project"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/ptytest"
 	"github.com/sirin-interact/worky/daemon/internal/session"
-	"github.com/sirin-interact/worky/daemon/internal/share"
 	"github.com/sirin-interact/worky/daemon/internal/team"
 	"github.com/sirin-interact/worky/daemon/internal/termlog"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
@@ -58,8 +59,12 @@ func startDaemonWith(t *testing.T, logOptions termlog.Options) *testDaemon {
 
 func serveTestDaemon(t *testing.T, workDir string, opts Options) *testDaemon {
 	t.Helper()
-	srv := httptest.NewServer(New(opts))
+	handler := New(opts)
+	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
+	if opts.Devices != nil {
+		opts.Devices.Start(handler)
+	}
 	return &testDaemon{url: "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/ws", workDir: workDir}
 }
 
@@ -78,10 +83,6 @@ func testOptions(t *testing.T, logOptions termlog.Options) Options {
 	t.Cleanup(projects.Close)
 	sessions := session.NewManager(logOptions)
 	t.Cleanup(sessions.Shutdown)
-	sharer, err := share.New(share.Options{Addr: netip.MustParseAddrPort("127.0.0.1:7433")})
-	if err != nil {
-		t.Fatal(err)
-	}
 	accounts, err := account.Open(account.Options{
 		File: filepath.Join(t.TempDir(), "accounts.json"), Dir: filepath.Join(t.TempDir(), "accounts"), Projects: projects,
 		// The agents of whoever runs the tests are left alone.
@@ -94,12 +95,25 @@ func testOptions(t *testing.T, logOptions termlog.Options) Options {
 		t.Fatal(err)
 	}
 	t.Cleanup(accounts.Close)
-	teams, err := team.Open(team.Options{Dir: filepath.Join(t.TempDir(), "teams"), Projects: projects})
+	dir := t.TempDir()
+	port, err := peer.New(peer.Options{File: filepath.Join(dir, "identity.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(port.Close)
+	teams, err := team.Open(team.Options{Dir: dir, Projects: projects, Port: port})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(teams.Close)
-	return Options{Token: testToken, Version: "test", Sessions: sessions, Projects: projects, Accounts: accounts, Teams: teams, Watcher: watcher, Sharer: sharer}
+	devices, err := device.Open(device.Options{File: filepath.Join(dir, "devices.json"), Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(devices.Close)
+	agents := agentview.New(sessions, "")
+	t.Cleanup(agents.Close)
+	return Options{Token: testToken, Version: "test", Sessions: sessions, Projects: projects, Accounts: accounts, Teams: teams, Devices: devices, Agents: agents, Watcher: watcher}
 }
 
 func dial(t *testing.T, d *testDaemon, origin string) (*websocket.Conn, error) {
@@ -445,22 +459,6 @@ func (c *client) createEcho(d *testDaemon) protocol.Session {
 		Cwd: d.workDir, Cols: 80, Rows: 24, Command: argv, Env: env,
 	}, &res)
 	return res.Session
-}
-
-func TestNetwork(t *testing.T) {
-	c := connect(t, startDaemon(t))
-	var res protocol.NetworkResult
-	c.mustCall(protocol.MethodNetworkList, nil, &res)
-	if res.Port != 7433 || res.Interfaces == nil {
-		t.Errorf("the network: %+v", res)
-	}
-	for _, i := range res.Interfaces {
-		if i.Shared || len(i.Addresses) == 0 {
-			t.Errorf("an interface nobody picked: %+v", i)
-		}
-	}
-	wantError(t, "sharing on an unknown interface", c.call(protocol.MethodNetworkShare,
-		protocol.NetworkShareParams{Interfaces: []string{"no such interface"}}, nil), protocol.ErrNotFound)
 }
 
 // readRaw reads one message with a deadline, for tests that speak the

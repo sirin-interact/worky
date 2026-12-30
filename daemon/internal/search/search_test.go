@@ -115,3 +115,18 @@ func TestSearchContent(t *testing.T) {
 		t.Error("a cancelled search returned a result")
 	}
 }
+
+// Outside a repository the heavy directories are passed over, but not the one
+// that was asked for.
+func TestSearchInADirectoryCalledDist(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "dist")
+	put(t, root, "a.txt", "rollup")
+	put(t, root, "dist/b.txt", "rollup")
+	res, perr := Search(context.Background(), protocol.FsSearchParams{Root: root, Query: "rollup", Kind: protocol.SearchContent})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if len(res.Matches) != 1 || res.Matches[0].Path != "a.txt" {
+		t.Errorf("matches: %+v", res.Matches)
+	}
+}

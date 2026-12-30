@@ -43,6 +43,7 @@ test("known agents get their name and unknown ones keep their own", () => {
   assert.equal(agentOf(session({ command: ["claude"] })).name, "Claude Code");
   assert.equal(agentOf(session({ command: ["C:\\npm\\codex.cmd"] })).name, "Codex CLI");
   assert.equal(agentOf(session({ command: ["npx", "gemini"] })).name, "Gemini CLI");
+  assert.equal(agentOf(session({ command: ["C:\\Tools\\agy.exe", "--model", "x"] })).name, "Antigravity CLI");
   assert.equal(agentOf(session({ command: ["my-own-agent"] })).name, "my-own-agent");
   assert.equal(agentOf(session({ command: ["bash"] })).id, "shell");
 });

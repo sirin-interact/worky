@@ -19,6 +19,12 @@ test("a patch becomes rows with the numbers of both sides", () => {
   assert.deepEqual(hunks[1]!.rows, [{ before: 40, text: "one" }, { after: 41, text: "two" }]);
 });
 
+test("a patch of several files says which is which", () => {
+  const hunks = readPatch("--- a/one.ts\n+++ b/one.ts\n@@ -1 +1 @@\n-a\n+b\n--- /dev/null\n+++ b/two.ts\n@@ -0,0 +1 @@\n+c\n--- a/three.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-d\n");
+  assert.deepEqual(hunks.map((h) => h.file), ["one.ts", "two.ts", "three.ts"]);
+  assert.equal("file" in readPatch("@@ -1 +1 @@\n-a\n+b\n")[0]!, false);
+});
+
 test("lines that look like headers are read as text", () => {
   const [hunk] = readPatch("--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- old comment\n+++ new\n @@ -1 +1 @@\r\n");
   assert.deepEqual(hunk!.rows.map((r) => r.text), ["-- old comment", "++ new", "@@ -1 +1 @@"]);

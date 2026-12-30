@@ -9,11 +9,22 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
 var statusArgs = []string{"status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"}
+
+// ownRoots holds what git has said about directories that are the root of a
+// worktree themselves. Clients ask about those again and again, and on Windows
+// starting git takes more than what it is started for.
+var ownRoots sync.Map // path -> ownRoot
+
+type ownRoot struct {
+	path string      // as git writes it
+	git  os.FileInfo // the .git it had then
+}
 
 // Root returns the root of the worktree that path is in.
 func Root(path string) (string, *protocol.Error) {
@@ -21,11 +32,25 @@ func Root(path string) (string, *protocol.Error) {
 	if perr != nil {
 		return "", perr
 	}
-	root, err := git(queryLimit, path, "rev-parse", "--show-toplevel")
+	dotGit, noGit := os.Lstat(filepath.Join(path, ".git"))
+	if known, ok := ownRoots.Load(path); ok {
+		if noGit == nil && os.SameFile(known.(ownRoot).git, dotGit) {
+			return known.(ownRoot).path, nil
+		}
+		ownRoots.Delete(path)
+	}
+	out, err := git(queryLimit, path, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", protocolError(err)
 	}
-	return filepath.Clean(filepath.FromSlash(strings.TrimSpace(root))), nil
+	root := filepath.Clean(filepath.FromSlash(strings.TrimSpace(out)))
+	if noGit == nil && sameFile(root, path) {
+		// Windows looks up which file it is only when asked, and that has to
+		// be while it is there.
+		os.SameFile(dotGit, dotGit)
+		ownRoots.Store(path, ownRoot{path: root, git: dotGit})
+	}
+	return root, nil
 }
 
 // Status says what has changed in the worktree that path is in.
@@ -48,7 +73,9 @@ func Status(path string) (protocol.GitStatusResult, *protocol.Error) {
 	tracked := func(f protocol.GitFile) bool { return f.Index != "?" }
 	if !slices.ContainsFunc(res.Files, tracked) {
 		// Nothing for git to compare.
-	} else if out, err := git(queryLimit, res.Root, "diff", "--numstat", "-z", "HEAD"); err == nil {
+		// The dashes say that HEAD is the commit, also where a file is called
+		// head.
+	} else if out, err := git(queryLimit, res.Root, "diff", "--numstat", "-z", "HEAD", "--"); err == nil {
 		counts := parseNumstat(out)
 		for i := range res.Files {
 			if n, ok := counts[res.Files[i].Path]; ok {

@@ -10,6 +10,8 @@ import (
 func FuzzReplay(f *testing.F) {
 	f.Add([]byte("hello \x1b[31mred\x1b[0m 한글"), uint8(3), uint16(5), uint16(4))
 	f.Add(bytes.Repeat([]byte("line\r\n"), 50), uint8(7), uint16(0), uint16(300))
+	f.Add(bytes.Repeat([]byte("-"), 200), uint8(30), uint16(100), uint16(150))
+	lowerBlockSize(f, 24)
 	f.Fuzz(func(t *testing.T, output []byte, size uint8, backlog, from uint16) {
 		l := New(Options{Capacity: 64, CheckpointEvery: 8, Cols: 80, Rows: 24})
 		for i, rest := 0, output; len(rest) > 0; i++ {

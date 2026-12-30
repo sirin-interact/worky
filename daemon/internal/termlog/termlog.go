@@ -87,7 +87,7 @@ type Log struct {
 	mu sync.Mutex
 
 	capacity    int
-	buf         []byte // made when there is output to keep
+	output      blocks
 	start, head uint64 // the log keeps [start, head)
 	run         uint64 // where the output since the last Restart begins
 
@@ -114,6 +114,7 @@ func New(o Options) *Log {
 	}
 	return &Log{
 		capacity:        o.Capacity,
+		output:          blocks{start: o.Start, end: o.Start},
 		start:           o.Start,
 		head:            o.Start,
 		run:             o.Start,
@@ -136,20 +137,16 @@ func (l *Log) Write(p []byte) (primaryDA int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if l.buf == nil {
-		l.buf = make([]byte, l.capacity)
-	}
 	l.tracker.Write(p)
 
 	// Only the tail of an oversized write can be kept.
 	stored := p
-	if len(stored) > len(l.buf) {
-		l.head += uint64(len(stored) - len(l.buf))
-		stored = stored[len(stored)-len(l.buf):]
+	if len(stored) > l.capacity {
+		l.head += uint64(len(stored) - l.capacity)
+		stored = stored[len(stored)-l.capacity:]
+		l.output.reset(l.head)
 	}
-	at := int(l.head % uint64(len(l.buf)))
-	n := copy(l.buf[at:], stored)
-	copy(l.buf, stored[n:])
+	l.output.append(stored)
 	l.head += uint64(len(stored))
 
 	l.sinceCheckpoint += uint64(len(p))
@@ -158,8 +155,8 @@ func (l *Log) Write(p []byte) (primaryDA int) {
 		l.sinceCheckpoint = 0
 	}
 
-	if l.head-l.start > uint64(len(l.buf)) {
-		l.dropBefore(l.head - uint64(len(l.buf)))
+	if l.head-l.start > uint64(l.capacity) {
+		l.dropBefore(l.head - uint64(l.capacity))
 	}
 
 	l.notify()
@@ -175,6 +172,7 @@ func (l *Log) Restart() {
 
 	l.head++
 	l.start, l.run = l.head, l.head
+	l.output.reset(l.head)
 	l.baseCols, l.baseRows = l.cols, l.rows
 	l.marks = nil
 	l.tracker = vt.Tracker{}
@@ -186,6 +184,7 @@ func (l *Log) Restart() {
 // dropBefore forgets everything before offset.
 func (l *Log) dropBefore(offset uint64) {
 	l.start = offset
+	l.output.dropBefore(offset)
 
 	keep := 0
 	for keep < len(l.marks) && l.marks[keep].offset < offset {
@@ -237,20 +236,15 @@ func (l *Log) Head() uint64 {
 	return l.head
 }
 
-// Tail copies the last n bytes still in the ring without altering replay.
+// Tail copies the last n bytes the log still keeps without altering replay.
 func (l *Log) Tail(n int) []byte {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	n = min(n, int(l.head-l.start))
 	if n <= 0 {
-		// A silent verifier never allocates the ring.
 		return nil
 	}
-	at := int((l.head - uint64(n)) % uint64(len(l.buf)))
-	buf := make([]byte, n)
-	k := copy(buf, l.buf[at:])
-	copy(buf[k:], l.buf)
-	return buf
+	return l.output.read(make([]byte, 0, n), l.head-uint64(n), n)
 }
 
 // sizeAt returns the terminal size in effect at offset.
@@ -358,9 +352,7 @@ func (l *Log) Next(c *Cursor, dst []byte, max int) (Item, bool) {
 		return Item{}, false
 	}
 	n := int(min(uint64(max), limit-c.Offset))
-	at := int(c.Offset % uint64(len(l.buf)))
-	dst = append(dst[:0], l.buf[at:min(at+n, len(l.buf))]...)
-	dst = append(dst, l.buf[:n-len(dst)]...)
+	dst = l.output.read(dst[:0], c.Offset, n)
 
 	item := Item{Kind: Output, Offset: c.Offset, Data: dst}
 	c.Offset += uint64(n)

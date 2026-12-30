@@ -1,7 +1,8 @@
-// What dialogs are made of.
+// What windows are made of: the thin window itself, its last line, a line to
+// type in with what it finds under it, and chips.
 
-import type { ComponentChildren } from "preact";
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { ComponentChildren, RefObject } from "preact";
+import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { t } from "../lib/i18n.ts";
 import { dialog, OS_LABEL, type Host } from "../lib/store.ts";
@@ -16,34 +17,30 @@ export function close() {
   if (open?.kind === "confirm" || open?.kind === "save-changes") open.resolve(false);
 }
 
-interface FrameProps {
-  title: string;
-  /** What the main button says. Without one there is nothing to do but close. */
-  action?: string;
-  danger?: boolean;
-  busy?: boolean;
-  busyText?: string;
-  error?: string;
-  disabled?: boolean;
-  onSubmit?: () => void;
-  /** How large it is, for one that must not follow its contents. */
-  size?: "task" | "project" | "sync" | "sign-in";
-  /** Beside the buttons. */
-  footer?: ComponentChildren;
-  children?: ComponentChildren;
+/** What Tab stops at. Rows under a line are not among it: the arrow keys lead to them. */
+export function stops(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex='0']")]
+    .filter((item) => item.tabIndex >= 0 && item.getClientRects().length);
 }
 
-export function Frame({ title, action, danger, busy, busyText, error, disabled, onSubmit, size, footer, children }: FrameProps) {
+/** Has Tab go round inside of an element. */
+export function roundTab(event: KeyboardEvent, root: HTMLElement): void {
+  const items = stops(root);
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  if (at >= 0 && (event.shiftKey ? at > 0 : at < items.length - 1)) return;
+  event.preventDefault();
+  (event.shiftKey ? items.at(-1) : items[0])?.focus();
+}
+
+/** Keeps the focus in a dialog, and closes it with Escape unless it is busy. */
+export function useModal(busy = false) {
   const box = useRef<HTMLDivElement>(null);
-  const locked = useRef(!!busy);
-  locked.current = !!busy;
+  const locked = useRef(busy);
+  locked.current = busy;
   useLayoutEffect(() => {
     const was = document.activeElement as HTMLElement | null;
     const root = box.current!;
-    const focusable = () => [...root.querySelectorAll<HTMLElement>(
-      "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex='0']",
-    )].filter((item) => item.getClientRects().length);
-    const first = root.querySelector<HTMLElement>("[data-first]") ?? focusable()[0] ?? root;
+    const first = root.querySelector<HTMLElement>("[data-first]") ?? stops(root)[0] ?? root;
     first.focus();
     if (first instanceof HTMLInputElement) first.select();
     // Keep the window behind out of the accessibility tree while the dialog is open.
@@ -52,14 +49,9 @@ export function Frame({ title, action, danger, busy, busyText, error, disabled, 
     const key = (event: KeyboardEvent) => {
       if (event.isComposing || event.defaultPrevented) return;
       if (event.key === "Escape" && !locked.current) { event.preventDefault(); close(); }
-      if (event.key === "Tab") {
-        const items = focusable();
-        const pos = items.indexOf(document.activeElement as HTMLElement);
-        if (pos < 0 || (event.shiftKey ? pos === 0 : pos === items.length - 1)) {
-          event.preventDefault();
-          (event.shiftKey ? items.at(-1) : items[0])?.focus();
-        }
-      }
+      if (event.key === "Tab") roundTab(event, root);
+      // The Enter that opened it, still held down, must not answer it as well.
+      if (event.key === "Enter" && event.repeat) event.preventDefault();
     };
     window.addEventListener("keydown", key);
     return () => {
@@ -68,30 +60,138 @@ export function Frame({ title, action, danger, busy, busyText, error, disabled, 
       if (was?.isConnected) was.focus({ preventScroll: true });
     };
   }, []);
+  return box;
+}
+
+interface FrameProps {
+  title: string;
+  /** Without a header the title is only said to those who cannot see the window. */
+  header?: boolean;
+  /** Beside the title. */
+  beside?: ComponentChildren;
+  width: number;
+  /** One that has a line at its top stays where that is while it grows. "middle"
+   * leaves room above it for a list. */
+  line?: boolean | "middle";
+  /** Closes with a button in its header, for one that has nothing to cancel. */
+  closes?: boolean;
+  busy?: boolean;
+  onSubmit?: () => void;
+  children?: ComponentChildren;
+}
+
+export function Frame({ title, header = true, beside, width, line, closes, busy, onSubmit, children }: FrameProps) {
+  const box = useModal(!!busy);
   return (
     <div class="scrim" onMouseDown={(e) => { if (!busy && e.target === e.currentTarget) close(); }}>
-      <div class={classes("dialog", size && "for-" + size)} ref={box} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
-        <form onSubmit={(e) => {
-          e.preventDefault();
-          if (!busy && !disabled) onSubmit?.();
-        }}>
-          <header><h1>{title}</h1>
-            <button type="button" class="ib" aria-label={t("Close", "닫기")} disabled={busy} onClick={close}><Icon name="x" size={17} /></button></header>
-          <fieldset class="dialog-body" disabled={busy}>{children}</fieldset>
-          {error && <div class="strip bad" role="alert"><Icon name="triangle-alert" size={17} /><span class="grow">{error}</span></div>}
-          <footer>
-            <fieldset class="grow dialog-aside" disabled={busy}>{footer}</fieldset>
-            <button type="button" class="btn quiet" disabled={busy} onClick={close}>{action ? t("Cancel", "취소") : t("Close", "닫기")}</button>
-            {action && <button type="submit" class={danger ? "btn del" : "btn main"} disabled={busy || disabled}>{busy ? busyText ?? t("Working…", "처리 중…") : action}</button>}
-          </footer>
+      <div class={classes("dialog", line && "line", line === "middle" && "middle")} style={{ width: width + "px" }} ref={box} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
+        <form onSubmit={(e) => { e.preventDefault(); if (!busy) onSubmit?.(); }}>
+          {header && <header><h1 class="cut">{title}</h1>{beside}<span class="grow" />
+            {closes && <button type="button" class="ib s" aria-label={t("Close", "닫기")} title={t("Close (Esc)", "닫기 (Esc)")} onClick={close}><Icon name="x" size={15} /></button>}</header>}
+          {children}
         </form>
       </div>
     </div>
   );
 }
 
-export function Field({ label, aside, children }: { label: string; aside?: ComponentChildren; children: ComponentChildren }) {
-  return <div class="field"><span class="label">{label}{aside}</span>{children}</div>;
+/** The last line of a window: the way back, and the button that says what it does. */
+export function Foot({ action, busy, busyText, disabled, danger, first, leave, error, children }: {
+  /** Without one there is only the way back. */
+  action?: string; busy?: boolean; busyText?: string; disabled?: boolean; danger?: boolean;
+  /** Which of the two has the focus at first, where nothing is typed. */
+  first?: "cancel" | "action";
+  /** Whether it can be closed while it is busy. */
+  leave?: boolean; error?: string; children?: ComponentChildren;
+}) {
+  return <>
+    {error && <p class="wrong" role="alert">{error}</p>}
+    <footer>
+      {children}<span class="grow" />
+      <button type="button" class="btn quiet" data-first={first === "cancel" || undefined} disabled={busy && !leave} onClick={close}>{t("Cancel", "취소")}</button>
+      {action && <button type="submit" class={danger ? "btn del" : "btn main"} data-first={first === "action" || undefined} disabled={busy || disabled}>{busy ? busyText ?? t("Working…", "처리 중…") : action}</button>}
+    </footer>
+  </>;
+}
+
+/** A field with its name before it. What is wrong with it stands under it. */
+export function Field({ label, wrong, children }: { label: string; wrong?: string; children: ComponentChildren }) {
+  return <div class="field"><span class="label">{label}</span>{children}{wrong && <span class="wrong" role="alert">{wrong}</span>}</div>;
+}
+
+export function Chip({ icon, text, label, open, menu = true, disabled, onClick }: {
+  icon?: ComponentChildren; text: ComponentChildren;
+  /** What it is about, where the text only has the value. */
+  label?: string; open?: boolean; menu?: boolean; disabled?: boolean; onClick: (event: MouseEvent & { currentTarget: HTMLButtonElement }) => void;
+}) {
+  return <button type="button" class={classes("chip", open && "on")} aria-label={label && typeof text === "string" ? label + ": " + text : label} title={label} aria-haspopup={menu ? "menu" : undefined}
+    aria-expanded={open} disabled={disabled} onClick={onClick}>{icon}<span class="cut">{text}</span>{menu && <Icon name="chevron-down" size={12} color="var(--dim)" />}</button>;
+}
+
+/** One thing that a line has found, or can do with what is typed. */
+export interface LineRow {
+  key: string;
+  icon?: ComponentChildren;
+  text: ComponentChildren;
+  /** Said more quietly after the text, such as where a folder is. */
+  where?: string;
+  aside?: ComponentChildren;
+  /** "had" has been taken already, and "problem" says what is in the way. */
+  tone?: "had" | "problem";
+  /** Without it there is nothing to pick. */
+  onPick?: () => void;
+  /** Only picked when it was gone to, and never just because nothing else is there. */
+  aloof?: boolean;
+}
+export type LineItem = LineRow | { key: string; under: string } | { key: string; rule: true };
+
+/** One line to type in. The rows under it say what Enter does, and the arrow keys choose between them. */
+export function Line({ label, value, change, icon, placeholder, mono, busy, bad, items = [], after, onEnter, onEmptyBack, field }: {
+  label: string; value: string; change: (value: string) => void; icon?: ComponentChildren; placeholder?: string; mono?: boolean; busy?: boolean; bad?: boolean;
+  items?: LineItem[]; after?: ComponentChildren;
+  /** For when no row is there to be picked. */
+  onEnter?: () => void;
+  /** Backspace with nothing typed goes back to where the line came from. */
+  onEmptyBack?: () => void;
+  field?: RefObject<HTMLInputElement | null>;
+}) {
+  const id = useId();
+  const list = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<string>();
+  const rows = items.filter((item): item is LineRow => "text" in item && !!item.onPick);
+  // The first one, until another is chosen.
+  const active = rows.find((row) => row.key === at) ?? rows.find((row) => !row.aloof);
+  const place = (row: LineRow) => id + "-" + items.indexOf(row);
+  const move = (step: number) => {
+    if (!rows.length) return;
+    const next = rows[active ? (rows.indexOf(active) + step + rows.length) % rows.length : step > 0 ? 0 : rows.length - 1]!;
+    setAt(next.key);
+    list.current?.children[items.indexOf(next)]?.scrollIntoView({ block: "nearest" });
+  };
+  return <>
+    <label class={classes("line-in", !!icon && "marked")}>{icon}
+      <input data-first ref={field} type="text" class={mono ? "mono" : undefined} role="combobox" aria-label={label} aria-autocomplete="list" aria-expanded={!!items.length} aria-controls={id}
+        aria-activedescendant={active && place(active)} aria-invalid={bad || undefined} placeholder={placeholder} value={value} readOnly={busy} autoComplete="off" spellcheck={false}
+        onInput={(e) => { setAt(undefined); change(e.currentTarget.value); }}
+        onKeyDown={(e) => {
+          if (e.isComposing || e.keyCode === 229) return;
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); move(e.key === "ArrowDown" ? 1 : -1); }
+          else if (e.key === "Enter") {
+            e.preventDefault();
+            if (!busy && !e.repeat) (active?.onPick ?? onEnter)?.();
+          } else if (e.key === "Backspace" && !value && onEmptyBack && !e.repeat) { e.preventDefault(); onEmptyBack(); }
+        }} />
+      {after}</label>
+    {!!items.length && <div class="line-rows scroll" role="listbox" aria-label={label} id={id} ref={list}>{items.map((item) => {
+      if ("rule" in item) return <div key={item.key} class="rule" role="presentation" />;
+      if ("under" in item) return <div key={item.key} class="under" role="presentation">{item.under}</div>;
+      const inner = <>{item.icon}<span class="cut grow">{item.text}{item.where && <span class="where">{item.where}</span>}</span>{item.aside && <span class="aside">{item.aside}</span>}</>;
+      if (!item.onPick) return <div key={item.key} class={classes("row", item.tone)} role={item.tone === "problem" ? "alert" : "presentation"}>{inner}</div>;
+      return <button key={item.key} type="button" tabIndex={-1} role="option" id={place(item)} aria-selected={item === active} class={classes("row", item.tone, item === active && "on")} disabled={busy}
+        // The focus stays where the text is.
+        onMouseDown={(e) => e.preventDefault()} onMouseMove={() => { if (at !== item.key) setAt(item.key); }} onClick={item.onPick}>{inner}</button>;
+    })}</div>}
+  </>;
 }
 
 export function hostName(host: Host): string {
@@ -115,60 +215,17 @@ export function Select({ label, value, icon, aside, items, disabled, small }: {
   );
 }
 
+const deviceIcon = (host: Host, size: number) => <Icon name={host.config.local ? "laptop" : "server"} size={size} color="var(--lilac)" />;
+const deviceItems = (available: Host[], host: Host, change: (id: string) => void): MenuItem[] =>
+  available.map((h) => ({ label: hostDetail(h), checked: h === host, onPick: () => change(h.config.id) }));
+
 export function HostSelect({ available, host, change }: { available: Host[]; host?: Host; change: (id: string) => void }) {
   if (!host) return null;
-  return <Select small label={t("Device", "기기")} value={hostName(host)} icon={<Icon name={host.config.local ? "laptop" : "server"} size={15} color="var(--lilac)" />}
-    items={available.map((h) => ({ label: hostDetail(h), checked: h === host, onPick: () => change(h.config.id) }))} />;
+  return <Select small label={t("Device", "기기")} value={hostName(host)} icon={deviceIcon(host, 15)} items={deviceItems(available, host, change)} />;
 }
 
-export interface Suggestion {
-  value: string;
-  hint?: string;
-  icon?: ComponentChildren;
-  /** What else picking it settles, besides the text. */
-  onPick?: () => void;
-}
-
-/** A text field that offers what it knows, and takes anything else as well. */
-export function Suggest({ label, value, change, options, icon, placeholder, aside, bad, first, fresh }: {
-  label: string; value: string; change: (value: string) => void; options: Suggestion[]; icon?: ComponentChildren;
-  placeholder?: string; aside?: ComponentChildren; bad?: boolean; first?: boolean; fresh?: Omit<Suggestion, "value">;
-}) {
-  const [open, setOpen] = useState(false);
-  const [at, setAt] = useState(-1);
-  const text = value.trim().toLowerCase();
-  const matches = options.filter((o) => o.value.toLowerCase().includes(text) && o.value !== value.trim()).slice(0, 6);
-  // What was typed comes first, as the one that will be used as it is.
-  const typed = fresh && text && !options.some((o) => o.value === value.trim());
-  const found: Suggestion[] = matches.length && typed ? [{ value: value.trim(), ...fresh }, ...matches] : matches;
-  const shown = open && found.length > 0;
-  const pick = (option: Suggestion) => { change(option.value); option.onPick?.(); setOpen(false); setAt(-1); };
-  return (
-    <div class="suggest">
-      <label class={classes("box", bad && "bad")}>{icon}
-        <input type="text" data-first={first || undefined} aria-label={label} role="combobox" aria-expanded={shown} aria-autocomplete="list" value={value} placeholder={placeholder}
-          autoComplete="off" spellcheck={false}
-          onInput={(e) => { change(e.currentTarget.value); setOpen(true); setAt(-1); }}
-          onBlur={() => setOpen(false)}
-          onKeyDown={(e) => {
-            if (e.isComposing) return;
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-              e.preventDefault();
-              if (!shown) return setOpen(true);
-              // One place more than there are rows: none of them.
-              const places = found.length + 1;
-              setAt((at + 1 + (e.key === "ArrowDown" ? 1 : -1) + places) % places - 1);
-            } else if (e.key === "Enter" && shown && found[at]) { e.preventDefault(); pick(found[at]); }
-            else if (e.key === "Escape" && shown) { e.preventDefault(); setOpen(false); }
-          }} />
-        {aside}
-      </label>
-      {shown && <div class="suggest-list" role="listbox">
-        {found.map((option, i) => <button key={i + option.value} type="button" tabIndex={-1} role="option" aria-selected={i === at} class="row"
-          onMouseDown={(e) => { e.preventDefault(); pick(option); }}>
-          {option.icon}<span class="cut grow">{option.value}</span>{option.hint && <span class="aside">{option.hint}</span>}
-        </button>)}
-      </div>}
-    </div>
-  );
+/** The same in a line, where there is a choice. */
+export function HostChip({ available, host, change, disabled }: { available: Host[]; host: Host; change: (id: string) => void; disabled?: boolean }) {
+  if (available.length < 2 && host.config.local) return null;
+  return <Chip label={t("Device", "기기")} text={hostName(host)} icon={deviceIcon(host, 14)} disabled={disabled} onClick={(e) => openMenu(e.currentTarget, deviceItems(available, host, change))} />;
 }

@@ -6,15 +6,16 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 import { changedFiles, inConflict, isNew } from "../lib/changes.ts";
 import { t } from "../lib/i18n.ts";
-import { deleteEntry } from "../lib/operations.ts";
+import { deleteEntry, renameEntry } from "../lib/operations.ts";
 import { baseName, dirName, isWithin, join, relative } from "../lib/paths.ts";
 import { prefs, setPref } from "../lib/preferences.ts";
-import { clientOf, dialog, frontTab, openFile, refreshGit, report, watch, type Workspace } from "../lib/store.ts";
+import { clientOf, frontTab, openFile, refreshGit, report, watch, type Workspace } from "../lib/store.ts";
 import { focusField } from "../lib/ui.ts";
 import { classes, load, save } from "../lib/util.ts";
 import { messageFor, nameError } from "../lib/validation.ts";
 import { FileMark, Icon, type IconName } from "./Icons.tsx";
 import { openMenu } from "./Menu.tsx";
+import { named, NameField, renaming } from "./Rename.tsx";
 
 /** What each open folder holds, by workspace key and path inside it. */
 const listingNotes = signal<Record<string, string>>({});
@@ -153,6 +154,7 @@ export function Files({ ws }: { ws: Workspace }) {
     finally { setCreating(false); }
   };
 
+  const fileId = (relativePath: string) => "file:" + ws.key + "\n" + relativePath;
   const context = (event: MouseEvent, relativePath: string, folder: boolean) => {
     const path = join(ws.path, relativePath, ws.host.os);
     openMenu(event, [
@@ -160,7 +162,7 @@ export function Files({ ws }: { ws: Workspace }) {
         { label: t("New file", "새 파일"), icon: small("file-plus"), onPick: () => begin(false, relativePath) },
         { label: t("New folder", "새 폴더"), icon: small("folder-plus"), onPick: () => begin(true, relativePath) },
       ] : [{ label: t("Open", "열기"), icon: small("file"), onPick: () => pick(relativePath) }]),
-      { label: t("Rename", "이름 바꾸기"), icon: small("pencil"), onPick: () => (dialog.value = { kind: "file-rename", workspace: ws, path }) },
+      { label: t("Rename", "이름 바꾸기"), icon: small("pencil"), onPick: () => (renaming.value = fileId(relativePath)) },
       { label: t("Copy path", "경로 복사"), icon: small("copy"), onPick: () => navigator.clipboard.writeText(path).catch(report) },
       { label: t("Copy relative path", "상대 경로 복사"), onPick: () => navigator.clipboard.writeText(relativePath).catch(report) },
       null,
@@ -175,6 +177,12 @@ export function Files({ ws }: { ws: Workspace }) {
     { label: t("Collapse all folders", "모든 폴더 접기"), icon: small("chevrons-down-up"), onPick: () => (expanded.value = { ...expanded.value, [ws.key]: {} }) },
     { label: t("Refresh", "새로 고침"), icon: small("refresh-cw"), onPick: () => refreshTree(ws) },
   ]);
+  const editing = (path: string) => renaming.value === fileId(path) && <NameField id={fileId(path)} value={baseName(path)} stem
+    save={async (name) => {
+      await renameEntry(ws, join(ws.path, path, ws.host.os), name);
+      if (needle.trim()) retry(attempt + 1);
+      await list(ws, dirName(path));
+    }} />;
   const newRow = (dir: string, depth: number) => draft && draft.dir === dir && (
     <label key=":new" class="node" style={{ paddingLeft: 8 + depth * 16 + 20 + "px" }}>
       <Icon name={draft.folder ? "folder" : "file"} size={15} color="var(--muted)" />
@@ -200,12 +208,14 @@ export function Files({ ws }: { ws: Workspace }) {
       const path = dir === "" ? entry.name : dir + "/" + entry.name;
       const folder = entry.type === "dir";
       const isOpen = folder && !!open[path];
-      rows.push(
-        <button key={path} type="button" role="treeitem" aria-level={depth + 1} aria-expanded={folder ? isOpen : undefined} aria-selected={path === active} title={path}
+      const slot = <span class="turn-slot">{folder && <Icon name={isOpen ? "chevron-down" : "chevron-right"} size={13} color="var(--dim)" />}</span>;
+      const mark = folder ? <Icon name={isOpen ? "folder-open" : "folder"} size={15} color="var(--muted)" /> : <FileMark path={path} />;
+      const field = editing(path);
+      rows.push(field ? <div key={path} class={classes("node", path === active && "on")} style={{ paddingLeft: 8 + depth * 16 + "px" }}>{slot}{mark}{field}</div> :
+        <button key={path} {...named(fileId(path))} type="button" role="treeitem" aria-level={depth + 1} aria-expanded={folder ? isOpen : undefined} aria-selected={path === active} title={path}
           class={classes("node", path === active && "on")} style={{ paddingLeft: 8 + depth * 16 + "px" }}
           onContextMenu={(e) => context(e, path, folder)} onClick={() => folder ? toggle(path) : pick(path)}>
-          <span class="turn-slot">{folder && <Icon name={isOpen ? "chevron-down" : "chevron-right"} size={13} color="var(--dim)" />}</span>
-          {folder ? <Icon name={isOpen ? "folder-open" : "folder"} size={15} color="var(--muted)" /> : <FileMark path={path} />}
+          {slot}{mark}
           <span class="cut grow">{entry.name}</span>
           {folder ? changedDirs.has(path) && !isOpen && <span class="dot faint" /> : <Dot file={files.get(path)} />}
         </button>,
@@ -253,8 +263,8 @@ export function Files({ ws }: { ws: Workspace }) {
         {rows}
         {note ? <p class="note">{note}</p> : !rows.length && listings.value[listingKey(ws, "")] && <p class="note">{t("Empty folder", "빈 폴더")}</p>}
       </> : found && <>
-        {found.map((path) => (
-          <button key={path} type="button" class={classes("node", path === active && "on")} title={path} onContextMenu={(e) => context(e, path, false)} onClick={() => pick(path)}>
+        {found.map((path) => editing(path) ? <div key={path} class="node"><FileMark path={path} />{editing(path)}</div> : (
+          <button key={path} {...named(fileId(path))} type="button" class={classes("node", path === active && "on")} title={path} onContextMenu={(e) => context(e, path, false)} onClick={() => pick(path)}>
             <FileMark path={path} /><span class="name">{baseName(path)}</span><span class="cut grow aside">{dirName(path)}</span><Dot file={files.get(path)} />
           </button>))}
         {searchNote ? <p class="note">{searchNote}{!found.length && <><br /><button type="button" class="link" onClick={() => retry(attempt + 1)}>{t("Try again", "다시 시도")}</button></>}</p>

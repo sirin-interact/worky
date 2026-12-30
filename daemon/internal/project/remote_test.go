@@ -37,7 +37,7 @@ func TestSyncRoundTrip(t *testing.T) {
 		t.Fatal("overwrote remote")
 	}
 	state, publish := syncPlan(t, repo, "push")
-	if state.Known || len(state.Outgoing) != 1 || state.PushURL == "" || state.Remote != "origin" {
+	if state.Known || state.Ahead != 1 || len(state.Outgoing) != 1 || state.PushURL == "" || state.Remote != "origin" {
 		t.Fatal(state)
 	}
 	if result, err := Sync(t.Context(), publish); err != nil || result.TrackingFailed {
@@ -50,6 +50,16 @@ func TestSyncRoundTrip(t *testing.T) {
 	if !state.Known || state.Tracking != "origin/main" || state.Ahead != 0 || state.Behind != 0 {
 		t.Fatal(state)
 	}
+	// Of a branch that is not there yet, only what the remote lacks counts.
+	run(t, repo, "switch", "-q", "-c", "feature")
+	if state, _ = syncPlan(t, repo, "push"); state.Known || state.Ahead != 0 || len(state.Outgoing) != 0 {
+		t.Fatal(state)
+	}
+	commit(t, repo, "feature", "only here")
+	if state, _ = syncPlan(t, repo, "push"); state.Ahead != 1 || len(state.Outgoing) != 1 || !strings.Contains(state.Outgoing[0], "only here") {
+		t.Fatal(state)
+	}
+	run(t, repo, "switch", "-q", "main")
 	peer := tempDir(t)
 	run(t, peer, "clone", "--no-local", bare, ".")
 	commit(t, peer, "워크트리.md", "peer changes")
@@ -164,5 +174,38 @@ func TestRemoteTargetChecks(t *testing.T) {
 	}
 	if _, err := Remote(protocol.GitRemoteParams{Path: repo, Remote: "missing"}); err == nil {
 		t.Fatal("unknown remote")
+	}
+}
+
+// A branch that was rewritten on the remote is followed, as git does by
+// itself, and does not fail every fetch from then on.
+func TestFetchAfterTheRemoteWasRewritten(t *testing.T) {
+	repo := newRepo(t, "app")
+	bare := tempDir(t)
+	run(t, bare, "init", "--bare")
+	if err := AddRemote(protocol.GitRemoteAddParams{Path: repo, Remote: "origin", Address: bare}); err != nil {
+		t.Fatal(err)
+	}
+	_, publish := syncPlan(t, repo, "push")
+	if _, err := Sync(t.Context(), publish); err != nil {
+		t.Fatal(err)
+	}
+	peer := tempDir(t)
+	run(t, peer, "clone", "--no-local", bare, ".")
+	commit(t, peer, "a", "first try")
+	run(t, peer, "push", "origin", "main")
+	_, fetch := syncPlan(t, repo, "fetch")
+	if _, err := Sync(t.Context(), fetch); err != nil {
+		t.Fatal(err)
+	}
+
+	run(t, peer, "commit", "--amend", "-m", "second try")
+	run(t, peer, "push", "--force", "origin", "main")
+	_, fetch = syncPlan(t, repo, "fetch")
+	if _, err := Sync(t.Context(), fetch); err != nil {
+		t.Fatalf("fetch after a rewrite: %v", err)
+	}
+	if run(t, repo, "rev-parse", "origin/main") != run(t, peer, "rev-parse", "HEAD") {
+		t.Error("the rewritten branch was not followed")
 	}
 }

@@ -134,6 +134,591 @@
         }
       }
     },
+    "agent.answer": {
+      "params": {
+        "answers?": [
+          {
+            "options": [
+              "string"
+            ],
+            "questionId": "string",
+            "text?": "string"
+          }
+        ],
+        "askId": "string",
+        "choice?": "string",
+        "sessionId": "string",
+        "text?": "string"
+      },
+      "result": {}
+    },
+    "agent.close": {
+      "params": {
+        "view": "number"
+      },
+      "result": {}
+    },
+    "agent.commands": {
+      "params": {
+        "sessionId": "string"
+      },
+      "result": {
+        "commands": [
+          {
+            "hint": "string",
+            "name": "string",
+            "terminal?": "boolean",
+            "text": "string"
+          }
+        ]
+      }
+    },
+    "agent.follow": {
+      "params": {
+        "id": "string",
+        "view": "number"
+      },
+      "result": {
+        "ended?": "boolean",
+        "id": "string",
+        "more?": "string",
+        "skipped?": "boolean",
+        "text": "string",
+        "view": "number"
+      }
+    },
+    "agent.handBack": {
+      "params": {
+        "askId?": "string",
+        "sessionId": "string"
+      },
+      "result": {}
+    },
+    "agent.interrupt": {
+      "params": {
+        "sessionId": "string",
+        "turn": "string"
+      },
+      "result": {}
+    },
+    "agent.more": {
+      "params": {
+        "before": "string",
+        "limit?": "number",
+        "view": "number"
+      },
+      "result": {
+        "before?": "string",
+        "steps": [
+          {
+            "at": "string",
+            "id": "string",
+            "images?": "number",
+            "kind": {
+              "oneOf": [
+                "command",
+                "compaction",
+                "error",
+                "notice",
+                "prompt",
+                "text",
+                "thinking",
+                "tool"
+              ]
+            },
+            "ms?": "number",
+            "pos": "number",
+            "quiet?": "boolean",
+            "state": {
+              "oneOf": [
+                "done",
+                "failed",
+                "refused",
+                "running",
+                "stopped",
+                "waiting"
+              ]
+            },
+            "text?": {
+              "lines": "number",
+              "more?": "string",
+              "text": "string"
+            },
+            "title?": "string",
+            "tokensAfter?": "number",
+            "tokensBefore?": "number",
+            "tool?": {
+              "added?": "number",
+              "count?": "number",
+              "exitCode?": "number",
+              "input?": {
+                "lines": "number",
+                "more?": "string",
+                "text": "string"
+              },
+              "name": "string",
+              "output?": {
+                "lines": "number",
+                "more?": "string",
+                "text": "string"
+              },
+              "patch?": {
+                "lines": "number",
+                "more?": "string",
+                "text": "string"
+              },
+              "path?": "string",
+              "removed?": "number",
+              "taskId?": "string",
+              "todos?": [
+                {
+                  "state": {
+                    "oneOf": [
+                      "doing",
+                      "done",
+                      "open"
+                    ]
+                  },
+                  "text": "string"
+                }
+              ],
+              "type": {
+                "oneOf": [
+                  "agent",
+                  "command",
+                  "edit",
+                  "hook",
+                  "mcp",
+                  "other",
+                  "plan",
+                  "question",
+                  "read",
+                  "search",
+                  "todos",
+                  "web"
+                ]
+              },
+              "what": "string"
+            }
+          }
+        ]
+      }
+    },
+    "agent.open": {
+      "params": {
+        "agentId?": "string",
+        "limit?": "number",
+        "sessionId": "string"
+      },
+      "result": {
+        "before?": "string",
+        "files?": "string",
+        "status?": {
+          "asks": [
+            {
+              "at": "string",
+              "choices?": [
+                {
+                  "decision": {
+                    "oneOf": [
+                      "allow",
+                      "deny"
+                    ]
+                  },
+                  "id": "string",
+                  "mode?": {
+                    "oneOf": [
+                      "all",
+                      "ask",
+                      "auto",
+                      "deny",
+                      "edits",
+                      "plan",
+                      "sandbox"
+                    ]
+                  },
+                  "reply?": "boolean",
+                  "rule?": "string",
+                  "scope?": {
+                    "oneOf": [
+                      "project",
+                      "session",
+                      "user"
+                    ]
+                  }
+                }
+              ],
+              "here": "boolean",
+              "id": "string",
+              "kind": {
+                "oneOf": [
+                  "other",
+                  "permission",
+                  "plan",
+                  "question",
+                  "trust"
+                ]
+              },
+              "optional?": "boolean",
+              "questions?": [
+                {
+                  "id": "string",
+                  "many?": "boolean",
+                  "options": [
+                    {
+                      "id": "string",
+                      "label": "string",
+                      "text": "string"
+                    }
+                  ],
+                  "other?": "boolean",
+                  "text": "string",
+                  "title": "string"
+                }
+              ],
+              "stepId?": "string",
+              "taskId?": "string",
+              "text?": {
+                "lines": "number",
+                "more?": "string",
+                "text": "string"
+              },
+              "tool?": {
+                "added?": "number",
+                "count?": "number",
+                "exitCode?": "number",
+                "input?": {
+                  "lines": "number",
+                  "more?": "string",
+                  "text": "string"
+                },
+                "name": "string",
+                "output?": {
+                  "lines": "number",
+                  "more?": "string",
+                  "text": "string"
+                },
+                "patch?": {
+                  "lines": "number",
+                  "more?": "string",
+                  "text": "string"
+                },
+                "path?": "string",
+                "removed?": "number",
+                "taskId?": "string",
+                "todos?": [
+                  {
+                    "state": {
+                      "oneOf": [
+                        "doing",
+                        "done",
+                        "open"
+                      ]
+                    },
+                    "text": "string"
+                  }
+                ],
+                "type": {
+                  "oneOf": [
+                    "agent",
+                    "command",
+                    "edit",
+                    "hook",
+                    "mcp",
+                    "other",
+                    "plan",
+                    "question",
+                    "read",
+                    "search",
+                    "todos",
+                    "web"
+                  ]
+                },
+                "what": "string"
+              }
+            }
+          ],
+          "can": [
+            {
+              "oneOf": [
+                "commands",
+                "interrupt",
+                "send",
+                "send_files",
+                "send_now",
+                "set_mode",
+                "set_model"
+              ]
+            }
+          ],
+          "context": {
+            "nullable": {
+              "tokens": "number",
+              "usedPercent": "number"
+            }
+          },
+          "conversation": "string",
+          "draft?": "boolean",
+          "effort": "string",
+          "mode": {
+            "nullable": {
+              "oneOf": [
+                "all",
+                "ask",
+                "auto",
+                "deny",
+                "edits",
+                "plan",
+                "sandbox"
+              ]
+            }
+          },
+          "model": "string",
+          "modes": [
+            {
+              "oneOf": [
+                "all",
+                "ask",
+                "auto",
+                "deny",
+                "edits",
+                "plan",
+                "sandbox"
+              ]
+            }
+          ],
+          "now": {
+            "nullable": {
+              "doing": {
+                "oneOf": [
+                  "agents",
+                  "asking",
+                  "compacting",
+                  "thinking",
+                  "tool",
+                  "writing"
+                ]
+              },
+              "startedAt": "string",
+              "text": "string",
+              "tokensIn": "number",
+              "tokensOut": "number",
+              "turn": "string"
+            }
+          },
+          "queue": [
+            {
+              "files?": "number",
+              "fixed?": "boolean",
+              "id": "string",
+              "text": "string"
+            }
+          ]
+        },
+        "steps": [
+          {
+            "at": "string",
+            "id": "string",
+            "images?": "number",
+            "kind": {
+              "oneOf": [
+                "command",
+                "compaction",
+                "error",
+                "notice",
+                "prompt",
+                "text",
+                "thinking",
+                "tool"
+              ]
+            },
+            "ms?": "number",
+            "pos": "number",
+            "quiet?": "boolean",
+            "state": {
+              "oneOf": [
+                "done",
+                "failed",
+                "refused",
+                "running",
+                "stopped",
+                "waiting"
+              ]
+            },
+            "text?": {
+              "lines": "number",
+              "more?": "string",
+              "text": "string"
+            },
+            "title?": "string",
+            "tokensAfter?": "number",
+            "tokensBefore?": "number",
+            "tool?": {
+              "added?": "number",
+              "count?": "number",
+              "exitCode?": "number",
+              "input?": {
+                "lines": "number",
+                "more?": "string",
+                "text": "string"
+              },
+              "name": "string",
+              "output?": {
+                "lines": "number",
+                "more?": "string",
+                "text": "string"
+              },
+              "patch?": {
+                "lines": "number",
+                "more?": "string",
+                "text": "string"
+              },
+              "path?": "string",
+              "removed?": "number",
+              "taskId?": "string",
+              "todos?": [
+                {
+                  "state": {
+                    "oneOf": [
+                      "doing",
+                      "done",
+                      "open"
+                    ]
+                  },
+                  "text": "string"
+                }
+              ],
+              "type": {
+                "oneOf": [
+                  "agent",
+                  "command",
+                  "edit",
+                  "hook",
+                  "mcp",
+                  "other",
+                  "plan",
+                  "question",
+                  "read",
+                  "search",
+                  "todos",
+                  "web"
+                ]
+              },
+              "what": "string"
+            }
+          }
+        ],
+        "tasks?": [
+          {
+            "endedAt?": "string",
+            "exitCode?": "number",
+            "id": "string",
+            "input?": {
+              "lines": "number",
+              "more?": "string",
+              "text": "string"
+            },
+            "name": "string",
+            "startedAt": "string",
+            "state": {
+              "oneOf": [
+                "done",
+                "failed",
+                "refused",
+                "running",
+                "stopped",
+                "waiting"
+              ]
+            },
+            "stepId?": "string",
+            "title": "string",
+            "tokens?": "number",
+            "tools?": "number",
+            "type": {
+              "oneOf": [
+                "agent",
+                "command",
+                "other"
+              ]
+            }
+          }
+        ],
+        "view": "number"
+      }
+    },
+    "agent.read": {
+      "params": {
+        "ref": "string",
+        "sessionId": "string"
+      },
+      "result": {
+        "next?": "string",
+        "text": "string"
+      }
+    },
+    "agent.send": {
+      "params": {
+        "clear?": "boolean",
+        "files?": [
+          "string"
+        ],
+        "id": "string",
+        "now?": "boolean",
+        "sessionId": "string",
+        "text": "string"
+      },
+      "result": {
+        "queued": "boolean"
+      }
+    },
+    "agent.setMode": {
+      "params": {
+        "mode": {
+          "oneOf": [
+            "all",
+            "ask",
+            "auto",
+            "deny",
+            "edits",
+            "plan",
+            "sandbox"
+          ]
+        },
+        "sessionId": "string"
+      },
+      "result": {}
+    },
+    "agent.setModel": {
+      "params": {
+        "effort?": "string",
+        "model": "string",
+        "sessionId": "string"
+      },
+      "result": {}
+    },
+    "agent.subscribe": {
+      "params": {},
+      "result": {}
+    },
+    "agent.takeBack": {
+      "params": {
+        "id": "string",
+        "sessionId": "string"
+      },
+      "result": {
+        "files": [
+          "string"
+        ],
+        "text": "string"
+      }
+    },
+    "agent.unfollow": {
+      "params": {
+        "id": "string",
+        "view": "number"
+      },
+      "result": {}
+    },
     "attempt.ask": {
       "params": {
         "attemptId": "string",
@@ -248,6 +833,161 @@
         "runId": "string",
         "seq": "number"
       }
+    },
+    "device.connect": {
+      "params": {
+        "link": "string"
+      },
+      "result": {
+        "device": {
+          "addedAt": "string",
+          "connected": "boolean",
+          "id": "string",
+          "name": "string",
+          "os?": {
+            "oneOf": [
+              "darwin",
+              "linux",
+              "windows"
+            ]
+          },
+          "seenAt": "string"
+        }
+      }
+    },
+    "device.link": {
+      "params": {},
+      "result": {
+        "expiresAt": "string",
+        "link": "string",
+        "qr": [
+          "string"
+        ]
+      }
+    },
+    "device.list": {
+      "params": {},
+      "result": {
+        "allowed": [
+          {
+            "addedAt": "string",
+            "connected": "boolean",
+            "id": "string",
+            "name": "string",
+            "os?": {
+              "oneOf": [
+                "darwin",
+                "linux",
+                "windows"
+              ]
+            },
+            "seenAt": "string"
+          }
+        ],
+        "known": [
+          {
+            "addedAt": "string",
+            "connected": "boolean",
+            "id": "string",
+            "name": "string",
+            "os?": {
+              "oneOf": [
+                "darwin",
+                "linux",
+                "windows"
+              ]
+            },
+            "seenAt": "string"
+          }
+        ],
+        "linkUntil": "string"
+      }
+    },
+    "device.remove": {
+      "params": {
+        "deviceId": "string",
+        "side": {
+          "oneOf": [
+            "allowed",
+            "known"
+          ]
+        }
+      },
+      "result": {}
+    },
+    "device.rename": {
+      "params": {
+        "deviceId": "string",
+        "name": "string",
+        "side": {
+          "oneOf": [
+            "allowed",
+            "known"
+          ]
+        }
+      },
+      "result": {}
+    },
+    "device.unlink": {
+      "params": {
+        "link": "string"
+      },
+      "result": {}
+    },
+    "folder.find": {
+      "params": {
+        "find": "number",
+        "query": "string"
+      },
+      "result": {
+        "folders": [
+          {
+            "at?": "string",
+            "branch": "string",
+            "path": "string",
+            "repo": "boolean"
+          }
+        ],
+        "truncated": "boolean"
+      }
+    },
+    "folder.recent": {
+      "params": {
+        "also?": [
+          "string"
+        ]
+      },
+      "result": {
+        "folders": [
+          {
+            "at?": "string",
+            "branch": "string",
+            "path": "string",
+            "repo": "boolean"
+          }
+        ],
+        "truncated": "boolean"
+      }
+    },
+    "folder.scan": {
+      "params": {
+        "path": "string"
+      },
+      "result": {
+        "folders": [
+          {
+            "at?": "string",
+            "branch": "string",
+            "path": "string",
+            "repo": "boolean"
+          }
+        ],
+        "truncated": "boolean"
+      }
+    },
+    "folder.stop": {
+      "params": {},
+      "result": {}
     },
     "fs.list": {
       "params": {
@@ -647,48 +1387,6 @@
           "map": "string"
         },
         "shell": "string"
-      }
-    },
-    "network.list": {
-      "params": {},
-      "result": {
-        "interfaces": [
-          {
-            "addresses": [
-              "string"
-            ],
-            "error": "string",
-            "fixed": "boolean",
-            "id": "string",
-            "name": "string",
-            "shared": "boolean",
-            "tailscale": "boolean"
-          }
-        ],
-        "port": "number"
-      }
-    },
-    "network.share": {
-      "params": {
-        "interfaces": [
-          "string"
-        ]
-      },
-      "result": {
-        "interfaces": [
-          {
-            "addresses": [
-              "string"
-            ],
-            "error": "string",
-            "fixed": "boolean",
-            "id": "string",
-            "name": "string",
-            "shared": "boolean",
-            "tailscale": "boolean"
-          }
-        ],
-        "port": "number"
       }
     },
     "project.add": {
@@ -1234,6 +1932,15 @@
             ]
           },
           "activityAt": "string",
+          "agents?": [
+            {
+              "id": "string",
+              "name": "string",
+              "startedAt": "string",
+              "title": "string",
+              "waiting?": "boolean"
+            }
+          ],
           "cols": "number",
           "command": [
             "string"
@@ -1259,6 +1966,7 @@
             "message": "string",
             "waiting": "boolean"
           },
+          "readable?": "boolean",
           "rows": "number",
           "sizeOwner": {
             "nullable": "string"
@@ -1301,6 +2009,15 @@
               ]
             },
             "activityAt": "string",
+            "agents?": [
+              {
+                "id": "string",
+                "name": "string",
+                "startedAt": "string",
+                "title": "string",
+                "waiting?": "boolean"
+              }
+            ],
             "cols": "number",
             "command": [
               "string"
@@ -1326,6 +2043,7 @@
               "message": "string",
               "waiting": "boolean"
             },
+            "readable?": "boolean",
             "rows": "number",
             "sizeOwner": {
               "nullable": "string"
@@ -1372,6 +2090,15 @@
             ]
           },
           "activityAt": "string",
+          "agents?": [
+            {
+              "id": "string",
+              "name": "string",
+              "startedAt": "string",
+              "title": "string",
+              "waiting?": "boolean"
+            }
+          ],
           "cols": "number",
           "command": [
             "string"
@@ -1397,6 +2124,7 @@
             "message": "string",
             "waiting": "boolean"
           },
+          "readable?": "boolean",
           "rows": "number",
           "sizeOwner": {
             "nullable": "string"
@@ -1452,6 +2180,15 @@
             ]
           },
           "activityAt": "string",
+          "agents?": [
+            {
+              "id": "string",
+              "name": "string",
+              "startedAt": "string",
+              "title": "string",
+              "waiting?": "boolean"
+            }
+          ],
           "cols": "number",
           "command": [
             "string"
@@ -1477,6 +2214,7 @@
             "message": "string",
             "waiting": "boolean"
           },
+          "readable?": "boolean",
           "rows": "number",
           "sizeOwner": {
             "nullable": "string"
@@ -1915,6 +2653,29 @@
       },
       "result": {}
     },
+    "usage.agy": {
+      "params": {},
+      "result": {
+        "primary": {
+          "nullable": {
+            "resetsAt?": "number",
+            "usedPercent": {
+              "nullable": "number"
+            },
+            "windowDurationMins?": "number"
+          }
+        },
+        "secondary": {
+          "nullable": {
+            "resetsAt?": "number",
+            "usedPercent": {
+              "nullable": "number"
+            },
+            "windowDurationMins?": "number"
+          }
+        }
+      }
+    },
     "usage.codex": {
       "params": {},
       "result": {
@@ -2010,6 +2771,420 @@
         }
       }
     },
+    "agent.changed": {
+      "append?": [
+        {
+          "id": "string",
+          "text": "string"
+        }
+      ],
+      "before?": "string",
+      "gone?": [
+        "string"
+      ],
+      "reset?": "boolean",
+      "status?": {
+        "asks": [
+          {
+            "at": "string",
+            "choices?": [
+              {
+                "decision": {
+                  "oneOf": [
+                    "allow",
+                    "deny"
+                  ]
+                },
+                "id": "string",
+                "mode?": {
+                  "oneOf": [
+                    "all",
+                    "ask",
+                    "auto",
+                    "deny",
+                    "edits",
+                    "plan",
+                    "sandbox"
+                  ]
+                },
+                "reply?": "boolean",
+                "rule?": "string",
+                "scope?": {
+                  "oneOf": [
+                    "project",
+                    "session",
+                    "user"
+                  ]
+                }
+              }
+            ],
+            "here": "boolean",
+            "id": "string",
+            "kind": {
+              "oneOf": [
+                "other",
+                "permission",
+                "plan",
+                "question",
+                "trust"
+              ]
+            },
+            "optional?": "boolean",
+            "questions?": [
+              {
+                "id": "string",
+                "many?": "boolean",
+                "options": [
+                  {
+                    "id": "string",
+                    "label": "string",
+                    "text": "string"
+                  }
+                ],
+                "other?": "boolean",
+                "text": "string",
+                "title": "string"
+              }
+            ],
+            "stepId?": "string",
+            "taskId?": "string",
+            "text?": {
+              "lines": "number",
+              "more?": "string",
+              "text": "string"
+            },
+            "tool?": {
+              "added?": "number",
+              "count?": "number",
+              "exitCode?": "number",
+              "input?": {
+                "lines": "number",
+                "more?": "string",
+                "text": "string"
+              },
+              "name": "string",
+              "output?": {
+                "lines": "number",
+                "more?": "string",
+                "text": "string"
+              },
+              "patch?": {
+                "lines": "number",
+                "more?": "string",
+                "text": "string"
+              },
+              "path?": "string",
+              "removed?": "number",
+              "taskId?": "string",
+              "todos?": [
+                {
+                  "state": {
+                    "oneOf": [
+                      "doing",
+                      "done",
+                      "open"
+                    ]
+                  },
+                  "text": "string"
+                }
+              ],
+              "type": {
+                "oneOf": [
+                  "agent",
+                  "command",
+                  "edit",
+                  "hook",
+                  "mcp",
+                  "other",
+                  "plan",
+                  "question",
+                  "read",
+                  "search",
+                  "todos",
+                  "web"
+                ]
+              },
+              "what": "string"
+            }
+          }
+        ],
+        "can": [
+          {
+            "oneOf": [
+              "commands",
+              "interrupt",
+              "send",
+              "send_files",
+              "send_now",
+              "set_mode",
+              "set_model"
+            ]
+          }
+        ],
+        "context": {
+          "nullable": {
+            "tokens": "number",
+            "usedPercent": "number"
+          }
+        },
+        "conversation": "string",
+        "draft?": "boolean",
+        "effort": "string",
+        "mode": {
+          "nullable": {
+            "oneOf": [
+              "all",
+              "ask",
+              "auto",
+              "deny",
+              "edits",
+              "plan",
+              "sandbox"
+            ]
+          }
+        },
+        "model": "string",
+        "modes": [
+          {
+            "oneOf": [
+              "all",
+              "ask",
+              "auto",
+              "deny",
+              "edits",
+              "plan",
+              "sandbox"
+            ]
+          }
+        ],
+        "now": {
+          "nullable": {
+            "doing": {
+              "oneOf": [
+                "agents",
+                "asking",
+                "compacting",
+                "thinking",
+                "tool",
+                "writing"
+              ]
+            },
+            "startedAt": "string",
+            "text": "string",
+            "tokensIn": "number",
+            "tokensOut": "number",
+            "turn": "string"
+          }
+        },
+        "queue": [
+          {
+            "files?": "number",
+            "fixed?": "boolean",
+            "id": "string",
+            "text": "string"
+          }
+        ]
+      },
+      "steps?": [
+        {
+          "at": "string",
+          "id": "string",
+          "images?": "number",
+          "kind": {
+            "oneOf": [
+              "command",
+              "compaction",
+              "error",
+              "notice",
+              "prompt",
+              "text",
+              "thinking",
+              "tool"
+            ]
+          },
+          "ms?": "number",
+          "pos": "number",
+          "quiet?": "boolean",
+          "state": {
+            "oneOf": [
+              "done",
+              "failed",
+              "refused",
+              "running",
+              "stopped",
+              "waiting"
+            ]
+          },
+          "text?": {
+            "lines": "number",
+            "more?": "string",
+            "text": "string"
+          },
+          "title?": "string",
+          "tokensAfter?": "number",
+          "tokensBefore?": "number",
+          "tool?": {
+            "added?": "number",
+            "count?": "number",
+            "exitCode?": "number",
+            "input?": {
+              "lines": "number",
+              "more?": "string",
+              "text": "string"
+            },
+            "name": "string",
+            "output?": {
+              "lines": "number",
+              "more?": "string",
+              "text": "string"
+            },
+            "patch?": {
+              "lines": "number",
+              "more?": "string",
+              "text": "string"
+            },
+            "path?": "string",
+            "removed?": "number",
+            "taskId?": "string",
+            "todos?": [
+              {
+                "state": {
+                  "oneOf": [
+                    "doing",
+                    "done",
+                    "open"
+                  ]
+                },
+                "text": "string"
+              }
+            ],
+            "type": {
+              "oneOf": [
+                "agent",
+                "command",
+                "edit",
+                "hook",
+                "mcp",
+                "other",
+                "plan",
+                "question",
+                "read",
+                "search",
+                "todos",
+                "web"
+              ]
+            },
+            "what": "string"
+          }
+        }
+      ],
+      "tasks?": [
+        {
+          "endedAt?": "string",
+          "exitCode?": "number",
+          "id": "string",
+          "input?": {
+            "lines": "number",
+            "more?": "string",
+            "text": "string"
+          },
+          "name": "string",
+          "startedAt": "string",
+          "state": {
+            "oneOf": [
+              "done",
+              "failed",
+              "refused",
+              "running",
+              "stopped",
+              "waiting"
+            ]
+          },
+          "stepId?": "string",
+          "title": "string",
+          "tokens?": "number",
+          "tools?": "number",
+          "type": {
+            "oneOf": [
+              "agent",
+              "command",
+              "other"
+            ]
+          }
+        }
+      ],
+      "view": "number"
+    },
+    "agent.output": {
+      "ended?": "boolean",
+      "id": "string",
+      "more?": "string",
+      "skipped?": "boolean",
+      "text": "string",
+      "view": "number"
+    },
+    "device.changed": {
+      "allowed": [
+        {
+          "addedAt": "string",
+          "connected": "boolean",
+          "id": "string",
+          "name": "string",
+          "os?": {
+            "oneOf": [
+              "darwin",
+              "linux",
+              "windows"
+            ]
+          },
+          "seenAt": "string"
+        }
+      ],
+      "known": [
+        {
+          "addedAt": "string",
+          "connected": "boolean",
+          "id": "string",
+          "name": "string",
+          "os?": {
+            "oneOf": [
+              "darwin",
+              "linux",
+              "windows"
+            ]
+          },
+          "seenAt": "string"
+        }
+      ],
+      "linkUntil": "string"
+    },
+    "device.joined": {
+      "device": {
+        "addedAt": "string",
+        "connected": "boolean",
+        "id": "string",
+        "name": "string",
+        "os?": {
+          "oneOf": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        "seenAt": "string"
+      }
+    },
+    "folder.found": {
+      "find": "number",
+      "folders": [
+        {
+          "at?": "string",
+          "branch": "string",
+          "path": "string",
+          "repo": "boolean"
+        }
+      ]
+    },
     "fs.changed": {
       "ended?": "boolean",
       "names?": [
@@ -2074,6 +3249,15 @@
           ]
         },
         "activityAt": "string",
+        "agents?": [
+          {
+            "id": "string",
+            "name": "string",
+            "startedAt": "string",
+            "title": "string",
+            "waiting?": "boolean"
+          }
+        ],
         "cols": "number",
         "command": [
           "string"
@@ -2099,6 +3283,7 @@
           "message": "string",
           "waiting": "boolean"
         },
+        "readable?": "boolean",
         "rows": "number",
         "sizeOwner": {
           "nullable": "string"
@@ -2137,6 +3322,15 @@
           ]
         },
         "activityAt": "string",
+        "agents?": [
+          {
+            "id": "string",
+            "name": "string",
+            "startedAt": "string",
+            "title": "string",
+            "waiting?": "boolean"
+          }
+        ],
         "cols": "number",
         "command": [
           "string"
@@ -2162,6 +3356,7 @@
           "message": "string",
           "waiting": "boolean"
         },
+        "readable?": "boolean",
         "rows": "number",
         "sizeOwner": {
           "nullable": "string"
@@ -2299,6 +3494,7 @@
     }
   },
   "numbers": {
+    "MAX_AGENT_MESSAGE": 65536,
     "MAX_FILE_CHUNK": 524288,
     "MAX_FRAME_PAYLOAD": 65536,
     "MIN_PROTOCOL_VERSION": 1,

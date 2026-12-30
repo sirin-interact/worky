@@ -39,6 +39,9 @@ func (c *conn) start(id uint64, method string, run work) {
 			c.waiting.Add(-1)
 			return
 		}
+		if c.ctx.Err() != nil {
+			return // nobody waits for it, and who asked may not ask any more
+		}
 		result, then, perr := guarded(method, run)
 		// The slot is kept until the response is on the wire, so a client
 		// that does not read cannot make responses pile up.
@@ -108,12 +111,30 @@ func (c *conn) background(req protocol.Request) work {
 	if work := c.teamWork(req); work != nil {
 		return work
 	}
+	if work := c.deviceWork(req); work != nil {
+		return work
+	}
+	if work := c.folderWork(req); work != nil {
+		return work
+	}
+	if work := c.agentWork(req); work != nil {
+		return work
+	}
 
 	switch req.Method {
 	case protocol.MethodDaemonStop:
 		return func() (any, func(), *protocol.Error) {
 			slog.Info("a client stops the daemon", "remote", c.remote)
-			return empty{}, c.srv.Stop, nil
+			stop := c.srv.Stop
+			if stop != nil {
+				// The daemon stops once the answer is out. A client that is
+				// gone before it has the answer asked all the same.
+				go func() {
+					<-c.ctx.Done()
+					stop()
+				}()
+			}
+			return empty{}, stop, nil
 		}
 
 	case protocol.MethodSessionClose:
@@ -121,17 +142,12 @@ func (c *conn) background(req protocol.Request) work {
 		// worktree, for what it did last.
 		return c.touches(do(req, func(p protocol.SessionIDParams) *protocol.Error { return sessions.Close(p.SessionID) }))
 
-	case protocol.MethodNetworkList:
-		return answer(req, func(empty) (protocol.NetworkResult, *protocol.Error) { return c.srv.Sharer.Status() })
-	case protocol.MethodNetworkShare:
-		return answer(req, func(p protocol.NetworkShareParams) (protocol.NetworkResult, *protocol.Error) {
-			return c.srv.Sharer.Set(p.Interfaces)
-		})
-
 	case protocol.MethodHostInfo:
 		return answer(req, func(empty) (protocol.HostInfo, *protocol.Error) { return sessions.HostInfo(), nil })
 	case protocol.MethodUsageCodex:
 		return answer(req, func(empty) (protocol.RateLimits, *protocol.Error) { return session.ReadCodex(c.ctx) })
+	case protocol.MethodUsageAgy:
+		return answer(req, func(empty) (protocol.RateLimits, *protocol.Error) { return session.ReadAgy(c.ctx) })
 	case protocol.MethodGitRemote:
 		return answer(req, project.Remote)
 	case protocol.MethodGitRemoteAdd:

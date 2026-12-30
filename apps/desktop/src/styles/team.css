@@ -30,5 +30,3 @@
 .todo-body { color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .todo-note p { color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .todo-note .aside { color: var(--dim); font-size: 12.5px; }
-.members .where { color: var(--dim); font-size: 12.5px; }
-.field .aside { color: var(--dim); font-size: 12.5px; }

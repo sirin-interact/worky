@@ -32,18 +32,22 @@ The app speaks English and Korean. It starts in the system's language, and
 A **project** is a Git repository. A **task** is one of its worktrees with
 whatever runs in it.
 
-1. Choose **Add project** to browse the selected device, create a repository,
-   initialize a folder or clone from HTTPS, SSH or an absolute path on the
-   device. Git handles authentication. Embedded passwords are rejected. A
-   directory inside a linked worktree opens that worktree. In the list, a
-   folder that is a Git checkout shows its branch. A click picks a folder, and
-   a double-click or its arrow goes into it.
-2. Use **+** on a project to create a task: a branch, and an agent or a shell
-   to start in it. An agent can be given a model, an effort and a mode, as far
-   as its CLI takes them. What is not picked is not passed, so the CLI's own
-   settings decide, permissions included. The line at the bottom is the
-   command that will run, and can be edited. The options are kept for the
-   next time. Agents have to be installed and signed in on that device.
+1. **Add project** has one line. A part of a folder's name looks for it on the
+   device, a path lists what is in it, and an address of a repository clones it,
+   from HTTPS, SSH or an absolute path. Until something is typed it shows the
+   folders you and your agents have worked in. The arrow keys pick a row and
+   Enter takes it. A folder that is no repository can be made one, and from one
+   with several repositories in it you choose the ones to add. Git handles
+   authentication. Embedded passwords are rejected. A directory inside a linked
+   worktree opens that worktree. A clone goes on when the window is closed.
+2. Use **+** on a project to create a task. Type its branch, new or existing.
+   Under it are the project, where the branch starts, and what to work with: an
+   agent or a shell. An agent can be given a model, an effort and a mode, as far
+   as its CLI takes them, and an account where there are several. What is not
+   picked is not passed, so the CLI's own settings decide, permissions included.
+   The last line there is the command that will run, and can be edited. The
+   options are kept for the next time. Agents have to be installed and signed in
+   on that device.
 3. The list on the left shows what each task is about and whether its agent
    works, waits for you or is done. A task is named after what its agent does
    until you rename it.
@@ -62,11 +66,14 @@ whatever runs in it.
    the review, which goes through the files one by one: stage, discard or
    open. F7 and Shift+F7 move between them. Discarding asks first and cannot
    be undone. Only staged files are committed.
-7. The button beside the branch pushes or pulls the commits that are due. The
-   branch name opens a dialog to add a remote, fetch, fast-forward or push. A
-   pull needs a clean worktree and refuses a merge commit or rebase. A push
-   goes to one branch of the same name. Use the terminal for merges, other
-   refspecs or interactive authentication.
+7. The button beside the branch pushes or pulls what is due. The branch itself
+   lists the commits that one side has and the other lacks, with a button that
+   pushes, pulls or fetches. The button opens that list too where there is
+   something to decide: a branch that is not on the remote yet, commits on both
+   sides, or changed files in the way of a pull. The remote at the top changes
+   to another one, or adds one. A pull needs a clean worktree and refuses a
+   merge commit or rebase. A push goes to one branch of the same name. Use the
+   terminal for merges, other refspecs or interactive authentication.
 
 The last task, open tabs, window bounds, panel sizes and theme are remembered
 locally. Save edits before quitting. Worky asks before discarding unsaved
@@ -78,17 +85,18 @@ uses an exclusive create to protect any replacement.
 
 ### Start with a request
 
-Type a request in an empty task or in the agent options dialog. Enter
-starts it and Shift+Enter inserts a line. Built-in launchers keep your
-model and effort settings. An ordinary request starts one interactive
-session in the chosen worktree. Custom commands and shells still open
-as terminals.
+A new task opens with an empty line for a request. Enter starts it and
+Shift+Enter inserts a line. Without a word in it, Enter just opens what stands
+under the line, which also changes the agent and its options. **New request** in
+the menu of **+** shows the line again in a task that has tabs. An ordinary
+request starts one interactive session in the task's worktree. Custom commands
+and shells still open as terminals.
 
-If a worker asks through Worky, open **Your decisions**. **Still working**
-means it can continue independently. **Waiting** means the answer is now
-needed. A waiting worker may have to regain an execution slot after you
-answer. Approving a verified commit is a separate action. Prompts from
-the CLI itself stay in its terminal.
+If a worker asks through Worky, **Your decisions** above the tasks leads to the
+task it works in, where the question is answered at the bottom. With several,
+it lists them first. A worker may have to regain an execution slot after you
+answer. Approving a verified commit is a separate action. What
+the CLI itself asks is answered in its own tab.
 
 For independent edits, start with `In parallel` or `병렬로 처리해줘` and list
 two to four edits with exact repository-relative paths on separate lines.
@@ -99,9 +107,9 @@ In parallel
 - docs/guide.md: Add the first-run instructions
 ```
 
-![Choosing a launcher for two independent edits](docs/parallel-request.png)
+![A request for two independent edits in a new task](docs/parallel-request.png)
 
-The hint above **Start** shows when the request qualifies. Worky uses up
+The hint under the line shows when the request qualifies. Worky uses up
 to two slots. It keeps a single interactive session for a dirty worktree,
 a single-slot device, dependencies, ambiguous instructions and unsupported
 files. The built-in checks cover whitespace for documentation, syntax for
@@ -112,15 +120,17 @@ Parallel edits run the selected CLI noninteractively. Use a trusted
 project and a CLI already configured to edit and commit in its worktree.
 Worky does not raise its permissions. No commit, edits outside the
 specified path or a failing check stop that result from being integrated.
-Open **Parallel tasks** for verification details, retries and the
-integration branch. If an agent runs into its usage limit, the edits it has
+**Parallel tasks** above the task list has verification details and the
+integration branch. The workers stand under the task they were started from.
+The menu of the run, which each of them has as well,
+retries and stops them. If an agent runs into its usage limit, the edits it has
 not started are held. **Retry** on the failed one lets them go on too.
-Before the merge starts, **Add an independent edit**
+Before the merge starts, **Add an edit** there
 takes one more file and edit instruction with the same launcher settings,
 up to four edits in total. It uses the original base and includes the new
 result in the pending merge. The original workers and answers stay in place.
 
-![Adding an edit while a worker waits for a decision and has an incoming update](docs/pending-decision.png)
+![A worker waits for a decision while the others go on](docs/pending-decision.png)
 
 On a daemon with `worker.inbox`, **Worker updates** shows facts sent between
 parallel tasks. Workers are prompted to check at startup, after an answer
@@ -128,30 +138,62 @@ and before committing. The CLI must cooperate. A fetched update stays
 pending until the recipient reports it as applied or skipped. An expired
 update was never confirmed. Worky verifies the resulting files separately.
 
-![The recipient reported applying the API update and all four checks passed](docs/worker-updates.png)
+![The recipient reported applying the API update and all checks passed](docs/worker-updates.png)
 
 Your starting branch stays where it was. Review and
 merge the result yourself. **Release worktrees** removes reservations and
 keeps the branches, files and history.
 
+### What an agent does
+
+Where the daemon can read what an agent writes down, its tab shows the
+conversation and not the terminal: what was said, each tool with its input and
+output, changed files, and what it is doing now. That goes for Claude Code from
+2.1.340 on and Codex from 0.180.0 on. Others show their terminal, and so does
+everything with an older daemon. Nothing about the agent changes. It runs
+in its terminal as before, and the second button at the top right goes there and
+back. The first one opens every line, with times.
+
+Enter sends. While the agent works, a message waits until its turn is over and
+can be taken back until then. `/` lists the commands. Pictures and files are
+pasted or dropped, up to 8 MB each. The line under the input shows the mode,
+how full the context is and the model. The mode and the model are changed in the
+terminal. Its buttons list the subagents and the commands in the background.
+Subagents also stand under their task on the left, and lead to what each does.
+
+A question or a request for leave takes the place of the input. Keys are not
+taken for an answer in the first half second, or longer while you were typing,
+and what you typed is still there afterwards. What only the terminal can answer
+says so and leads there.
+
+Only the lines near the screen are drawn, and of a long conversation only a part
+is kept. The rest is read again when you scroll there.
+
 ### Other devices
 
-**Settings → Devices** connects to a daemon on another machine by address and
-token. The token grants machine-level file and terminal access. Traffic is
-encrypted over Tailscale, over WSS through a TLS proxy or through an SSH
-tunnel. The dialog says so when an address is none of these. Remembered tokens
-are stored in the OS credential store, associated with the saved device and
-its exact address. Removing a device removes its saved credential and leaves
-its files and processes intact.
+**Settings → Devices** connects this computer with others. On the one to work on,
+*Create link* shows a link and a QR code of it. A server without a screen prints
+them with `workyd link`. On the one to work from, *Add device* takes the link. It
+is good for one device and ten minutes, and whoever uses it gets the files and
+terminals of that computer.
 
-The same page chooses which of this computer's networks others may reach it
-on. None is chosen at first. There is no relay server: a device connects over
-a network it already has.
+The connection is encrypted between the two daemons, which know each other by
+their keys. There is no relay server: the computers have to be in a network with
+each other. The same page lists the devices that may come in here. *Lock out* cuts
+one off at once. Removing a device leaves its files and processes as they are.
+With the app closed, the daemon stays as long as a device may come in. After the
+computer was started again, the app has to be opened once.
+
+Devices that an earlier version connected to by address and token stay in the list
+and need a link once. Their tokens are deleted from the OS credential store then,
+or when they are removed.
 
 | Shortcut | Action |
 | --- | --- |
 | Ctrl+Shift+N | New task |
-| Ctrl+O | Add project |
+| Ctrl+O | Add project. In a conversation, open every line |
+| Ctrl+Enter | In a conversation, have the agent read the message right away |
+| Esc | In a conversation, stop the agent |
 | Ctrl+K | Find a task |
 | Ctrl+Shift+J | Next task that needs input |
 | Ctrl+T / Ctrl+W | New tab, close tab |
@@ -234,9 +276,9 @@ To run the Go tests use `go test -count=1 ./...` and `go vet ./...` from
 ### Desktop integration test
 
 The optional [smoke test](tests/smoke.py) serves the production frontend
-on loopback, starts two real workyd processes with temporary homes, and
+on loopback, starts a real workyd process with a temporary home, and
 runs a headless Chromium session. It exercises all settings pages in both
-languages and at two window sizes, remote authentication, Git init and clone,
+languages and at two window sizes, Git init and clone,
 tasks, previews, file saves, conflict handling, reviewing and discarding
 changes, a commit and a complete fetch, pull and push cycle against a
 disposable bare repository on disk. The test supplies local CLI fixtures for
@@ -257,7 +299,12 @@ test a distribution instead of building the daemon from source.
 
 `python apps/desktop/tests/team.py` does the same for teams, with two daemons
 and two windows. It kills the host, brings it back and then has the other one
-take over.
+take over. `python apps/desktop/tests/device.py` connects two daemons with a link
+and works in a terminal over it. `python apps/desktop/tests/windows.py` goes
+through the windows with the keyboard alone, in both languages and all themes.
+`python apps/desktop/tests/agent.py` goes through a conversation with the
+daemon's stand-ins for Claude Code and Codex. Names of its parts, such as
+`asks queue`, run only these.
 
 ## Usage data
 

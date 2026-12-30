@@ -5,25 +5,30 @@ import type { Team } from "@worky/protocol";
 import { useEffect } from "preact/hooks";
 
 import { agentOf, modelName, type Status } from "../lib/agents.ts";
+import { showAgent } from "../lib/agentView.ts";
 import { RequestError } from "../lib/daemon.ts";
-import { josa, t } from "../lib/i18n.ts";
+import { familyOf, openFamilies, openFamily, workerTasks, type Family } from "../lib/family.ts";
+import { josa, many, t } from "../lib/i18n.ts";
 import { dirtyUnder, forgetProject } from "../lib/operations.ts";
 import { knownModels } from "../lib/options.ts";
 import { openSettings, prefs } from "../lib/preferences.ts";
+import { stepName, stepOf } from "../lib/questions.ts";
 import {
-  ask, clientOf, closedProjects, connectionDetail, counts, current, dialog, filter, groups, hosts, modelOf, now, query,
+  ask, clientOf, closedProjects, connectionDetail, counts, current, dialog, filter, groups, hosts, modelOf, now, query, titleOf,
   reconnectHost, report, select, startSession, supports,
   type Filter, type Host, type ProjectGroup, type Workspace,
 } from "../lib/store.ts";
 import { openTeam, showTeam, teams, type TeamRef } from "../lib/teams.ts";
 import { createTeam } from "../lib/teamActions.ts";
 import { findProject, focusField, leftWidth, panels, projectSearch, toggleLeft } from "../lib/ui.ts";
-import { ago, classes } from "../lib/util.ts";
-import { DecisionButton } from "./Decisions.tsx";
+import { ago, classes, lasting } from "../lib/util.ts";
+import { workerState } from "../lib/workers.ts";
 import { ResizeHandle } from "./Chrome.tsx";
 import { hostName } from "./Form.tsx";
 import { AgentMark, Icon, StateMark } from "./Icons.tsx";
 import { openMenu, type MenuItem } from "./Menu.tsx";
+import { QuestionRows, runMenu } from "./Questions.tsx";
+import { named, NameField, renaming } from "./Rename.tsx";
 import { Usage } from "./Usage.tsx";
 
 function matches(ws: Workspace, text: string): boolean {
@@ -39,8 +44,8 @@ function passes(ws: Workspace, f: Filter): boolean {
 
 export async function removeTask(ws: Workspace, force = false): Promise<void> {
   if (dirtyUnder(ws.host, [ws.path])) return report(t("Save the files you're editing first.", "편집 중인 파일을 먼저 저장하세요."));
-  if (!force && !(await ask(t(`Delete ${ws.title}?`, `${ws.title} 작업을 삭제할까요?`), t("Delete task", "작업 삭제"),
-    t(`Its folder is deleted. The branch ${ws.branch} stays.`, "작업 폴더를 지웁니다. 브랜치 " + josa(ws.branch, "은", "는") + " 남습니다.")))) return;
+  if (!force && !(await ask(t("Delete this task?", "이 작업을 삭제할까요?"), t("Delete", "삭제"),
+    t(`Its folder is deleted. The branch ${ws.branch} stays.`, "작업 폴더를 지웁니다. 브랜치 " + josa(ws.branch, "은", "는") + " 남습니다."), true))) return;
   const client = clientOf(ws.hostId);
   try {
     // The folder cannot go while a process still runs in it.
@@ -50,7 +55,7 @@ export async function removeTask(ws: Workspace, force = false): Promise<void> {
   } catch (error) {
     const changed = error instanceof RequestError && error.code === "git_failed" && /modified|untracked|dirty/i.test(error.message);
     if (!force && changed && (await ask(t("Discard the changes in it?", "커밋하지 않은 변경 사항을 버릴까요?"), t("Discard and delete", "버리고 삭제"),
-      t("You can't undo this.", "버린 내용은 복구할 수 없습니다.")))) {
+      t("You can't undo this.", "버린 내용은 복구할 수 없습니다."), true))) {
       await removeTask({ ...ws, sessions: [] }, true);
       return;
     }
@@ -58,32 +63,98 @@ export async function removeTask(ws: Workspace, force = false): Promise<void> {
   }
 }
 
+/** Names a task in the list, wherever that was asked for. */
+function renameTask(ws: Workspace): void {
+  toggleLeft(true);
+  closedProjects.value = { ...closedProjects.peek(), [ws.project.name]: false };
+  const text = query.peek().trim().toLowerCase();
+  if (!passes(ws, filter.peek()) || text && !ws.project.name.toLowerCase().includes(text) && !matches(ws, text)) {
+    filter.value = "all";
+    findProject(false);
+  }
+  renaming.value = "task:" + ws.key;
+}
+
 export function taskMenu(ws: Workspace): (MenuItem | null)[] {
   const icon = (name: Parameters<typeof Icon>[0]["name"]) => <Icon name={name} size={15} />;
+  const step = stepOf(ws);
   return [
-    { label: t("Rename", "이름 바꾸기"), icon: icon("pencil"), disabled: !ws.host.ready,
-      onPick: () => (dialog.value = { kind: "title", workspace: ws, name: ws.tree.title }) },
+    // A worker goes by its id.
+    ...(workerTasks.value.has(ws.key) ? [] : [{ label: t("Rename", "이름 바꾸기"), icon: icon("pencil"), disabled: !ws.host.ready,
+      onPick: () => renameTask(ws) }]),
     { label: t("New terminal", "새 터미널"), icon: icon("square-terminal"), disabled: !ws.host.ready,
       onPick: () => { select(ws); void startSession(ws); } },
     { label: t("Copy path", "경로 복사"), icon: icon("copy"), onPick: () => void navigator.clipboard.writeText(ws.path).catch(report) },
     null,
+    ...(step ? [...runMenu(step.host, step.run, step.task), null] : []),
     { label: t("Delete task", "작업 삭제"), icon: icon("trash-2"), danger: true, disabled: ws.tree.main || !ws.host.ready, onPick: () => void removeTask(ws) },
   ];
 }
 
-function TaskRow({ ws }: { ws: Workspace }) {
-  const active = !openTeam.value && current.value?.key === ws.key;
+/** A task with what is under it. The fold is there only while there is something. */
+function TaskGroup({ ws, reveal }: { ws: Workspace; reveal: boolean }) {
+  const family = familyOf(ws);
+  const n = family.agents.length + family.workers.length;
+  if (!n) return <TaskRow ws={ws} />;
+  const inside = !openTeam.value && family.workers.some((worker) => worker.ws?.key === current.value?.key);
+  const open = reveal || (openFamilies.value[ws.key] ?? inside);
+  const label = open ? t(`Hide what runs under ${ws.title}`, `${ws.title}에 딸린 작업 ${n}개 접기`) : many(n, `more under ${ws.title}`, `more under ${ws.title}`, `${ws.title}에 딸린 작업 #개 펼치기`);
+  return <>
+    <div class="task-with"><TaskRow ws={ws} holds={inside && !open} />
+      <button type="button" class="kids-fold" aria-expanded={open} aria-label={label} title={open ? t("Collapse", "접기") : t("Expand", "펼치기")} onClick={() => openFamily(ws.key, !open)}>{n}<Icon name={open ? "chevron-down" : "chevron-right"} size={13} /></button></div>
+    {open && <Kids ws={ws} family={family} />}
+  </>;
+}
+
+const WORKER: Record<ReturnType<typeof workerState>, () => string> = {
+  asks: () => t("Needs input", "답변 대기"), waits: () => t("Queued", "대기"), works: () => "", checks: () => t("Checking", "검증 중"),
+  passed: () => t("Passed", "통과"), failed: () => t("Failed", "실패"), stopped: () => t("Cancelled", "취소"),
+};
+function KidMark({ state }: { state: ReturnType<typeof workerState> }) {
+  if (state === "failed") return <Icon name="x" size={11} color="var(--del)" />;
+  return <StateMark size={11} status={state === "asks" ? "wait" : state === "passed" ? "done" : state === "works" || state === "checks" ? "run" : "none"} />;
+}
+
+function Kids({ ws, family }: { ws: Workspace; family: Family }) {
+  return <div class="kids" role="group" aria-label={t(`Under ${ws.title}`, `${ws.title}에 딸린 작업`)}>
+    {family.agents.map(({ session, agent }) => <button key={session.id + agent.id} type="button" class="kid" title={agent.title} onClick={() => showAgent(ws, session, agent.id)}>
+      <KidMark state={agent.waiting ? "asks" : "works"} /><span class="cut">{agent.name}</span><small>{agent.waiting ? WORKER.asks() : lasting(agent.startedAt, now.value)}</small></button>)}
+    {family.workers.map(({ run, task, name, ws: own }) => {
+      const state = workerState(task.status);
+      const active = !openTeam.value && !!own && current.value?.key === own.key;
+      return <button key={run.id + task.id} type="button" class={classes("kid", active && "on")} aria-current={active ? "page" : undefined} title={task.paths?.length === 1 ? task.paths[0] : stepName(task)}
+        onClick={() => select(own ?? ws)} onContextMenu={(event) => openMenu(event, own ? taskMenu(own) : runMenu(ws.host, run, task))}>
+        <KidMark state={state} /><span class="cut">{name}</span><small>{WORKER[state]() || (task.attempt && lasting(task.attempt.startedAt, now.value))}</small></button>;
+    })}
+  </div>;
+}
+
+/** `holds` when what is open stands under it, and out of sight. */
+function TaskRow({ ws, holds }: { ws: Workspace; holds?: boolean }) {
+  const active = holds || !openTeam.value && current.value?.key === ws.key;
   const model = ws.agent && modelName(modelOf(ws.agent), knownModels(agentOf(ws.agent).id, ws.host.info?.models));
   // With nothing more to say than its branch, one line is enough.
   const quiet = !ws.agent && (ws.title === ws.branch || !ws.tree.title);
   const age = ws.activityAt ? ago(ws.activityAt, now.value) : "";
+  const id = "task:" + ws.key;
+  const editing = renaming.value === id;
+  // Cleared, it goes by what its agent is doing, or by its branch.
+  const field = editing && <NameField id={id} value={ws.title} empty placeholder={ws.agent ? titleOf(ws.agent) : ws.branch}
+    save={(title) => clientOf(ws.hostId).request("worktree.rename", { projectId: ws.projectId, path: ws.path, title })} />;
   const common = {
-    type: "button" as const, title: [ws.title, ws.branch, hostName(ws.host), ws.path].join("\n"), "aria-current": active ? "page" as const : undefined,
+    ...named(id), type: "button" as const, title: [ws.title, ws.branch, hostName(ws.host), ws.path].join("\n"), "aria-current": active ? "page" as const : undefined,
     onClick: () => select(ws), onContextMenu: (event: MouseEvent) => openMenu(event, taskMenu(ws)),
   };
   const mark = <span class="slot">{ws.agent ? <AgentMark kind={agentOf(ws.agent)} />
     : <Icon name={ws.sessions.length ? "square-terminal" : "git-branch"} size={15} color="var(--dim)" />}</span>;
   const device = !ws.host.config.local && <span class="device"><Icon name="server" size={12} color="var(--lilac)" />{ws.host.config.label}</span>;
+  const age_ = <span class="age">{age}</span>;
+  if (editing) return (
+    <div class={classes("task", quiet && "quiet", "editing")} aria-current={active ? "page" : undefined}>
+      {mark}{quiet ? field : <><span class="task-top">{field}<StateMark status={ws.host.state === "open" ? ws.status : "off"} />{age && age_}</span>
+        <span class="task-meta">{device}{model && <span class="model cut">{model}</span>}<span class="cut">{ws.branch}</span></span></>}
+    </div>
+  );
   if (quiet) return (
     <button {...common} class="task quiet">
       {mark}<span class="cut grow">{ws.title}</span>{device}{ws.host.state !== "open" && <StateMark status="off" />}
@@ -93,7 +164,7 @@ function TaskRow({ ws }: { ws: Workspace }) {
     <button {...common} class={classes("task", ws.status === "wait" && "wait")}>
       {mark}
       <span class="task-top"><span class="cut grow title">{ws.title}</span><StateMark status={ws.host.state === "open" ? ws.status : "off"} />
-        {age && <span class="age">{age}</span>}</span>
+        {age && age_}</span>
       <span class="task-meta">{device}{model && <span class="model cut">{model}</span>}<span class="cut">{ws.branch}</span></span>
     </button>
   );
@@ -113,11 +184,22 @@ function TeamRow({ at, team, named }: { at: TeamRef; team: Team; named?: boolean
   );
 }
 
+type Member = ProjectGroup["members"][number];
+export const nameOf = ({ host, project }: Member) => "project:" + host.config.id + project.id;
+
+/** The name of a project while it is being changed. */
+export function ProjectName({ host, project }: Member) {
+  return <NameField id={nameOf({ host, project })} value={project.name}
+    save={(name) => clientOf(host.config.id).request("project.rename", { projectId: project.id, name })} />;
+}
+
 function ProjectFolder({ group }: { group: ProjectGroup }) {
   const text = query.value.trim().toLowerCase();
   const filtered = !!text || filter.value !== "all";
-  const items = group.workspaces.filter((ws) =>
-    passes(ws, filter.value) && (!text || group.name.toLowerCase().includes(text) || matches(ws, text)));
+  const fits = (ws: Workspace) => passes(ws, filter.value) && (!text || group.name.toLowerCase().includes(text) || matches(ws, text));
+  const under = (ws: Workspace) => familyOf(ws).workers.flatMap((worker) => worker.ws ?? []);
+  // A worker is found through the task it stands under.
+  const items = group.workspaces.filter((ws) => !workerTasks.value.has(ws.key) && (fits(ws) || under(ws).some(fits)));
   if (filtered && !items.length) return null;
   const open = filtered || !closedProjects.value[group.name];
   const create = () => (dialog.value = { kind: "workspace", project: group.name });
@@ -132,26 +214,28 @@ function ProjectFolder({ group }: { group: ProjectGroup }) {
         !supports(host, "team.create") || shared.some((s) => s.at.hostId === host.config.id) ? undefined
           : { label: t("Share a to-do list", "할 일 함께 쓰기"), hint: where, icon: <Icon name="users" size={15} />, disabled: !host.ready, onPick: () => void createTeam(host, project) },
         { label: t("Rename project", "프로젝트 이름 바꾸기"), hint: where, icon: <Icon name="pencil" size={15} />, disabled: !host.ready,
-          onPick: () => (dialog.value = { kind: "rename", hostId: host.config.id, projectId: project.id, name: project.name }) },
-        { label: t("Remove from the list", "목록에서 빼기"), hint: where, icon: <Icon name="x" size={15} />, danger: true, disabled: !host.ready,
+          onPick: () => (renaming.value = nameOf({ host, project })) },
+        { label: t("Remove from the list", "목록에서 빼기"), hint: where, icon: <Icon name="x" size={15} />, disabled: !host.ready,
           onPick: () => void forgetProject(host, project) },
       ].filter((item) => item !== undefined);
     }),
   ]);
-  const inside = (["wait", "run", "done"] as Status[]).map((status) => [status, items.filter((ws) => ws.status === status).length] as const).filter(([, n]) => n);
+  const edited = group.members.find((member) => renaming.value === nameOf(member));
+  const inside = (["wait", "run", "done"] as Status[]).map((status) => [status, items.flatMap((ws) => [ws, ...under(ws)]).filter((ws) => ws.status === status).length] as const).filter(([, n]) => n);
   return (
     <section class="project">
       <div class="project-head" onContextMenu={menu}>
-        <button type="button" class="project-fold" aria-expanded={open} title={open ? t("Collapse", "접기") : t("Expand", "펼치기")}
+        {edited ? <div class="project-fold"><span class="slot"><Icon name={open ? "chevron-down" : "chevron-right"} size={14} /></span><ProjectName {...edited} /></div>
+          : <button type="button" class="project-fold" {...named(nameOf(group.members[0]!))} aria-expanded={open} title={open ? t("Collapse", "접기") : t("Expand", "펼치기")}
           onClick={() => (closedProjects.value = { ...closedProjects.value, [group.name]: open })}>
           <span class="slot"><Icon name={open ? "chevron-down" : "chevron-right"} size={14} /></span>
           <span class="cut grow">{group.name}</span>
           {!open && <span class="inside num">{inside.map(([status, n]) => <span key={status}><StateMark status={status} size={12} />{n}</span>)}<span>{items.length}</span></span>}
-        </button>
+        </button>}
         <button type="button" class="ib" aria-label={t(`New task in ${group.name}`, `${group.name} 새 작업`)} title={t("New task", "새 작업")} onClick={create}><Icon name="plus" size={15} /></button>
       </div>
       {open && !filtered && shared.map((s) => <TeamRow key={s.at.hostId + s.at.teamId} {...s} />)}
-      {open && items.map((ws) => <TaskRow key={ws.key} ws={ws} />)}
+      {open && items.map((ws) => <TaskGroup key={ws.key} ws={ws} reveal={filtered && !fits(ws)} />)}
     </section>
   );
 }
@@ -246,7 +330,7 @@ export function Sidebar() {
         <button type="button" class="ib" aria-label={t("Filter", "필터")} title={t("Filter", "필터")} aria-pressed={filter.value !== "all"} onClick={filterMenu}><Icon name="list-filter" /></button>
       </div>}
       <LostHosts />
-      <DecisionButton />
+      <QuestionRows />
       <div class="side-list" data-compact={prefs.value.compact || undefined}>
         {!searching && <OtherTeams />}
         {all.map((group) => <ProjectFolder key={group.name} group={group} />)}

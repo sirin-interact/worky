@@ -36,6 +36,7 @@ func (m *Manager) BindWorkerAPI(addr net.Addr) {
 	m.workerURL = "http://" + net.JoinHostPort(host, fmt.Sprint(a.Port)) + "/v1/worker"
 	m.grants = make(map[string]*grant)
 	m.answers = make(map[string]chan string)
+	m.unheard = make(map[string]protocol.Decision)
 }
 
 func (m *Manager) register(j *job, env map[string]string) (ready, release func()) {
@@ -54,6 +55,7 @@ func (m *Manager) register(j *job, env map[string]string) (ready, release func()
 	return func() { close(g.ready) }, func() {
 		m.mu.Lock()
 		delete(m.grants, token)
+		delete(m.unheard, j.task.Attempt.ID)
 		m.mu.Unlock()
 	}
 }
@@ -101,11 +103,32 @@ func (m *Manager) Worker(ctx context.Context, token string, req protocol.WorkerR
 	if kind == "ask-async" {
 		p.DecisionID = id("d_")
 	}
+	again := false
 	if kind == "ask" {
 		answer = make(chan string, 1)
+		// Whoever asked may have been ended before the answer came, as by the
+		// time limit of an agent's tool, and asks again. The question stands
+		// and so does an answer nobody heard: asking twice must not have the
+		// user answer twice.
+		m.mu.Lock()
+		if d, ok := m.unheard[a.ID]; ok && d.Question == message {
+			delete(m.unheard, a.ID)
+			m.mu.Unlock()
+			return d.Answer, nil
+		}
+		if r := m.runs[j.run.ID]; r != nil && m.answers[a.ID] == nil {
+			if now := task(r, t.ID); now != nil && now.Attempt != nil && now.Attempt.ID == a.ID && waitingForResume(now.Status) {
+				if d := now.Attempt.Decision; d != nil && !d.Async && d.Question == message {
+					m.answers[a.ID], again = answer, true
+				}
+			}
+		}
+		m.mu.Unlock()
 	}
-	if _, err := m.command(method, "worker:"+a.ID, p, answer); err != nil {
-		return "", err
+	if !again {
+		if _, err := m.command(method, "worker:"+a.ID, p, answer); err != nil {
+			return "", err
+		}
 	}
 	if kind == "note" {
 		return "ok", nil
@@ -189,6 +212,10 @@ func (m *Manager) deliverAnswer(t *protocol.RunTask) {
 	if ch := m.answers[a.ID]; ch != nil {
 		delete(m.answers, a.ID)
 		ch <- a.Decision.Answer
+	} else if m.unheard != nil && a.Decision != nil && !a.Decision.Async {
+		// Kept for the worker to ask again. One that asked with an ID reads
+		// the answer with it.
+		m.unheard[a.ID] = *a.Decision
 	}
 }
 

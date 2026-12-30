@@ -14,10 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sirin-interact/worky/daemon/internal/peer"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
-const waitLimit = 20 * time.Second
+const (
+	waitLimit    = 20 * time.Second
+	identityName = "identity.json"
+)
 
 func TestMain(m *testing.M) {
 	retryFirst, retryMost = 20*time.Millisecond, 200*time.Millisecond
@@ -46,10 +50,14 @@ func startDaemon(t *testing.T, name string) *daemon {
 	return d
 }
 
-func (d *daemon) open() {
+func (d *daemon) open(share ...string) {
 	d.t.Helper()
+	port, err := peer.New(peer.Options{File: filepath.Join(d.dir, identityName), Share: share})
+	if err != nil {
+		d.t.Fatal(err)
+	}
 	m, err := Open(Options{
-		Dir: d.dir, Projects: noProjects{},
+		Dir: d.dir, Projects: noProjects{}, Port: port,
 		Origin:   func(path string) string { return "github.com/worky/" + path },
 		UserName: func(string) string { return d.name },
 	})
@@ -57,6 +65,11 @@ func (d *daemon) open() {
 		d.t.Fatal(err)
 	}
 	d.Manager = m
+}
+
+func (d *daemon) Close() {
+	d.Manager.Close()
+	d.Port.Close()
 }
 
 func (d *daemon) restart() {
@@ -606,32 +619,6 @@ func TestPortClosesWithTheLastList(t *testing.T) {
 	bob.join(host.link(create(t, host)))
 }
 
-type caller struct {
-	net.Conn
-	from string
-}
-
-func (c caller) RemoteAddr() net.Addr { a, _ := net.ResolveTCPAddr("tcp", c.from+":1"); return a }
-
-func TestSilentStrangersLeaveRoom(t *testing.T) {
-	m := &Manager{strangers: make(map[string]int)}
-	in := 0
-	for range maxStrangers {
-		if m.greet(caller{from: "10.0.0.1"}) {
-			in++
-		}
-	}
-	if in != maxFromOne || !m.greet(caller{from: "10.0.0.2"}) {
-		t.Errorf("%d from one address, and nobody else", in)
-	}
-	for range in {
-		m.met(caller{from: "10.0.0.1"})
-	}
-	if len(m.strangers) != 1 {
-		t.Errorf("still counted: %v", m.strangers)
-	}
-}
-
 func TestMembership(t *testing.T) {
 	t.Parallel()
 	host, bob, eve := startDaemon(t, "Ann"), startDaemon(t, "Bob"), startDaemon(t, "Eve")
@@ -652,7 +639,7 @@ func TestMembership(t *testing.T) {
 	}
 	inv, _ := parseLink(link)
 	guess := inv
-	guess.Secret = newSecret()
+	guess.Secret = peer.NewSecret()
 	fails("a guessed secret", guess.link(), protocol.ErrUnauthorized)
 	pretend := inv
 	pretend.Host = strings.Repeat("A", 43)
@@ -690,7 +677,7 @@ func TestStrangers(t *testing.T) {
 	id := create(t, host)
 	inv, _ := parseLink(host.link(id))
 	address := strings.TrimPrefix(inv.Routes[0], "tcp://")
-	for range 3 * maxStrangers {
+	for range 48 {
 		c, err := net.Dial("tcp", address)
 		if err != nil {
 			t.Fatal(err)
@@ -703,12 +690,12 @@ func TestStrangers(t *testing.T) {
 		_, perr := bob.Join(protocol.TeamJoinParams{Link: inv.link()})
 		return perr == nil
 	})
-	conn, err := bob.self().dial(t.Context(), inv.Host, inv.Routes)
+	conn, err := bob.Port.Self().Dial(t.Context(), inv.Host, inv.Routes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	l := newLink(conn)
+	l := &link{conn}
 	if _, err := conn.Write([]byte{0xff, 0xff, 0xff, 0xff}); err != nil {
 		t.Fatal(err)
 	}
@@ -729,7 +716,7 @@ func TestHostStaysLight(t *testing.T) {
 			break
 		}
 	}
-	link := host.link(id)
+	invitation := host.link(id)
 	heap := func() uint64 {
 		runtime.GC()
 		runtime.GC()
@@ -738,22 +725,22 @@ func TestHostStaysLight(t *testing.T) {
 		return s.HeapInuse + s.StackInuse
 	}
 	host.must(id, command(protocol.TeamRemove, "remove-1", "item-000000"))
-	inv, _ := parseLink(link)
+	inv, _ := parseLink(invitation)
 	before, routines := heap(), runtime.NumGoroutine()
 
 	// Members that take the list and then do not read any more.
 	var links []*wire
 	for i := range maxMembers - 1 {
-		key, err := createIdentity(filepath.Join(t.TempDir(), identityName), 0)
+		key, err := peer.CreateIdentity(filepath.Join(t.TempDir(), identityName))
 		if err != nil {
 			t.Fatal(err)
 		}
-		conn, err := key.dial(t.Context(), inv.Host, inv.Routes)
+		conn, err := key.Dial(t.Context(), inv.Host, inv.Routes)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer conn.Close()
-		l := newLink(conn)
+		l := &link{conn}
 		if err := l.write(frame{said: said{Hello: &hello{Version: wireVersion, Team: id, Name: fmt.Sprint("m", i), Secret: inv.Secret}}}); err != nil {
 			t.Fatal(err)
 		}
@@ -768,7 +755,9 @@ func TestHostStaysLight(t *testing.T) {
 		}
 		links = append(links, l)
 	}
-	for i := range 2000 {
+	// A member that takes nothing for writeLimit is dropped, and that is not what
+	// this is about. On a slow disk fewer changes have to do.
+	for i, end := 0, time.Now().Add(10*time.Second); i < 2000 && time.Now().Before(end); i++ {
 		kind := []protocol.TeamCommandKind{protocol.TeamClaim, protocol.TeamRelease}[i%2]
 		host.must(id, command(kind, fmt.Sprintf("change-%d", i), "item-000001"))
 	}
@@ -790,8 +779,8 @@ func TestNothingWithoutTeams(t *testing.T) {
 	t.Parallel()
 	d := startDaemon(t, "Ann")
 	entries, err := os.ReadDir(d.dir)
-	if err != nil || len(entries) != 0 || d.ln != nil || d.Busy() {
-		t.Errorf("files %v, listening %v, busy %v", entries, d.ln != nil, d.Busy())
+	if err != nil || len(entries) != 0 || d.Port.Listening() || d.Busy() {
+		t.Errorf("files %v, listening %v, busy %v", entries, d.Port.Listening(), d.Busy())
 	}
 	id := create(t, d)
 	if !d.Busy() {
@@ -810,12 +799,8 @@ func TestOverTheNetwork(t *testing.T) {
 	t.Parallel()
 	open := func(name string, share ...string) *daemon {
 		d := &daemon{t: t, dir: t.TempDir(), name: name}
-		m, err := Open(Options{Dir: d.dir, Projects: noProjects{}, Share: share})
-		if err != nil {
-			t.Fatal(err)
-		}
-		d.Manager = m
-		t.Cleanup(m.Close)
+		d.open(share...)
+		t.Cleanup(func() { d.Close() })
 		return d
 	}
 	host, bob := open("Ann", "all"), open("Bob")
@@ -843,7 +828,7 @@ func TestOverTheNetwork(t *testing.T) {
 		if _, perr := closed.Create(protocol.TeamCreateParams{Name: "Closed"}); perr != nil {
 			t.Fatal(perr)
 		}
-		if routes := closed.routes(); len(routes) != 0 {
+		if routes := closed.Port.Routes(); len(routes) != 0 {
 			t.Errorf("it is served on %v", routes)
 		}
 	}

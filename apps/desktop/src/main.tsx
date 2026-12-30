@@ -2,9 +2,11 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/shell.css";
 import "./styles/content.css";
-import "./styles/dialogs.css";
+import "./styles/windows.css";
 import "./styles/settings.css";
 import "./styles/team.css";
+import "./styles/devices.css";
+import "./styles/agent.css";
 
 import { effect } from "@preact/signals";
 import { render } from "preact";
@@ -14,6 +16,7 @@ import { WindowControls } from "./components/Chrome.tsx";
 import { DialogLayer } from "./components/Dialogs.tsx";
 import { Icon } from "./components/Icons.tsx";
 import { MenuLayer } from "./components/Menu.tsx";
+import { PopoverLayer } from "./components/Popover.tsx";
 import { RightPanel } from "./components/RightPanel.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { closeTab, openReview, toggleTerminal, Workbench } from "./components/Workbench.tsx";
@@ -49,8 +52,9 @@ function App() {
         </>}
       </div>
       <WindowControls />
-      <MenuLayer />
       <DialogLayer />
+      <PopoverLayer />
+      <MenuLayer />
       <Notice />
     </div>
   );
@@ -125,7 +129,7 @@ window.addEventListener("auxclick", keepWindow);
 // being edited.
 window.addEventListener("contextmenu", (event) => {
   const target = event.target as HTMLElement;
-  if (!target.closest("input, textarea, .cm-content, .xterm, .md-body, .diff, .viewer")) event.preventDefault();
+  if (!target.closest("input, textarea, .cm-content, .xterm, .md-body, .diff, .viewer, .cli-flow, .cli-pick")) event.preventDefault();
 });
 
 effect(() => {

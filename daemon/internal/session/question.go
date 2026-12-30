@@ -12,9 +12,12 @@ import (
 // with its process, even while the desktop disconnects. Only the unanswered
 // prompt is published. Closing or restarting the process expires the grant.
 type question struct {
-	id     string
-	answer string
-	ready  chan struct{}
+	id      string
+	message string
+	answer  string
+	ready   chan struct{}
+	// heard says that the answer reached the one who asked.
+	heard bool
 }
 
 func (m *Manager) Question(ctx context.Context, key, kind, message string) (string, *protocol.Error) {
@@ -32,11 +35,26 @@ func (m *Manager) Question(ctx context.Context, key, kind, message string) (stri
 				s.mu.Unlock()
 				return "", protocolError(protocol.ErrInvalidRequest, "enter a question of up to 1024 bytes")
 			}
+			// What asked may have been ended before the answer came, as by the
+			// time limit of an agent's tool, and asks again. The question
+			// stands, and so does an answer nobody heard.
+			again := kind == "ask" && q != nil && q.message == message
+			if again && q.answer != "" && !q.heard {
+				q.heard = true
+				s.mu.Unlock()
+				return q.answer, nil
+			}
+			if again && q.answer == "" {
+				next := *s.info.Question
+				next.Waiting = true
+				s.info.Question = &next
+				break
+			}
 			if q != nil && q.answer == "" {
 				s.mu.Unlock()
 				return "", protocolError(protocol.ErrConflict, "question %s is still open", q.id)
 			}
-			q = &question{id: newID("d_"), ready: make(chan struct{})}
+			q = &question{id: newID("d_"), message: message, ready: make(chan struct{})}
 			run.question = q
 			s.info.Question = &protocol.SessionQuestion{ID: q.id, Message: message, Waiting: kind == "ask"}
 		case "check", "wait":
@@ -46,6 +64,7 @@ func (m *Manager) Question(ctx context.Context, key, kind, message string) (stri
 			}
 			if kind == "check" || q.answer != "" {
 				answer := q.answer
+				q.heard = q.heard || answer != ""
 				s.mu.Unlock()
 				return answer, nil
 			}
@@ -63,6 +82,9 @@ func (m *Manager) Question(ctx context.Context, key, kind, message string) (stri
 		}
 		select {
 		case <-q.ready:
+			s.mu.Lock()
+			q.heard = true
+			s.mu.Unlock()
 			return q.answer, nil
 		case <-ctx.Done():
 			return "", protocolError(protocol.ErrConflict, "client disconnected")

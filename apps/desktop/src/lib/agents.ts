@@ -25,6 +25,7 @@ const TERMINAL: AgentKind = { id: "shell", get name() { return t("Terminal", "í„
 const KNOWN: AgentKind[] = [
   { id: "claude", name: "Claude Code" },
   { id: "codex", name: "Codex CLI" },
+  { id: "agy", name: "Antigravity CLI" },
   { id: "gemini", name: "Gemini CLI" },
 ];
 

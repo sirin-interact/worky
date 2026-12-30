@@ -190,10 +190,53 @@ func listWorktrees(dir string) (listing, error) {
 	if err != nil {
 		return listing{}, err
 	}
-	return parseWorktrees(out, func(path string) bool {
+	l := parseWorktrees(out, func(path string) bool {
 		info, err := os.Stat(path)
 		return err == nil && info.IsDir()
-	}), nil
+	})
+	if len(l.worktrees) > 0 && l.worktrees[0].Main {
+		if actual := mainWorktree(dir, l.main); actual != "" {
+			l.main, l.worktrees[0].Path = actual, actual
+			if len(l.known) > 0 {
+				l.known[0] = actual
+			}
+		}
+	}
+	return l, nil
+}
+
+// mainWorktree returns where the main worktree is when it is not at listed,
+// and "" when it is there. git takes it to be what the repository's own
+// directory is in. A submodule keeps that directory in the repository it
+// belongs to, and one made with --separate-git-dir keeps it anywhere, and
+// then git lists the directory itself. dir is where git was asked.
+func mainWorktree(dir, listed string) string {
+	if _, err := os.Lstat(filepath.Join(listed, ".git")); !errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	if info, err := os.Stat(filepath.Join(listed, "HEAD")); err != nil || info.IsDir() {
+		return "" // not there at the moment, which is something else
+	}
+	actual := ""
+	if out, err := git(queryLimit, listed, "config", "--get", "core.worktree"); err == nil && strings.TrimSpace(out) != "" {
+		// A submodule says where it is checked out.
+		if actual = filepath.FromSlash(strings.TrimSpace(out)); !filepath.IsAbs(actual) {
+			actual = filepath.Join(listed, actual)
+		}
+	} else if out, err := git(queryLimit, dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"); err == nil {
+		// Otherwise only the worktree knows, and dir may be in a linked one.
+		if lines := strings.Split(strings.ReplaceAll(strings.TrimSpace(out), "\r\n", "\n"), "\n"); len(lines) == 3 && lines[0] == lines[1] {
+			actual = filepath.FromSlash(lines[2])
+		}
+	}
+	if actual == "" {
+		return ""
+	}
+	actual = filepath.Clean(actual)
+	if _, err := os.Lstat(filepath.Join(actual, ".git")); err != nil {
+		return ""
+	}
+	return actual
 }
 
 // parseWorktrees reads the output of git worktree list --porcelain: one

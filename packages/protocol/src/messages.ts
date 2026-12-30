@@ -1,6 +1,9 @@
 // JSON messages. See ../README.md for the meaning of each one.
 // The Go side lives in daemon/internal/protocol. Change both together.
 import type { AccountList, AccountMethods } from "./accounts.ts";
+import type { DeviceEvents, DeviceMethods } from "./devices.ts";
+import type { AgentChanged, AgentMethods, AgentOutput, SessionAgent } from "./agent.ts";
+import type { FolderEvents, FolderMethods } from "./folders.ts";
 import type { ManagedSession, RunCommands, RunQueries, RunReceipt } from "./runs.ts";
 import type { Team, TeamMethods } from "./team.ts";
 
@@ -95,6 +98,10 @@ export interface Session {
   conversation?: string;
   /** The agent's last turn ended because its account had reached a limit. */
   limited?: boolean;
+  /** `agent.open` can show the conversation of the agent. */
+  readable?: boolean;
+  /** The subagents that run now. */
+  agents?: SessionAgent[];
 }
 
 /** Body of `POST /v1/report/<key>`. What is left out stays as it was. */
@@ -106,27 +113,6 @@ export interface Report {
   conversation?: string;
   /** Whether the last turn ended because the account had reached a limit. */
   limited?: boolean;
-}
-
-/** A network interface other machines could reach the daemon over. */
-export interface NetworkInterface {
-  /** "tailscale" for Tailscale's, on every system. */
-  id: string;
-  name: string;
-  tailscale: boolean;
-  /** Without the port. Empty while the interface is down. */
-  addresses: string[];
-  shared: boolean;
-  /** True when the daemon was started to listen there. It then stays shared. */
-  fixed: boolean;
-  /** Why the daemon does not listen there although it should, or "". */
-  error: string;
-}
-
-export interface NetworkResult {
-  port: number;
-  /** Tailscale's first, then by name. */
-  interfaces: NetworkInterface[];
 }
 
 /** A git repository the daemon has been told about. */
@@ -457,12 +443,13 @@ export interface RateWindow {
 }
 
 /** Every method, with its params and result. */
-export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMethods {
+export interface Methods extends RunCommands, RunQueries, AccountMethods, AgentMethods, TeamMethods, DeviceMethods, FolderMethods {
   "host.info": { params: Empty; result: HostInfo };
   "project.inspect": { params: { path: string }; result: Repository };
   "project.init": { params: { path: string; branch: string; existing: boolean }; result: { project: Project } };
   "project.clone": { params: { source: string; path: string }; result: { project: Project } };
   "usage.codex": { params: Empty; result: { primary: RateWindow | null; secondary: RateWindow | null } };
+  "usage.agy": { params: Empty; result: { primary: RateWindow | null; secondary: RateWindow | null } };
   hello: { params: HelloParams; result: HelloResult };
   "daemon.stop": { params: Empty; result: Empty };
   "session.list": { params: Empty; result: { sessions: Session[] } };
@@ -474,8 +461,6 @@ export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMe
   "terminal.attach": { params: TerminalAttachParams; result: TerminalAttachResult };
   "terminal.detach": { params: { channel: number }; result: Empty };
   "terminal.resize": { params: TerminalResizeParams; result: Empty };
-  "network.list": { params: Empty; result: NetworkResult };
-  "network.share": { params: { interfaces: string[] }; result: NetworkResult };
   "project.list": { params: Empty; result: { projects: Project[] } };
   "project.add": { params: { path: string }; result: { project: Project } };
   "project.rename": { params: { projectId: string; name: string }; result: Empty };
@@ -518,9 +503,11 @@ export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMe
 export type Method = keyof Methods;
 
 /** Every event, with its data. */
-export interface Events {
+export interface Events extends DeviceEvents, FolderEvents {
   "run.changed": RunReceipt;
   "account.changed": AccountList;
+  "agent.changed": AgentChanged;
+  "agent.output": AgentOutput;
   "team.changed": { team: Team };
   "team.removed": { teamId: string };
   "session.created": { session: Session };
