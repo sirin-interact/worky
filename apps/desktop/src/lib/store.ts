@@ -2,7 +2,7 @@
 // daemons: this keeps a copy of what they said, and the choices that are only
 // about this window, such as which tab is open.
 
-import { batch, computed, effect, signal } from "@preact/signals";
+import { batch, computed, signal } from "@preact/signals";
 import type {
   Account,
   DeviceList,
@@ -724,15 +724,6 @@ export const groups = computed<ProjectGroup[]>(() => {
 /** Whether a task was put away, by itself or with its project. */
 export const isAway = (ws: Workspace): boolean => !!archived.value[ws.key] || !!archived.value[projectKey(ws.host, ws.project)];
 export const keysOf = (group: ProjectGroup): string[] => group.members.map(({ host, project }) => projectKey(host, project));
-
-// What is put away comes back by itself when an agent works there, or asks something.
-effect(() => {
-  const back = groups.value.flatMap((group) => {
-    const busy = group.workspaces.filter((ws) => ws.status === "wait" || ws.status === "run").map((ws) => ws.key);
-    return busy.length ? [...busy, ...keysOf(group)] : [];
-  }).filter((key) => archived.value[key]);
-  if (back.length) mark(archived, back, false);
-});
 
 /** Of several agents in a task, the one that was looked at last. */
 export function leadOf(ws: Workspace): Session | undefined {

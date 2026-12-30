@@ -64,7 +64,11 @@ func (s *standin) command(text string) {
 		<-d.chosen
 		s.shut(d)
 	case "/model":
-		s.chooseModel(told)
+		if args != "" {
+			s.takeModel(args, told)
+		} else {
+			s.chooseModel(told)
+		}
 	case "/context":
 		told("\x1b[1mContext usage\x1b[22m\n\x1b[38;2;8;145;178m⛁ ⛁\x1b[39m 62%")
 		s.say("Context usage 62%")

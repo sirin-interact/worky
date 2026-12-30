@@ -897,6 +897,10 @@ def check(page, root, env, heard):
     page.locator(".kid[aria-current]").click(button="right")
     expect(page.get_by_role("menuitem", name="병렬 작업 중단")).to_be_visible()
     page.keyboard.press("Escape")
+    # What it stands under is not put away while it waits.
+    page.locator(".kid[aria-current]").locator("xpath=preceding::button[contains(concat(' ', @class, ' '), ' task ')][1]").click(button="right")
+    expect(page.get_by_role("menuitem", name="보관", exact=True)).to_be_disabled()
+    page.keyboard.press("Escape")
     shot("question")
     reply.fill("한국어")
     reply.press("Enter")

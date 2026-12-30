@@ -214,7 +214,7 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
   const [at, setAt] = useState(0);
   const slash = can.has("commands") && draft.text.startsWith("/");
   const needed = slash || can.has("commands") && !!status.context;
-  useEffect(() => { if (needed) void commandsOf(hostId, id).then(setCommands); }, [needed, hostId, id]);
+  useEffect(() => { if (needed) void commandsOf(hostId, id).then(setCommands); }, [needed, slash, hostId, id]); // again with a slash, if it failed
   const list = slash && closed !== draft.text && !blocks ? commandsFor(draft.text, commands) : [];
   const chosen = list[Math.min(at, list.length - 1)];
   useEffect(() => setAt(0), [draft.text]);
@@ -241,7 +241,7 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
   };
   /* What the agent is set to */
   const [waits, setWaits] = useState(false);
-  const change = async (call: Promise<void>, missing: string) => {
+  const change = async (call: Promise<unknown>, missing: string) => {
     setWaits(true);
     setStuck(null);
     try {
@@ -351,7 +351,7 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
         {lists.map(({ list, n, label }) => (n > 0 || dock?.list === list) && <button key={list} type="button" class={dock?.list === list ? "on" : undefined} aria-expanded={dock?.list === list} onClick={() => setDock(id, dock?.list === list ? undefined : { list })}>{n > 0 && <Ring />}{label}</button>)}
         <span class="grow" />
         <SessionAccount ws={ws} session={session} />
-        <ContextButton status={status} commands={new Set(commands.map((command) => command.name))} send={(command) => void deliver(command, [])} />
+        <ContextButton status={status} commands={new Set(commands.map((command) => command.name))} send={(command) => { flow.current?.toEnd(); void change(sendMessage(hostId, id, command, []), t("This command is not available here.", "여기서는 쓸 수 없는 명령입니다.")); }} />
         <ModelButton agent={kind} status={status} waits={waits} told={host.info ?? {}} set={(model, effort) => void change(setModel(hostId, id, model, effort), t("This model is not available here.", "여기서는 쓸 수 없는 모델입니다."))} />
       </div>
     </div>

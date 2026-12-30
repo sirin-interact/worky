@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 )
 
 // ModelFile gets, in Claude's directory, the model that was made the default of
@@ -15,10 +17,14 @@ var (
 	modeHints = map[string]string{
 		"default": "⏸ manual mode on", "acceptEdits": "⏵⏵ accept edits on (shift+tab to cycle)", "plan": "⏸ plan mode on (shift+tab to cycle)",
 		"auto": "⏵⏵ auto mode on (shift+tab to cycle)", "bypassPermissions": "⏵⏵ bypass permissions on (shift+tab to cycle)",
+		"dontAsk": "⏵⏵ don't ask on (shift+tab to cycle)",
 	}
 	modelIDs    = []string{"claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5"}
 	effortNames = []string{"low", "medium", "high", "xhigh", "max"}
 )
+
+// slowDraw is longer than the daemon waits before it goes back.
+const slowDraw = 2400 * time.Millisecond
 
 // models is the list that /model opens. The first row is what is used by itself.
 type models struct {
@@ -44,8 +50,11 @@ func (l *models) lines() []string {
 		out = append(out, fmt.Sprintf("  %s%d. %-23s  %s", mark, i+1, name, row[1]))
 	}
 	name := effortNames[l.effort]
-	return append(out, "", "  ● "+strings.ToUpper(name[:1])+name[1:]+" effort ←/→ to adjust", "",
-		"  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel")
+	hint := "  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel"
+	if os.Getenv(EnvPlain) != "" {
+		hint = "  ↑/↓ to navigate · enter to save · esc to cancel"
+	}
+	return append(out, "", "  ● "+strings.ToUpper(name[:1])+name[1:]+" effort ←/→ to adjust", "", hint)
 }
 
 func (l *models) move(key string) {
@@ -59,6 +68,21 @@ func (l *models) move(key string) {
 	case "\x1b[D":
 		l.effort = max(0, l.effort-1)
 	}
+}
+
+// takeModel changes to a model by its name, which opens no list and makes it the
+// default.
+func (s *standin) takeModel(name string, told func(string)) {
+	i := slices.IndexFunc(modelIDs, func(id string) bool { return strings.Contains(id, name) })
+	if i < 0 {
+		told("Model '" + name + "' not found")
+		return
+	}
+	s.mu.Lock()
+	s.model = i
+	s.mu.Unlock()
+	_ = os.WriteFile(filepath.Join(s.home, ModelFile), []byte(modelIDs[i]), 0o600)
+	told("Set model to " + modelIDs[i])
 }
 
 // chooseModel opens the list and takes what is chosen in it.

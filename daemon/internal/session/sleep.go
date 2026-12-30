@@ -156,6 +156,14 @@ func (s *Session) Moded() {
 	s.typing.mode, s.typing.moded = true, true
 }
 
+// Tuned notes that the daemon is about to change a setting that only this Claude
+// will know of.
+func (s *Session) Tuned() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.typing.tuned = true
+}
+
 // remoteControlled reports whether a Claude can be used from its user's phone,
 // where nobody could wake it.
 func remoteControlled(command []string, home string) bool {

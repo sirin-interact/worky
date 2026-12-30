@@ -37,6 +37,11 @@ const (
 	EnvAuto = "WORKY_STANDIN_AUTO"
 	// EnvCached has it ask before another model reads the conversation.
 	EnvCached = "WORKY_STANDIN_CACHED"
+	// EnvSlow names a mode that takes long to be drawn the first time.
+	EnvSlow = "WORKY_STANDIN_SLOW"
+	// EnvPlain gives it a list of models from which none can be taken for one
+	// session.
+	EnvPlain = "WORKY_STANDIN_PLAIN"
 	// ChosenFile is written in Claude's directory when a key has chosen
 	// something in a menu, which no test wants.
 	ChosenFile = "chosen"
@@ -62,7 +67,8 @@ type standin struct {
 	parent     map[string]string // the last record of a conversation, by agent
 	mode       string
 	modes      []string // that Shift+Tab goes through
-	model      int      // in the list of models
+	slowed     bool
+	model      int // in the list of models
 	effort     int
 	list       *models  // while it is open
 	shown      []string // the conversation on the screen
@@ -130,6 +136,9 @@ func Main(args []string) int {
 				fmt.Fprintln(os.Stderr, "cannot read the settings:", err)
 				return 1
 			}
+		case "--permission-mode":
+			i++
+			s.mode = args[i]
 		case "--dangerously-skip-permissions":
 			s.mode, s.modes = "bypassPermissions", append(s.modes, "bypassPermissions")
 		case "--resume":
@@ -492,6 +501,10 @@ func (s *standin) special(key string) {
 	case "\x1b[Z":
 		if d == nil {
 			s.mode = s.modes[(slices.Index(s.modes, s.mode)+1)%len(s.modes)]
+			if s.mode == os.Getenv(EnvSlow) && !s.slowed {
+				s.slowed = true
+				time.Sleep(slowDraw)
+			}
 		}
 	}
 }

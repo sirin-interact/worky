@@ -558,6 +558,8 @@ class Tour:
 
     def terminal(self):
         page, t = self.page, self.t
+        self.send("hello")  # after which it tells how full its context is
+        self.idle()
         show = self.button("Show the terminal", "터미널로 보기")
         show.click()
         screen = page.locator(".xterm-screen")
@@ -578,7 +580,15 @@ class Tour:
         strip = page.locator(".cli .strip")
         expect(strip).to_contain_text(t("text that was not sent", "보내지 않은 글"))
         expect(strip.get_by_role("button")).to_have_count(1)
+        # Nor for the commands of the context, which stay out of what is being written.
         self.line.fill("hello")
+        expect(page.locator(".cli-status button.cut")).to_be_enabled()
+        page.locator(".cli-status button.num").click()
+        page.locator(".menu").get_by_role("menuitem", name=t("Start over", "대화 비우기")).click()
+        expect(page.locator(".cli-status button.cut")).to_be_enabled()
+        expect(strip.get_by_role("button")).to_have_count(1)
+        expect(self.line).to_have_value("hello")
+        self.line.focus()
         self.press("Enter")
         clear = page.get_by_role("button", name=t("Clear it and send", "지우고 보내기"))
         expect(clear).to_be_visible()

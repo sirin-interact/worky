@@ -9,7 +9,7 @@ import { useEffect } from "preact/hooks";
 import { agentOf, labelOf, modelName, statusOf, type Status } from "../lib/agents.ts";
 import { showAgent } from "../lib/agentView.ts";
 import { RequestError } from "../lib/daemon.ts";
-import { familyOf, openFamilies, openFamily, workerTasks, type Family } from "../lib/family.ts";
+import { familyOf, isBusy, openFamilies, openFamily, workerTasks, type Family } from "../lib/family.ts";
 import { josa, many, t } from "../lib/i18n.ts";
 import { dirtyUnder, forgetProject } from "../lib/operations.ts";
 import { knownModels } from "../lib/options.ts";
@@ -91,14 +91,14 @@ function pinItem(keys: string[]): MenuItem {
   return { label: on ? t("Unpin", "고정 해제") : t("Pin to top", "상단에 고정"), icon: <Icon name="pin" size={15} />, onPick: () => mark(pinned, keys, !on) };
 }
 
-/** Puts something away that nothing goes on in, or takes it out again. */
-function archiveItem(keys: string[], within: Workspace[], hint?: string): MenuItem {
-  const on = keys.some((key) => archived.value[key]);
+/** Puts something away that nothing goes on in, or takes it out again, then with the project that it is in. */
+function archiveItem(key: string, within: Workspace[], hint?: string, project?: string): MenuItem {
+  const on = !!archived.value[key] || !!project && !!archived.value[project];
   return {
     label: on ? t("Unarchive", "보관 해제") : t("Archive", "보관"), hint, icon: <Icon name="archive" size={15} />,
-    disabled: !on && within.some((ws) => ws.status === "wait" || ws.status === "run"),
+    disabled: !on && within.some(isBusy),
     onPick: () => {
-      mark(archived, keys, !on);
+      mark(archived, on && project ? [key, project] : [key], !on);
       if (!on && within.some((ws) => ws.key === current.peek()?.key)) select(null);
     },
   };
@@ -123,7 +123,7 @@ export function taskMenu(ws: Workspace, agent = leadOf(ws)): (MenuItem | null)[]
     ...(ws.tree.branch ? [{ label: t("Copy branch name", "브랜치 이름 복사"), icon: icon("git-branch"), onPick: () => copy(ws.tree.branch!) }] : []),
     null,
     ...(step ? [...runMenu(step.host, step.run, step.task), null] : []),
-    ...(workerTasks.value.has(ws.key) ? [] : [archiveItem([ws.key], [ws])]),
+    ...(workerTasks.value.has(ws.key) ? [] : [archiveItem(ws.key, [ws], undefined, projectKey(ws.host, ws.project))]),
     { label: t("Delete task", "작업 삭제"), icon: icon("trash-2"), danger: true, disabled: ws.tree.main || !ws.host.ready, onPick: () => void removeTask(ws) },
   ];
 }
@@ -260,6 +260,9 @@ function Fold({ id, label, children }: { id: string; label: string; children: Co
   </>;
 }
 
+/** Whether a project is put away on every device that has it. */
+const isWhole = (group: ProjectGroup) => keysOf(group).every((key) => archived.value[key]);
+
 function ProjectFolder({ group }: { group: ProjectGroup }) {
   const text = query.value.trim().toLowerCase();
   const filtered = !!text || filter.value !== "all";
@@ -268,7 +271,9 @@ function ProjectFolder({ group }: { group: ProjectGroup }) {
   // A worker is found through the task it stands under.
   const found = group.workspaces.filter((ws) => !workerTasks.value.has(ws.key) && (fits(ws) || under(ws).some(fits)));
   // A search looks through all of them.
-  const away = text ? [] : found.filter((ws) => archived.value[ws.key]);
+  // Of a project on several devices only one can be put away.
+  const whole = isWhole(group);
+  const away = text ? [] : found.filter((ws) => whole ? archived.value[ws.key] : isAway(ws));
   const others = text ? [] : found.filter((ws) => apart(ws) && !away.includes(ws));
   const items = found.filter((ws) => !others.includes(ws) && !away.includes(ws));
   if (filtered && !items.length) return null;
@@ -290,7 +295,7 @@ function ProjectFolder({ group }: { group: ProjectGroup }) {
         ...folderItem(host, project.path, where),
         { label: t("Copy path", "경로 복사"), hint: where, icon: <Icon name="copy" size={15} />, onPick: () => copy(project.path) },
         null,
-        archiveItem([projectKey(host, project)], group.workspaces.filter((ws) => ws.hostId === host.config.id && ws.projectId === project.id), where),
+        archiveItem(projectKey(host, project), group.workspaces.filter((ws) => ws.hostId === host.config.id && ws.projectId === project.id), where),
         { label: t("Remove from the list", "목록에서 빼기"), hint: where, icon: <Icon name="x" size={15} />, disabled: !host.ready,
           onPick: () => void forgetProject(host, project) },
       ].filter((item) => item !== undefined);
@@ -385,7 +390,7 @@ export function Sidebar() {
   useEffect(() => { if (projectSearch.value) focusField("workspace-query"); }, [projectSearch.value]);
   const text = query.value.trim().toLowerCase();
   // A search looks through these as well.
-  const away = text || filter.value !== "all" ? [] : all.filter((group) => keysOf(group).every((key) => archived.value[key]));
+  const away = text || filter.value !== "all" ? [] : all.filter(isWhole);
   const none = !all.some((g) => g.workspaces.some((w) => passes(w, filter.value) && (g.name.toLowerCase().includes(text) || matches(w, text))));
   const stop = () => { filter.value = "all"; findProject(false); };
   const host = current.value?.host ?? hosts.value.find((h) => h.config.local);

@@ -77,10 +77,14 @@ func await[T any](ctx context.Context, c *Source, look screen, limit time.Durati
 }
 
 // offered returns the modes there are to change to. Whether Claude has its auto
-// mode turns out when it is looked for, and it does without asking anything only
-// where its user has started it so. The caller holds c.mu.
+// mode turns out when it is looked for, which has to end where it began. It does
+// without asking anything only where its user has started it so. The caller holds
+// c.mu.
 func (c *Source) offered() []protocol.AgentMode {
-	all := []protocol.AgentMode{protocol.ModeAsk, protocol.ModeEdits, protocol.ModePlan, protocol.ModeAuto}
+	all := []protocol.AgentMode{protocol.ModeAsk, protocol.ModeEdits, protocol.ModePlan}
+	if c.mode != noWayBack {
+		all = append(all, protocol.ModeAuto)
+	}
 	if c.free {
 		all = append(all, protocol.ModeAll)
 	}
@@ -102,55 +106,133 @@ func startsFree(command []string) bool {
 	return false
 }
 
-// SetMode goes through the modes until Claude is in the one that is wanted.
+// SetMode goes through the modes until Claude is in the one that is wanted. Once
+// it has begun it goes to an end, also when who asked for it is gone: one of the
+// modes on the way can be one in which Claude asks nothing.
 func (c *Source) SetMode(ctx context.Context, want protocol.AgentMode) error {
 	c.typeMu.Lock()
 	defer c.typeMu.Unlock()
-	keys, cancel := context.WithTimeout(ctx, keysLimit)
+	hold, cancel := context.WithTimeout(ctx, keysLimit)
 	defer cancel()
-	release, err := c.hold(keys)
+	release, err := c.hold(hold)
 	if err != nil {
 		return err
 	}
 	defer release()
 
+	ctx = context.WithoutCancel(ctx)
+	end := time.Now().Add(keysLimit)
+	keys, cancel := context.WithDeadline(ctx, end.Add(-backLimit))
+	defer cancel()
 	look := c.sess.Look()
-	now, ok := await(keys, c, look, focusLimit, findMode)
+	began, ok := await(keys, c, look, focusLimit, findMode)
 	if !ok {
 		return c.unseen(look, errMode)
 	}
+	if began == noWayBack && want == protocol.ModeAuto {
+		return errNoMode // which is not known, and looking for it would leave this one
+	}
+	now, late, err := c.cycle(keys, look, began, func(mode string) bool { return modes[mode] == want })
+	if err != nil {
+		back, cancel := context.WithDeadline(ctx, end)
+		defer cancel()
+		now = c.goBack(back, look, began, now, late)
+	}
+	c.inMode(now)
+	if errors.Is(err, errNoMode) {
+		c.mu.Lock()
+		c.without = append(c.without, want)
+		c.offer()
+		c.mu.Unlock()
+	}
+	return err
+}
+
+// noWayBack is the one mode that Shift+Tab leaves and does not come to.
+const noWayBack = "dontAsk"
+
+// cycle goes from one mode to the next until to is content with the one on the
+// screen. It returns the last one that it has seen, and whether a key was typed
+// since then that did not show yet.
+func (c *Source) cycle(ctx context.Context, look screen, now string, to func(string) bool) (is string, late bool, err error) {
 	var seen []string
-	for modes[now] != want && !slices.Contains(seen, now) {
+	for !to(now) {
+		if slices.Contains(seen, now) {
+			return now, false, errNoMode
+		}
 		seen = append(seen, now)
 		c.sess.Moded()
 		c.type_(keyMode)
-		next, ok := await(keys, c, look, drawLimit, func(s *vt.Screen) (string, bool) {
-			mode, ok := findMode(s)
-			return mode, ok && mode != now
-		})
+		next, ok := await(ctx, c, look, drawLimit, after(now))
 		if !ok {
-			c.inMode(now)
-			return c.unseen(look, errMode)
+			return now, true, c.unseen(look, errMode)
 		}
 		now = next
 	}
-	c.inMode(now)
-	if modes[now] == want {
-		return nil
+	return now, false, nil
+}
+
+// after finds the mode that comes after another.
+func after(mode string) func(*vt.Screen) (string, bool) {
+	return func(s *vt.Screen) (string, bool) {
+		is, ok := findMode(s)
+		return is, ok && is != mode
 	}
-	// All around, and back where it was.
-	c.mu.Lock()
-	c.without = append(c.without, want)
+}
+
+// goBack returns to the mode that a change began in, or else to the one that asks
+// about everything, and returns the one that Claude is in: "" if nothing tells.
+func (c *Source) goBack(ctx context.Context, look screen, began, now string, late bool) string {
+	if began == noWayBack {
+		began = "default"
+	}
+	if late {
+		next, ok := await(ctx, c, look, drawLimit, after(now))
+		if !ok {
+			now, _ = findMode(look.Screen())
+			return now
+		}
+		now = next
+	}
+	if now, late, _ = c.cycle(ctx, look, now, func(mode string) bool { return mode == began }); late {
+		now, _ = findMode(look.Screen())
+	}
+	return now
+}
+
+// offer tells which modes there are to change to. The caller holds c.mu.
+func (c *Source) offer() {
 	offered := c.offered()
-	c.mu.Unlock()
-	c.a.Set(func(s *agentview.State) { s.Modes = offered })
-	return errNoMode
+	c.a.Set(func(s *agentview.State) {
+		if len(s.Can) > 0 {
+			s.Modes = offered
+		}
+	})
+}
+
+// changes notes that Claude uses another model from now on, which can have a mode
+// that the last one had not. The caller holds c.mu.
+func (c *Source) changes(model string) {
+	was := ""
+	c.a.Set(func(s *agentview.State) { was, s.Model = s.Model, model })
+	// Not all that tell of it add the size of its window, as in "[1m]".
+	was, _, _ = strings.Cut(was, "[")
+	model, _, _ = strings.Cut(model, "[")
+	if was != "" && was != model && len(c.without) > 0 {
+		c.without = nil
+		c.offer()
+	}
 }
 
 // inMode notes the mode that the screen shows, since no hook tells of a change.
 func (c *Source) inMode(mode string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if mode == "" { // until a hook tells
+		c.mode = ""
+		c.a.Set(func(s *agentview.State) { s.Mode = nil })
+		return
+	}
 	c.setMode(mode)
 }
 
@@ -183,17 +265,12 @@ var efforts = []string{"low", "medium", "high", "xhigh", "max"}
 
 // findPicker finds the list on a screen, if a key takes from it for the session.
 func findPicker(s *vt.Screen) (p picker, ok bool) {
-	if s == nil {
-		return p, false
-	}
-	y := s.Rows - 1
-	for y >= 0 && strings.TrimSpace(s.Text(y)) != "Select model" {
-		y--
-	}
+	y := pickerTop(s)
 	if y < 0 {
 		return p, false
 	}
 	p.at = -1
+	below := ""
 	for y++; y < s.Rows; y++ {
 		text := s.Text(y)
 		if m := pickerRow.FindStringSubmatch(text); m != nil {
@@ -206,9 +283,21 @@ func findPicker(s *vt.Screen) (p picker, ok bool) {
 		} else if m := pickerEffort.FindStringSubmatch(text); m != nil {
 			p.effort = strings.ReplaceAll(strings.ToLower(m[1]), "-", "")
 		}
-		ok = ok || strings.Contains(text, keyHere+" to use this session only")
+		below += " " + strings.TrimSpace(text) // the hint can be on two lines
 	}
-	return p, ok && p.at >= 0
+	return p, p.at >= 0 && strings.Contains(below, keyHere+" to use this session only")
+}
+
+// pickerTop returns the line that the list begins on, or -1 if it is not open.
+func pickerTop(s *vt.Screen) int {
+	if s == nil {
+		return -1
+	}
+	y := s.Rows - 1
+	for y >= 0 && strings.TrimSpace(s.Text(y)) != "Select model" {
+		y--
+	}
+	return y
 }
 
 // find returns the row for a model: one with its name, or else the one that says
@@ -237,7 +326,8 @@ func (p picker) model(i int) string {
 	return id
 }
 
-// SetModel takes a model, and an effort if there is one, for this session.
+// SetModel takes a model, and an effort if there is one, for this session. Like
+// SetMode it goes to an end, so that no list stays open.
 func (c *Source) SetModel(ctx context.Context, name, effort string) error {
 	if effort != "" && !slices.Contains(efforts, effort) {
 		return errNoEffort
@@ -252,6 +342,9 @@ func (c *Source) SetModel(ctx context.Context, name, effort string) error {
 	}
 	defer release()
 
+	ctx = context.WithoutCancel(ctx)
+	keys, cancel = context.WithTimeout(ctx, keysLimit)
+	defer cancel()
 	look := c.sess.Look()
 	if _, err := c.see(keys, look, focusLimit, isEmpty); err != nil {
 		if errors.Is(err, errOther) {
@@ -274,6 +367,9 @@ func (c *Source) SetModel(ctx context.Context, name, effort string) error {
 			_ = c.undo(ctx, look, errOther)
 			return errModel
 		}
+		if c.shut(ctx, look) {
+			return errModel // a list without the key for this session, say
+		}
 		return agentview.ErrDialog
 	}
 
@@ -286,26 +382,34 @@ func (c *Source) SetModel(ctx context.Context, name, effort string) error {
 	c.mu.Unlock()
 	p, err = c.pick(keys, look, p, name, effort)
 	if err != nil {
-		// The list has the focus still, so this does not end a turn.
-		if _, ok := findPicker(look.Screen()); ok {
-			c.type_(keyInterrupt)
-			_, _ = c.see(ctx, look, focusLimit, isEmpty)
-		}
+		c.shut(ctx, look)
 		return err
 	}
+	c.sess.Tuned()
 	c.type_(keyHere)
 	// Claude can ask whether to go on, since a model has to read all of the
 	// conversation first. That is for its user to say.
 	if _, err := c.see(ctx, look, drawLimit, isEmpty); err != nil {
 		return err
 	}
-	c.a.Set(func(s *agentview.State) {
-		if id := p.model(p.at); name != "" && id != "" {
-			s.Model = id
-		}
-		s.Effort = first(p.effort, s.Effort)
-	})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if id := p.model(p.at); name != "" && id != "" {
+		c.changes(id)
+	}
+	c.a.Set(func(s *agentview.State) { s.Effort = first(p.effort, s.Effort) })
 	return nil
+}
+
+// shut closes the list of models if it is open. It has the focus then, so the key
+// does not end a turn.
+func (c *Source) shut(ctx context.Context, look screen) bool {
+	if pickerTop(look.Screen()) < 0 {
+		return false
+	}
+	c.type_(keyInterrupt)
+	_, err := c.see(ctx, look, focusLimit, isEmpty)
+	return err == nil
 }
 
 // pick goes to a model in the list, or stays if name is "", and to an effort.

@@ -17,9 +17,7 @@ func (c *client) setMode(mode protocol.AgentMode) {
 	if perr := c.a.SetMode(context.Background(), mode); perr != nil {
 		c.t.Fatalf("%s: %v", mode, perr)
 	}
-	c.wait("the mode is "+string(mode), func(st *protocol.AgentStatus, _ []protocol.AgentStep, _ []protocol.AgentTask) bool {
-		return st.Mode != nil && *st.Mode == mode
-	})
+	c.isIn(mode)
 }
 
 func (c *client) modes(want ...protocol.AgentMode) {
@@ -87,6 +85,51 @@ func TestModesThereAre(t *testing.T) {
 	}
 }
 
+// A change that takes too long ends where it began, and not in a mode on the way.
+func TestModeGoesBack(t *testing.T) {
+	d := start(t)
+	c := d.open(d.launch(map[string]string{claudetest.EnvSlow: "bypassPermissions"}, "--dangerously-skip-permissions"))
+	c.modes(ask, edits, plan, auto, all)
+	c.setMode(plan)
+	if perr := c.a.SetMode(context.Background(), ask); perr == nil {
+		t.Fatal("it was not slow")
+	}
+	c.send("hello") // which has Claude tell its mode
+	c.idle()
+	c.isIn(plan)
+
+	// Nor does it end on the way when who asked for it is gone.
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(30*time.Millisecond, cancel)
+	if perr := c.a.SetMode(ctx, edits); perr != nil {
+		t.Fatal(perr)
+	}
+	c.isIn(edits)
+}
+
+// Shift+Tab leads out of this mode and not into it.
+func TestModeWithoutAsking(t *testing.T) {
+	d := start(t)
+	c := d.open(d.launch(nil, "--permission-mode", "dontAsk"))
+	// Claude has not said yet which mode it is in.
+	if perr := c.a.SetMode(context.Background(), auto); perr == nil {
+		t.Fatal("there is an auto mode")
+	}
+	c.send("hello")
+	c.idle()
+	c.isIn(protocol.ModeDeny)
+	c.modes(ask, edits, plan)
+	c.setMode(plan)
+	c.modes(ask, edits, plan, auto)
+}
+
+func (c *client) isIn(mode protocol.AgentMode) {
+	c.t.Helper()
+	c.wait("the mode is "+string(mode), func(st *protocol.AgentStatus, _ []protocol.AgentStep, _ []protocol.AgentTask) bool {
+		return st.Mode != nil && *st.Mode == mode
+	})
+}
+
 func (c *client) model(model, effort string) {
 	c.t.Helper()
 	c.wait("the model is "+model+" with "+effort, func(st *protocol.AgentStatus, _ []protocol.AgentStep, _ []protocol.AgentTask) bool {
@@ -140,6 +183,42 @@ func TestModel(t *testing.T) {
 }
 
 // A question that Claude has about it is its user's to answer.
+// A mode that one model has not can be there with another one.
+func TestModelHasModes(t *testing.T) {
+	d := start(t)
+	s := d.launch(nil)
+	c := d.open(s)
+	c.send("hello")
+	c.idle()
+	if perr := c.a.SetMode(context.Background(), auto); perr == nil {
+		t.Fatal("there is an auto mode")
+	}
+	c.modes(ask, edits, plan)
+	if perr := c.a.SetModel(context.Background(), "sonnet", ""); perr != nil {
+		t.Fatal(perr)
+	}
+	c.modes(ask, edits, plan, auto)
+	// Another start would be without this model, also after the next message.
+	c.send("hello")
+	c.idle()
+	c.v.Close()
+	d.awake(s, "its model was changed")
+}
+
+// A list without the key for one session is closed again.
+func TestModelForAllOnly(t *testing.T) {
+	d := start(t)
+	c := d.open(d.launch(map[string]string{claudetest.EnvPlain: "1"}))
+	c.send("hello")
+	c.idle()
+	if perr := c.a.SetModel(context.Background(), "sonnet", ""); perr == nil {
+		t.Fatal("the model was changed")
+	}
+	c.model("claude-opus-5-6", "high")
+	c.send("again")
+	c.says("text done You said:|again")
+}
+
 func TestModelAsked(t *testing.T) {
 	d := start(t)
 	c := d.open(d.launch(map[string]string{claudetest.EnvCached: "1"}))
