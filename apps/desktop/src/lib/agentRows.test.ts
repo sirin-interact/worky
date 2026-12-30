@@ -3,7 +3,7 @@ import test from "node:test";
 
 import type { AgentStep, AgentTask, AgentTool } from "@worky/protocol";
 
-import { agentsWords, asideOf, headOf, lineOf, rowsOf, sameRow, taskWords } from "./agentRows.ts";
+import { agentsWords, asideOf, headOf, inColumns, lineOf, rowsOf, sameRow, taskWords } from "./agentRows.ts";
 import { setLang } from "./i18n.ts";
 
 const start = Date.UTC(2026, 0, 1);
@@ -32,6 +32,11 @@ test("a line is told apart by who speaks and by what is done", () => {
   // Several in one line are something it did as well.
   assert.deepEqual(lines([tool("read"), tool("read"), tool("agent"), tool("agent")]), ["does", "does"]);
   assert.deepEqual(lines([{ gap: "g", height: 40 }, step({ kind: "error" }), step({ kind: "compaction" })]), [undefined, undefined, undefined]);
+});
+
+test("a text in columns is told from one that is only written", () => {
+  for (const text of ["\tmodified:   a.ts", "src\n├── a.ts\n└── b.ts", "NAME   STATE\nweb    up", "| a | b |\n|---|---|", "let x = y;\n        ^", "+---+\n| a |"]) assert.ok(inColumns(text), text);
+  for (const text of ["", "Fix the refund.  Then test it.\nThat is all.  Thanks.", "환불 흐름을 봐 줘\n- 금액\n  - 일부", "one  slip", "a | b", "if (a) {\n  b();\n}"]) assert.ok(!inColumns(text), text);
 });
 
 test("a line keeps its name while more joins it, and is drawn again only then", () => {

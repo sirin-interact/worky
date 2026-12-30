@@ -73,6 +73,13 @@ export function lineOf(row: Row): "mine" | "says" | "does" | undefined {
   return kind === "prompt" || kind === "command" ? "mine" : kind === "text" ? "says" : kind === "tool" ? "does" : undefined;
 }
 
+/** Whether a text stands in columns, such as a table or a listing, and needs letters of one width for that. */
+export function inColumns(text: string): boolean {
+  if (/[\t\u2500-\u259f]|^ *[\^~]+ *$/m.test(text)) return true;
+  // One such line may be a slip, and two spaces after a sentence are a habit.
+  return text.split("\n").filter((line) => /[^\s.!?:] {2,}\S/.test(line) || /^ *[|+].*[|+] *$/.test(line)).length > 1;
+}
+
 /** Whether two rows look the same. Steps are never changed in place. */
 export const sameRow = (a: Row, b: Row): boolean => a.kind === b.kind && a.key === b.key && a.steps.length === b.steps.length
   && a.steps.every((step, i) => step === b.steps[i]) && (a.kind !== "step" || b.kind !== "step" || a.latest === b.latest)

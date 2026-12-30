@@ -8,7 +8,7 @@ import { memo } from "preact/compat";
 import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import type { Feed, Follow } from "../lib/agentFeed.ts";
-import { agentsWords, asideOf, commonName, empty, hasMore, headOf, isRunning, sameRow, taskOf, taskWords, took, type Row } from "../lib/agentRows.ts";
+import { agentsWords, asideOf, commonName, empty, hasMore, headOf, inColumns, isRunning, sameRow, taskOf, taskWords, took, type Row } from "../lib/agentRows.ts";
 import { clockTime, span, tokens } from "../lib/agentWords.ts";
 import { many, t } from "../lib/i18n.ts";
 import { readPatch, signOf } from "../lib/patch.ts";
@@ -269,7 +269,7 @@ function Tool({ step, latest }: { step: AgentStep; latest?: boolean }) {
   const live = running && tool.type === "command";
   const body = !open || live ? null
     : tool.todos?.length ? <Todos tool={tool} />
-    : tool.type === "edit" ? <>{!empty(patch) && <Diff patch={patch!} limit={all ? 40 : 16} />}{empty(patch) && !empty(input) && <InOut input={input}>{!empty(output) && <Output text={output!} limit={limit} />}</InOut>}{(!empty(patch) || empty(input)) && !empty(output) && <Under><Output text={output!} limit={limit} /></Under>}</>
+    : tool.type === "edit" ? <>{!empty(patch) && <Diff patch={patch!} limit={all ? 40 : 16} />}{empty(patch) && !empty(input) && <InOut input={input}>{!empty(output) && <Output text={output!} limit={limit} />}</InOut>}{(!empty(patch) || empty(input)) && !empty(output) && <Under><div class="as-is mono"><Output text={output!} limit={limit} /></div></Under>}</>
     : tool.type === "question" || tool.type === "hook" ? <Under><div class={tool.type === "hook" ? "mono d" : undefined}><Output text={empty(output) ? input! : output!} limit={limit} /></div></Under>
     : tool.type === "plan" ? <div class="cli-given"><Talk text={input!.text} /></div>
     : <>{task && tool.type === "agent" && <Helper step={step} task={task} />}<InOut input={input}>{!empty(output) && <Output text={output!} limit={limit} numbered={tool.type === "read"} />}</InOut></>;
@@ -305,7 +305,7 @@ function Several({ row }: { row: Row & { kind: "reads" | "agents" } }) {
 
 /** A text that is not laid out: only its line breaks count. Of a long one the start is shown. */
 function Plain({ text, limit = 12 }: { text: AgentText; limit?: number }) {
-  return <div class="as-is"><Output text={text} limit={limit} /></div>;
+  return <div class={classes("as-is", inColumns(text.text) && "mono")}><Output text={text} limit={limit} /></div>;
 }
 
 function Said({ text }: { text: AgentText }) {
