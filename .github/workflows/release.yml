@@ -16,10 +16,15 @@ on:
       - "daemon/go.mod"
       - "daemon/go.sum"
       - "apps/desktop/licenses.mjs"
+      - "apps/desktop/latest.mjs"
       - "apps/desktop/package-windows.ps1"
       - "apps/desktop/prepare-daemon.mjs"
       - "apps/desktop/src-tauri/tauri*.json"
       - "apps/desktop/src-tauri/installer.nsh"
+      - "apps/desktop/src-tauri/Cargo.lock"
+      - "apps/desktop/src-tauri/src/update.rs"
+      - "apps/desktop/src/lib/updates.ts"
+      - "apps/desktop/tests/update.mjs"
       - ".github/workflows/release.yml"
 
 permissions:
@@ -153,6 +158,9 @@ jobs:
             output/desktop/*.exe
             output/desktop/*.zip
           if-no-files-found: error
+      # An app that can't update itself can't be sent the repair either.
+      - name: Try the update
+        run: node apps/desktop/tests/update.mjs
 
   publish:
     if: github.event_name == 'push'
@@ -181,6 +189,20 @@ jobs:
         with:
           name: windows-app
           path: app
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      # Installed apps only take what is signed with this key. Nothing else
+      # that runs here gets to see it.
+      - name: Sign the installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: pnpm --filter @worky/desktop exec tauri signer sign -p "" --app-version "${TAG#v}" "$PWD/app/Worky-${TAG#v}-x64-setup.exe"
+      - run: |
+          node apps/desktop/latest.mjs "${TAG#v}" app
+          rm app/*.sig
       # One list of checksums for all of them.
       - run: |
           (cd app && sha256sum *) >>dist/SHA256SUMS

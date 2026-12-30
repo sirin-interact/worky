@@ -4,7 +4,7 @@ import { abilities, argumentsFor, fit, type Options, type Told } from "./options
 import { load, save, splitCommand } from "./util.ts";
 
 export const defaults = {
-  restore: true, rememberWindow: true, compact: false, sort: "original", hidden: false, showUsage: true,
+  restore: true, rememberWindow: true, compact: false, sort: "original", hidden: false, showUsage: true, checkUpdates: true,
   editorSize: 14, tabWidth: 2, tabs: false, numbers: true, wrap: false, autoSave: false,
   markdown: "preview", terminalSize: 14, scrollback: 10000, cursorBlink: true,
   cursorStyle: "block", launcher: "claude", showWhitespace: false,

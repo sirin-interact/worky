@@ -72,8 +72,10 @@
 [data-compact] .project { gap: 0; margin-bottom: 6px; }
 
 .lost { display: flex; align-items: center; gap: 11px; flex: none; height: 38px; margin: 0 10px 6px; padding: 0 10px; border-radius: var(--r); background: color-mix(in oklab, var(--wait) 11%, transparent); }
+.lost.fresh { margin: 6px 10px 0; background: var(--hov); color: var(--text); }
 .link { flex: none; color: var(--text); font-size: 13px; }
-.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.link:disabled { color: var(--muted); }
+.link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
 .quota { display: flex; align-items: center; gap: 7px; flex: none; height: 30px; padding: 0 8px; border-radius: var(--r); color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .quota:hover { background: var(--hov); color: var(--text); }
 .quota[aria-expanded="true"] { color: var(--text); }

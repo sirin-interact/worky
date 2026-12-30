@@ -137,3 +137,10 @@ export function splitCommand(line: string): string[] {
   if (started || current) args.push(current);
   return args;
 }
+
+/** Whether one release is older than another. Of a build that is no release nobody knows. */
+export function older(version: string, than: string): boolean {
+  const [a, b] = [version, than].map((v) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number));
+  const at = a && b ? a.findIndex((part, i) => part !== b[i]) : -1;
+  return at >= 0 && a![at] < b![at];
+}

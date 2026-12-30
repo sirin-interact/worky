@@ -26,6 +26,7 @@ import { closeSettings, openSettings, settings } from "./lib/preferences.ts";
 import { current, dialog, frontTab, groups, nextWaiting, notice, panes, prune, sessions, showTab, start } from "./lib/store.ts";
 import { openTeam } from "./lib/teams.ts";
 import { findProject, focusField, keepWindow, nativeWindow, panels, showRight, toggleLeft, toggleRight } from "./lib/ui.ts";
+import { watchReleases } from "./lib/updates.ts";
 
 const TeamView = lazy(async () => ({ default: (await import("./components/TeamView.tsx")).TeamView }));
 const Settings = lazy(async () => ({ default: (await import("./components/Settings.tsx")).Settings }));
@@ -152,4 +153,5 @@ const fonts = Promise.all([
 void Promise.race([fonts, new Promise((resolve) => setTimeout(resolve, 1500))]).then(() => {
   render(<App />, document.getElementById("app")!);
   void start();
+  watchReleases();
 });

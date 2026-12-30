@@ -30,6 +30,7 @@ import { AgentMark, Icon, StateMark } from "./Icons.tsx";
 import { openMenu, type MenuItem } from "./Menu.tsx";
 import { QuestionRows, runMenu } from "./Questions.tsx";
 import { named, NameField, renaming } from "./Rename.tsx";
+import { UpdateRow } from "./Update.tsx";
 import { Usage } from "./Usage.tsx";
 
 function matches(ws: Workspace, text: string): boolean {
@@ -356,6 +357,7 @@ export function Sidebar() {
         {all.map((group) => <ProjectFolder key={group.name} group={group} />)}
         {!!all.length && none && (text || filter.value !== "all") && <p class="note">{t("No matching tasks", "일치하는 작업이 없습니다")}</p>}
       </div>
+      <UpdateRow />
       <div class="bar side-foot">
         {prefs.value.showUsage && <Usage key={host?.config.id} host={host} />}
         <div class="grow" />

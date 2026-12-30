@@ -21,9 +21,15 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
+# For the settings of a plugin in tauri.conf.json, which Tauri writes out as code.
+serde_json = "1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3.6.3", features = ["windows-native"] }
+# Only the app for Windows is released, so only that one can be updated. Windows
+# brings its own TLS.
+serde = { version = "1", features = ["derive"] }
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["native-tls", "system-proxy"] }
 # The ones Tauri uses, for what it does not pass on.
 webview2-com = "0.39"
 windows-core = "0.62"

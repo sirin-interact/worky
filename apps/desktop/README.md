@@ -18,10 +18,14 @@ It does not install an OS startup service. With no clients and no retained
 sessions, a service started by this package exits after about a minute.
 Standalone servers stay up by default.
 
-To update, close the app and open the new installer. It asks nothing then. A
-workyd without running sessions is replaced at once. One with sessions keeps
-them. Open the installer again when they have ended to bring it up to date.
-For the portable package, end workyd yourself first.
+The app looks for a new release when it starts and every four hours. When there
+is one, **Update** at the foot of the sidebar downloads it and **Restart**
+installs it. Nothing is downloaded or restarted without that, and
+**Settings → About** turns the looking off. A workyd without running sessions is
+replaced at once. One with sessions goes on with them, and the new one starts
+once it has ended. Opening a newer installer with the app closed does the same.
+The portable package only tells you that there is a new release. End workyd
+yourself before you replace it.
 A running server remains in control
 of its sessions. Older servers keep their original feature set. A new client
 never terminates another daemon to claim the port.
@@ -274,13 +278,21 @@ distribution and a matching source archive in `output/desktop`. It writes a
 archive is made from the commit. The portable
 archive includes only the executables, licensing and help files, and the
 optional usage helper. Both carry `THIRD_PARTY_LICENSES.txt`, which
-[licenses.mjs](licenses.mjs) collects. Signing
-requires a separately configured signing identity.
+[licenses.mjs](licenses.mjs) collects. They have no Windows code signature,
+which requires a separately configured signing identity.
 
 To release, set the version in `package.json`, `src-tauri/Cargo.toml` and
 `src-tauri/tauri.conf.json`, and push a tag such as `v0.2.0`. The release
 workflow builds the daemon for every system and the app for Windows, tries the
 installers, and puts everything into a draft release to look at and publish.
+
+Installed apps find it through `latest.json` in the newest full release. They
+only take an installer that is signed with the key whose public half is in
+`src-tauri/tauri.conf.json`. The workflow has the private half as the secret
+`TAURI_SIGNING_PRIVATE_KEY`. Keep a copy of it: without it the apps that are out
+there can't be updated any more. [latest.mjs](latest.mjs) checks the signature
+before it writes the file, and [tests/update.mjs](tests/update.mjs) has an older
+app update itself in CI.
 
 To run the Go tests use `go test -count=1 ./...` and `go vet ./...` from
 `daemon/`. The Rust checks also include `cargo test --locked --all-features --lib`.

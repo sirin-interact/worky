@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { setLang } from "./i18n.ts";
-import { ago, day, dropOldDefaults, fromBase64, lasting, load, splitCommand, toBase64 } from "./util.ts";
+import { ago, day, dropOldDefaults, fromBase64, lasting, load, older, splitCommand, toBase64 } from "./util.ts";
 
 test("base64 carries any bytes there and back", () => {
   const bytes = new Uint8Array(70000);
@@ -59,4 +59,12 @@ test("after a week the day says more than how long ago it was", () => {
   assert.equal(day("2026-12-14T11:00:00", now), "Dec 14");
   assert.equal(day("2025-12-14T11:00:00", now), "Dec 14, 2025");
   assert.equal(day("nonsense", now), "");
+});
+
+test("an older release is told from a newer one", () => {
+  for (const [a, b] of [["0.2.1", "0.2.2"], ["0.2.9", "0.2.10"], ["0.9.9", "1.0.0"], ["0.2.9", "0.3.0"]]) {
+    assert.ok(older(a, b), `${a} ${b}`);
+    assert.ok(!older(b, a), `${b} ${a}`);
+  }
+  for (const [a, b] of [["0.2.1", "0.2.1"], ["dev+1a2b3c4", "0.2.2"], ["0.2.1", ""], ["0.2.1-rc.1", "0.2.1"]]) assert.ok(!older(a, b), `${a} ${b}`);
 });

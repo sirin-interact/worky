@@ -6,7 +6,9 @@ import { devices } from "../lib/devices.ts";
 import { many, t } from "../lib/i18n.ts";
 import { disconnect } from "../lib/operations.ts";
 import { ask, clientOf, connectionDetail, dialog, hosts, needsLink, now, OS_LABEL, projects, reconnectHost, report, sessions, supports, type Host } from "../lib/store.ts";
-import { ago } from "../lib/util.ts";
+import { release } from "../lib/updates.ts";
+import { ago, older } from "../lib/util.ts";
+import { version } from "../../package.json";
 import { hostName } from "./Form.tsx";
 import { Icon } from "./Icons.tsx";
 import { openMenu } from "./Menu.tsx";
@@ -23,7 +25,9 @@ function Known({ host }: { host: Host }) {
   const { config, ready } = host;
   const trying = host.state === "connecting" && !host.detail;
   const running = sessions.value[config.id]?.filter((s) => s.status === "running").length ?? 0;
-  const facts = ready ? [OS_LABEL[host.os], many(projects.value[config.id]?.length ?? 0, "project", "projects", "프로젝트 #개"), running > 0 && many(running, "session", "sessions", "세션 #개")]
+  const newest = release.value?.version ?? version;
+  const facts = ready ? [OS_LABEL[host.os], many(projects.value[config.id]?.length ?? 0, "project", "projects", "프로젝트 #개"), running > 0 && many(running, "session", "sessions", "세션 #개"),
+    !config.local && older(host.version, newest) && t(`${newest} is out`, `${newest} 업데이트 있음`)]
     : [host.detail ? connectionDetail(host) : t("No response", "응답 없음"), host.lastOpen && t(`last seen ${ago(new Date(host.lastOpen).toISOString(), now.value)}`, `마지막 연결 ${ago(new Date(host.lastOpen).toISOString(), now.value)}`)];
   const old = ready && !supports(host, config.local ? "device.list" : "project.inspect");
   return <Row icon={<Icon name={!ready && !trying ? "monitor-off" : config.local ? "laptop" : "server"} size={18} color={!ready ? "var(--dim)" : config.local ? "var(--sky)" : "var(--lilac)"} />}

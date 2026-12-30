@@ -26,6 +26,13 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; media-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:*"
     }
   },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/sirin-interact/worky/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZEQzYyREM1M0M2MTkyREYKUldUZmttRTh4UzNHL2NVaW1kL0VWYTZ6cExyYm9YU3lIczA0a0dzRzUva01lc0NuQ0dCc29nNCsK",
+      "requireSignedVersion": true
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",

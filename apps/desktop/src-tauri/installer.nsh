@@ -251,6 +251,7 @@ SectionEnd
     ${EndIf}
     Call Worky.Bar
 
+    StrCpy $R9 0
     ${Do}
       ClearErrors
       ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
@@ -263,6 +264,13 @@ SectionEnd
         FileClose $0
         Delete "$INSTDIR\worky-setup.tmp"
         ${Break}
+      ${EndIf}
+      ; For an update the app starts this and then ends, which takes a moment.
+      ${If} $OneClick <> 1
+      ${AndIf} $R9 < 50
+        IntOp $R9 $R9 + 1
+        Sleep 200
+        ${Continue}
       ${EndIf}
       StrCpy $1 "$(worky_folder)$\n$INSTDIR"
       ${IfThen} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe" ${|} StrCpy $1 "$(worky_open)" ${|}
