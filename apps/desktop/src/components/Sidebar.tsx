@@ -1,11 +1,11 @@
 // The list of tasks. A task is one of a project's worktrees and whatever runs
 // in it.
 
-import type { Team } from "@worky/protocol";
+import type { Session, Team } from "@worky/protocol";
 import { signal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 
-import { agentOf, modelName, type Status } from "../lib/agents.ts";
+import { agentOf, labelOf, modelName, statusOf, type Status } from "../lib/agents.ts";
 import { showAgent } from "../lib/agentView.ts";
 import { RequestError } from "../lib/daemon.ts";
 import { familyOf, openFamilies, openFamily, workerTasks, type Family } from "../lib/family.ts";
@@ -15,8 +15,8 @@ import { knownModels } from "../lib/options.ts";
 import { openSettings, prefs } from "../lib/preferences.ts";
 import { stepName, stepOf } from "../lib/questions.ts";
 import {
-  apart, ask, clientOf, closedProjects, connectionDetail, counts, current, dialog, filter, groups, hosts, modelOf, now, query, titleOf,
-  reconnectHost, report, select, startSession, supports,
+  apart, ask, clientOf, closedProjects, connectionDetail, counts, current, dialog, filter, groups, hosts, leadOf, modelOf, now, query, titleOf,
+  reconnectHost, report, seen, select, showTab, startSession, supports,
   type Filter, type Host, type ProjectGroup, type Workspace,
 } from "../lib/store.ts";
 import { openTeam, showTeam, teams, type TeamRef } from "../lib/teams.ts";
@@ -34,7 +34,7 @@ import { UpdateRow } from "./Update.tsx";
 import { Usage } from "./Usage.tsx";
 
 function matches(ws: Workspace, text: string): boolean {
-  return [ws.title, ws.name, ws.branch, ws.host.config.label, ws.host.hostname, ...ws.sessions.map((s) => agentOf(s).name)]
+  return [ws.title, ws.name, ws.branch, ws.host.config.label, ws.host.hostname, ...ws.sessions.map((s) => agentOf(s).name), ...ws.crew.map(labelOf)]
     .some((field) => field.toLowerCase().includes(text));
 }
 
@@ -65,8 +65,10 @@ export async function removeTask(ws: Workspace, force = false): Promise<void> {
   }
 }
 
-/** Names a task in the list, wherever that was asked for. */
-function renameTask(ws: Workspace): void {
+const rowId = (ws: Workspace, agent?: Session) => "task:" + ws.key + (agent ? "\n" + agent.id : "");
+
+/** Names a task in the list, wherever that was asked for. With several agents in it that is one of them. */
+function renameTask(ws: Workspace, agent?: Session): void {
   toggleLeft(true);
   closedProjects.value = { ...closedProjects.peek(), [ws.project.name]: false };
   const text = query.peek().trim().toLowerCase();
@@ -74,16 +76,16 @@ function renameTask(ws: Workspace): void {
     filter.value = "all";
     findProject(false);
   }
-  renaming.value = "task:" + ws.key;
+  renaming.value = rowId(ws, agent);
 }
 
-export function taskMenu(ws: Workspace): (MenuItem | null)[] {
+export function taskMenu(ws: Workspace, agent = leadOf(ws)): (MenuItem | null)[] {
   const icon = (name: Parameters<typeof Icon>[0]["name"]) => <Icon name={name} size={15} />;
   const step = stepOf(ws);
   return [
     // A worker goes by its id.
     ...(workerTasks.value.has(ws.key) ? [] : [{ label: t("Rename", "이름 바꾸기"), icon: icon("pencil"), disabled: !ws.host.ready,
-      onPick: () => renameTask(ws) }]),
+      onPick: () => renameTask(ws, agent) }]),
     { label: t("New terminal", "새 터미널"), icon: icon("square-terminal"), disabled: !ws.host.ready,
       onPick: () => { select(ws); void startSession(ws); } },
     { label: t("Copy path", "경로 복사"), icon: icon("copy"), onPick: () => void navigator.clipboard.writeText(ws.path).catch(report) },
@@ -93,17 +95,25 @@ export function taskMenu(ws: Workspace): (MenuItem | null)[] {
   ];
 }
 
-/** A task with what is under it. The fold is there only while there is something. */
+/** A task, or each of the agents in it where there are several. */
 function TaskGroup({ ws, reveal }: { ws: Workspace; reveal: boolean }) {
   const family = familyOf(ws);
+  if (ws.crew.length < 2) return <TaskUnit ws={ws} family={family} reveal={reveal} />;
+  return <>{ws.crew.map((agent, i) => <TaskUnit key={agent.id} ws={ws} agent={agent} reveal={reveal}
+    family={{ agents: family.agents.filter((kid) => kid.session.id === agent.id), workers: i === ws.crew.length - 1 ? family.workers : [] }} />)}</>;
+}
+
+/** One of them with what is under it. The fold is there only while there is something. */
+function TaskUnit({ ws, agent, family, reveal }: { ws: Workspace; agent?: Session; family: Family; reveal: boolean }) {
   const n = family.agents.length + family.workers.length;
-  if (!n) return <TaskRow ws={ws} />;
+  if (!n) return <TaskRow ws={ws} agent={agent} />;
+  const key = ws.key + (agent ? "\n" + agent.id : "");
   const inside = !openTeam.value && family.workers.some((worker) => worker.ws?.key === current.value?.key);
-  const open = reveal || (openFamilies.value[ws.key] ?? inside);
+  const open = reveal || (openFamilies.value[key] ?? inside);
   const label = open ? t(`Hide what runs under ${ws.title}`, `${ws.title}에 딸린 작업 ${n}개 접기`) : many(n, `more under ${ws.title}`, `more under ${ws.title}`, `${ws.title}에 딸린 작업 #개 펼치기`);
   return <>
-    <div class="task-with"><TaskRow ws={ws} holds={inside && !open} />
-      <button type="button" class="kids-fold" aria-expanded={open} aria-label={label} title={open ? t("Collapse", "접기") : t("Expand", "펼치기")} onClick={() => openFamily(ws.key, !open)}>{n}<Icon name={open ? "chevron-down" : "chevron-right"} size={13} /></button></div>
+    <div class="task-with"><TaskRow ws={ws} agent={agent} holds={inside && !open} />
+      <button type="button" class="kids-fold" aria-expanded={open} aria-label={label} title={open ? t("Collapse", "접기") : t("Expand", "펼치기")} onClick={() => openFamily(key, !open)}>{n}<Icon name={open ? "chevron-down" : "chevron-right"} size={13} /></button></div>
     {open && <Kids ws={ws} family={family} />}
   </>;
 }
@@ -131,41 +141,37 @@ function Kids({ ws, family }: { ws: Workspace; family: Family }) {
   </div>;
 }
 
-/** Who is in a task, where that is more than one. */
-function Crew({ ws }: { ws: Workspace }) {
-  if (ws.crew.length < 2) return null;
-  const kinds = ws.crew.map(agentOf);
-  const each = kinds.filter((kind, i) => kinds.findIndex((other) => other.id === kind.id) === i)
-    .map((kind) => ({ kind, count: kinds.filter((other) => other.id === kind.id).length }));
-  const label = each.map(({ kind, count }) => count > 1 ? `${kind.name} ${count}` : kind.name).join(", ");
-  return <span class="crew" role="img" aria-label={label} title={label}>
-    {each.map(({ kind, count }) => <span key={kind.id}><AgentMark kind={kind} size={12} />{count > 1 && <span class="num">{count}</span>}</span>)}</span>;
-}
-
 /** `holds` when what is open stands under it, and out of sight. */
-function TaskRow({ ws, holds }: { ws: Workspace; holds?: boolean }) {
-  const active = holds || !openTeam.value && current.value?.key === ws.key;
-  const model = ws.agent && modelName(modelOf(ws.agent), knownModels(agentOf(ws.agent).id, ws.host.info?.models));
+function TaskRow({ ws, agent, holds }: { ws: Workspace; agent?: Session; holds?: boolean }) {
+  const active = holds || !openTeam.value && current.value?.key === ws.key && (!agent || leadOf(ws)?.id === agent.id);
+  const shown = agent ?? ws.agent;
+  const model = shown && modelName(modelOf(shown), knownModels(agentOf(shown).id, ws.host.info?.models));
+  const title = agent ? labelOf(agent) : ws.title;
+  const status = ws.host.state !== "open" ? "off" : agent ? statusOf(agent, seen.value[agent.id] ?? 0) : ws.status;
+  // What the task was named stands with its branch, for each agent has a name of its own.
+  const place = [agent && ws.tree.title, ws.branch].filter(Boolean).join(" · ");
   // With nothing more to say than its branch, one line is enough.
-  const quiet = !ws.agent && (ws.title === ws.branch || !ws.tree.title);
-  const age = ws.activityAt ? ago(ws.activityAt, now.value) : "";
-  const id = "task:" + ws.key;
+  const quiet = !shown && (ws.title === ws.branch || !ws.tree.title);
+  const at = agent ? agent.activityAt : ws.activityAt;
+  const age = at ? ago(at, now.value) : "";
+  const id = rowId(ws, agent);
   const editing = renaming.value === id;
   // Cleared, it goes by what its agent is doing, or by its branch.
-  const field = editing && <NameField id={id} value={ws.title} empty placeholder={ws.agent ? titleOf(ws.agent) : ws.branch}
-    save={(title) => clientOf(ws.hostId).request("worktree.rename", { projectId: ws.projectId, path: ws.path, title })} />;
+  const field = editing && (agent ? <NameField id={id} value={title} save={(name) => clientOf(ws.hostId).request("session.rename", { sessionId: agent.id, name })} />
+    : <NameField id={id} value={ws.title} empty placeholder={ws.agent ? titleOf(ws.agent) : ws.branch}
+      save={(title) => clientOf(ws.hostId).request("worktree.rename", { projectId: ws.projectId, path: ws.path, title })} />);
   const common = {
-    ...named(id), type: "button" as const, title: [ws.title, ws.branch, hostName(ws.host), ws.path].join("\n"), "aria-current": active ? "page" as const : undefined,
-    onClick: () => select(ws), onContextMenu: (event: MouseEvent) => openMenu(event, taskMenu(ws)),
+    ...named(id), type: "button" as const, title: [title, place, hostName(ws.host), ws.path].join("\n"), "aria-current": active ? "page" as const : undefined,
+    onClick: () => { select(ws); if (agent) showTab(ws, "s:" + agent.id); }, onContextMenu: (event: MouseEvent) => openMenu(event, taskMenu(ws, agent)),
   };
-  const mark = <span class="slot">{ws.agent ? <AgentMark kind={agentOf(ws.agent)} />
+  const mark = <span class="slot">{shown ? <AgentMark kind={agentOf(shown)} />
     : <Icon name={ws.sessions.length ? "square-terminal" : "git-branch"} size={15} color="var(--dim)" />}</span>;
   const device = !ws.host.config.local && <span class="device"><Icon name="server" size={12} color="var(--lilac)" />{ws.host.config.label}</span>;
   const age_ = <span class="age">{age}</span>;
   if (editing) return (
     <div class={classes("task", quiet && "quiet", "editing")} aria-current={active ? "page" : undefined}>
-      {mark}{quiet ? field : <><span class="task-top">{field}<StateMark status={ws.host.state === "open" ? ws.status : "off"} />{age && age_}</span>
-        <span class="task-meta">{device}{model && <span class="model cut">{model}</span>}<span class="cut">{ws.branch}</span></span></>}
+      {mark}{quiet ? field : <><span class="task-top">{field}<StateMark status={status} />{age && age_}</span>
+        <span class="task-meta">{device}{model && <span class="model cut">{model}</span>}<span class="cut">{place}</span></span></>}
     </div>
   );
   if (quiet) return (
@@ -174,11 +180,11 @@ function TaskRow({ ws, holds }: { ws: Workspace; holds?: boolean }) {
     </button>
   );
   return (
-    <button {...common} class={classes("task", ws.status === "wait" && "wait")}>
+    <button {...common} class={classes("task", (agent ? status : ws.status) === "wait" && "wait")}>
       {mark}
-      <span class="task-top"><span class="cut grow title">{ws.title}</span><StateMark status={ws.host.state === "open" ? ws.status : "off"} />
+      <span class="task-top"><span class="cut grow title">{title}</span><StateMark status={status} />
         {age && age_}</span>
-      <span class="task-meta">{device}{model && <span class="model cut">{model}</span>}<span class="cut">{ws.branch}</span><Crew ws={ws} /></span>
+      <span class="task-meta">{device}{model && <span class="model cut">{model}</span>}<span class="cut">{place}</span></span>
     </button>
   );
 }

@@ -699,6 +699,17 @@ export const groups = computed<ProjectGroup[]>(() => {
   return result;
 });
 
+/** Of several agents in a task, the one that was looked at last. */
+export function leadOf(ws: Workspace): Session | undefined {
+  if (ws.crew.length < 2) return;
+  const tabs = [activeTab.value[ws.key], ...(layouts.value[ws.key]?.recent ?? [])];
+  for (const tab of tabs) {
+    const agent = ws.crew.find((session) => "s:" + session.id === tab);
+    if (agent) return agent;
+  }
+  return ws.crew[0];
+}
+
 export const allWorkspaces = computed<Workspace[]>(() => groups.value.flatMap((g) => g.workspaces));
 
 export const current = computed<Workspace | null>(() => {
