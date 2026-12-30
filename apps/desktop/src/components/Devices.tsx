@@ -1,6 +1,6 @@
 // The devices this app works with, and those that may work with this one.
 
-import type { Device } from "@worky/protocol";
+import type { Device, DeviceSide } from "@worky/protocol";
 
 import { devices } from "../lib/devices.ts";
 import { many, t } from "../lib/i18n.ts";
@@ -10,7 +10,14 @@ import { ago } from "../lib/util.ts";
 import { hostName } from "./Form.tsx";
 import { Icon } from "./Icons.tsx";
 import { openMenu } from "./Menu.tsx";
+import { named, NameField, renaming } from "./Rename.tsx";
 import { Row, Section } from "./SettingControls.tsx";
+
+const nameOf = (id: string, side: DeviceSide) => side + ":" + id;
+
+function DeviceName({ id, side, name }: { id: string; side: DeviceSide; name: string }) {
+  return <NameField id={nameOf(id, side)} value={name} maxLength={60} save={(next) => clientOf("local").request("device.rename", { deviceId: id, side, name: next })} />;
+}
 
 function Known({ host }: { host: Host }) {
   const { config, ready } = host;
@@ -20,18 +27,18 @@ function Known({ host }: { host: Host }) {
     : [host.detail ? connectionDetail(host) : t("No response", "응답 없음"), host.lastOpen && t(`last seen ${ago(new Date(host.lastOpen).toISOString(), now.value)}`, `마지막 연결 ${ago(new Date(host.lastOpen).toISOString(), now.value)}`)];
   const old = ready && !supports(host, config.local ? "device.list" : "project.inspect");
   return <Row icon={<Icon name={!ready && !trying ? "monitor-off" : config.local ? "laptop" : "server"} size={18} color={!ready ? "var(--dim)" : config.local ? "var(--sky)" : "var(--lilac)"} />}
-    title={hostName(host)} detail={facts.filter(Boolean).join(" · ")}>
+    title={config.device && renaming.value === nameOf(config.device, "known") ? <DeviceName id={config.device} side="known" name={config.label} /> : hostName(host)} detail={facts.filter(Boolean).join(" · ")}>
     {ready ? <span class={old ? "state-text warned" : "state-text good"} title={old ? `workyd ${host.version}` : undefined}>{old ? t("Needs an update", "업데이트 필요") : t("Connected", "연결됨")}</span>
       : trying ? <span class="state-text">{t("Connecting…", "연결 중…")}</span>
       : <button type="button" class="btn line s" onClick={() => reconnectHost(config.id)}>{needsLink(host) ? t("Connect with a link", "링크로 연결") : t("Reconnect", "다시 연결")}</button>}
-    <button type="button" class="ib" aria-label={t(`${hostName(host)} menu`, `${hostName(host)} 메뉴`)} title={t("More", "더 보기")} onClick={(e) => openMenu(e.currentTarget, [
+    <button type="button" class="ib" {...named(nameOf(config.device ?? "", "known"))} aria-label={t(`${hostName(host)} menu`, `${hostName(host)} 메뉴`)} title={t("More", "더 보기")} onClick={(e) => openMenu(e.currentTarget, [
       needsLink(host)
         ? { label: t("Connect with a link", "링크로 연결"), icon: <Icon name="link" size={15} />, onPick: () => reconnectHost(config.id) }
         : { label: t("Reconnect", "다시 연결"), icon: <Icon name="rotate-cw" size={15} />, onPick: () => reconnectHost(config.id) },
-      ...(config.device ? [{ label: t("Rename", "이름 바꾸기"), icon: <Icon name="pencil" size={15} />, onPick: () => (dialog.value = { kind: "device-rename" as const, deviceId: config.device!, side: "known" as const, name: config.label }) }] : []),
+      ...(config.device ? [{ label: t("Rename", "이름 바꾸기"), icon: <Icon name="pencil" size={15} />, onPick: () => (renaming.value = nameOf(config.device!, "known")) }] : []),
       ...(config.local ? [] : [
         null,
-        { label: t("Remove", "삭제"), icon: <Icon name="trash-2" size={15} />, danger: true, onPick: () => void disconnect(host) },
+        { label: t("Remove", "삭제"), icon: <Icon name="trash-2" size={15} />, onPick: () => void disconnect(host) },
       ]),
     ])}><Icon name="ellipsis" /></button>
   </Row>;
@@ -44,11 +51,11 @@ function Guest({ device }: { device: Device }) {
     await clientOf("local").request("device.remove", { deviceId: device.id, side: "allowed" }).catch(report);
   };
   const facts = [device.os && OS_LABEL[device.os], device.connected ? t("Connected", "연결됨") : t(`last connected ${ago(device.seenAt, now.value)}`, `마지막 연결 ${ago(device.seenAt, now.value)}`)];
-  return <Row title={device.name} detail={facts.filter(Boolean).join(" · ")} icon={<Icon name="laptop" size={18} color="var(--muted)" />}>
-    <button type="button" class="ib" aria-label={t(`${device.name} menu`, `${device.name} 메뉴`)} title={t("More", "더 보기")} onClick={(e) => openMenu(e.currentTarget, [
-      { label: t("Rename", "이름 바꾸기"), icon: <Icon name="pencil" size={15} />, onPick: () => (dialog.value = { kind: "device-rename", deviceId: device.id, side: "allowed", name: device.name }) },
+  return <Row title={renaming.value === nameOf(device.id, "allowed") ? <DeviceName id={device.id} side="allowed" name={device.name} /> : device.name} detail={facts.filter(Boolean).join(" · ")} icon={<Icon name="laptop" size={18} color="var(--muted)" />}>
+    <button type="button" class="ib" {...named(nameOf(device.id, "allowed"))} aria-label={t(`${device.name} menu`, `${device.name} 메뉴`)} title={t("More", "더 보기")} onClick={(e) => openMenu(e.currentTarget, [
+      { label: t("Rename", "이름 바꾸기"), icon: <Icon name="pencil" size={15} />, onPick: () => (renaming.value = nameOf(device.id, "allowed")) },
       null,
-      { label: t("Lock out", "접속 막기"), icon: <Icon name="unplug" size={15} />, danger: true, onPick: () => void remove() },
+      { label: t("Lock out", "접속 막기"), icon: <Icon name="unplug" size={15} />, onPick: () => void remove() },
     ])}><Icon name="ellipsis" /></button>
   </Row>;
 }

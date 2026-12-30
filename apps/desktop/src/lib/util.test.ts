@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { setLang } from "./i18n.ts";
-import { ago, dropOldDefaults, fromBase64, lasting, load, splitCommand, toBase64 } from "./util.ts";
+import { ago, day, dropOldDefaults, fromBase64, lasting, load, splitCommand, toBase64 } from "./util.ts";
 
 test("base64 carries any bytes there and back", () => {
   const bytes = new Uint8Array(70000);
@@ -51,4 +51,12 @@ test("defaults an earlier version kept give way once, and choices stay", () => {
     if (before) Object.defineProperty(globalThis, "localStorage", before);
     else delete (globalThis as { localStorage?: unknown }).localStorage;
   }
+});
+
+test("after a week the day says more than how long ago it was", () => {
+  const now = Date.parse("2026-12-30T12:00:00");
+  assert.equal(day("2026-12-29T11:00:00", now), "Yesterday");
+  assert.equal(day("2026-12-14T11:00:00", now), "Dec 14");
+  assert.equal(day("2025-12-14T11:00:00", now), "Dec 14, 2025");
+  assert.equal(day("nonsense", now), "");
 });

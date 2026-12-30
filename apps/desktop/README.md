@@ -32,18 +32,22 @@ The app speaks English and Korean. It starts in the system's language, and
 A **project** is a Git repository. A **task** is one of its worktrees with
 whatever runs in it.
 
-1. Choose **Add project** to browse the selected device, create a repository,
-   initialize a folder or clone from HTTPS, SSH or an absolute path on the
-   device. Git handles authentication. Embedded passwords are rejected. A
-   directory inside a linked worktree opens that worktree. In the list, a
-   folder that is a Git checkout shows its branch. A click picks a folder, and
-   a double-click or its arrow goes into it.
-2. Use **+** on a project to create a task: a branch, and an agent or a shell
-   to start in it. An agent can be given a model, an effort and a mode, as far
-   as its CLI takes them. What is not picked is not passed, so the CLI's own
-   settings decide, permissions included. The line at the bottom is the
-   command that will run, and can be edited. The options are kept for the
-   next time. Agents have to be installed and signed in on that device.
+1. **Add project** has one line. A part of a folder's name looks for it on the
+   device, a path lists what is in it, and an address of a repository clones it,
+   from HTTPS, SSH or an absolute path. Until something is typed it shows the
+   folders you and your agents have worked in. The arrow keys pick a row and
+   Enter takes it. A folder that is no repository can be made one, and from one
+   with several repositories in it you choose the ones to add. Git handles
+   authentication. Embedded passwords are rejected. A directory inside a linked
+   worktree opens that worktree. A clone goes on when the window is closed.
+2. Use **+** on a project to create a task. Type its branch, new or existing.
+   Under it are the project, where the branch starts, and what to work with: an
+   agent or a shell. An agent can be given a model, an effort and a mode, as far
+   as its CLI takes them, and an account where there are several. What is not
+   picked is not passed, so the CLI's own settings decide, permissions included.
+   The last line there is the command that will run, and can be edited. The
+   options are kept for the next time. Agents have to be installed and signed in
+   on that device.
 3. The list on the left shows what each task is about and whether its agent
    works, waits for you or is done. A task is named after what its agent does
    until you rename it.
@@ -62,11 +66,14 @@ whatever runs in it.
    the review, which goes through the files one by one: stage, discard or
    open. F7 and Shift+F7 move between them. Discarding asks first and cannot
    be undone. Only staged files are committed.
-7. The button beside the branch pushes or pulls the commits that are due. The
-   branch name opens a dialog to add a remote, fetch, fast-forward or push. A
-   pull needs a clean worktree and refuses a merge commit or rebase. A push
-   goes to one branch of the same name. Use the terminal for merges, other
-   refspecs or interactive authentication.
+7. The button beside the branch pushes or pulls what is due. The branch itself
+   lists the commits that one side has and the other lacks, with a button that
+   pushes, pulls or fetches. The button opens that list too where there is
+   something to decide: a branch that is not on the remote yet, commits on both
+   sides, or changed files in the way of a pull. The remote at the top changes
+   to another one, or adds one. A pull needs a clean worktree and refuses a
+   merge commit or rebase. A push goes to one branch of the same name. Use the
+   terminal for merges, other refspecs or interactive authentication.
 
 The last task, open tabs, window bounds, panel sizes and theme are remembered
 locally. Save edits before quitting. Worky asks before discarding unsaved
@@ -78,15 +85,16 @@ uses an exclusive create to protect any replacement.
 
 ### Start with a request
 
-Type a request in an empty task or in the agent options dialog. Enter
-starts it and Shift+Enter inserts a line. Built-in launchers keep your
-model and effort settings. An ordinary request starts one interactive
-session in the chosen worktree. Custom commands and shells still open
-as terminals.
+A new task opens with an empty line for a request. Enter starts it and
+Shift+Enter inserts a line. Without a word in it, Enter just opens what stands
+under the line, which also changes the agent and its options. **New request** in
+the menu of **+** shows the line again in a task that has tabs. An ordinary
+request starts one interactive session in the task's worktree. Custom commands
+and shells still open as terminals.
 
-If a worker asks through Worky, open **Your decisions**. **Still working**
-means it can continue independently. **Waiting** means the answer is now
-needed. A waiting worker may have to regain an execution slot after you
+If a worker asks through Worky, **Your decisions** above the tasks leads to the
+task it works in, where the question is answered at the bottom. With several,
+it lists them first. A worker may have to regain an execution slot after you
 answer. Approving a verified commit is a separate action. Prompts from
 the CLI itself stay in its terminal.
 
@@ -99,9 +107,9 @@ In parallel
 - docs/guide.md: Add the first-run instructions
 ```
 
-![Choosing a launcher for two independent edits](docs/parallel-request.png)
+![A request for two independent edits in a new task](docs/parallel-request.png)
 
-The hint above **Start** shows when the request qualifies. Worky uses up
+The hint under the line shows when the request qualifies. Worky uses up
 to two slots. It keeps a single interactive session for a dirty worktree,
 a single-slot device, dependencies, ambiguous instructions and unsupported
 files. The built-in checks cover whitespace for documentation, syntax for
@@ -112,13 +120,14 @@ Parallel edits run the selected CLI noninteractively. Use a trusted
 project and a CLI already configured to edit and commit in its worktree.
 Worky does not raise its permissions. No commit, edits outside the
 specified path or a failing check stop that result from being integrated.
-Open **Parallel tasks** for verification details, retries and the
-integration branch. Before the merge starts, **Add an independent edit**
+**Parallel tasks** above the task list has verification details and the
+integration branch. Its menu, which the tasks of the workers have as well,
+retries and stops them. Before the merge starts, **Add an edit** there
 takes one more file and edit instruction with the same launcher settings,
 up to four edits in total. It uses the original base and includes the new
 result in the pending merge. The original workers and answers stay in place.
 
-![Adding an edit while a worker waits for a decision and has an incoming update](docs/pending-decision.png)
+![A worker waits for a decision while the others go on](docs/pending-decision.png)
 
 On a daemon with `worker.inbox`, **Worker updates** shows facts sent between
 parallel tasks. Workers are prompted to check at startup, after an answer
@@ -126,7 +135,7 @@ and before committing. The CLI must cooperate. A fetched update stays
 pending until the recipient reports it as applied or skipped. An expired
 update was never confirmed. Worky verifies the resulting files separately.
 
-![The recipient reported applying the API update and all four checks passed](docs/worker-updates.png)
+![The recipient reported applying the API update and all checks passed](docs/worker-updates.png)
 
 Your starting branch stays where it was. Review and
 merge the result yourself. **Release worktrees** removes reservations and
@@ -261,7 +270,8 @@ test a distribution instead of building the daemon from source.
 `python apps/desktop/tests/team.py` does the same for teams, with two daemons
 and two windows. It kills the host, brings it back and then has the other one
 take over. `python apps/desktop/tests/device.py` connects two daemons with a link
-and works in a terminal over it.
+and works in a terminal over it. `python apps/desktop/tests/windows.py` goes
+through the windows with the keyboard alone, in both languages and all themes.
 
 ## Usage data
 

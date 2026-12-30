@@ -45,7 +45,7 @@ export async function leaveTeam(at: TeamRef, team: Team): Promise<void> {
   const sure = await ask(
     team.host ? t(`End ${team.name} for everyone?`, `${team.name} 팀을 없앨까요?`) : t(`Leave ${team.name}?`, `${team.name} 팀에서 나갈까요?`),
     team.host ? t("End the team", "팀 없애기") : t("Leave", "나가기"),
-    team.host ? t("The list is deleted from this computer.", "이 PC에서 할 일 목록을 지웁니다.") : t("Tasks on this computer stay.", "이 PC의 작업은 그대로 남습니다."));
+    team.host ? t("The list is deleted from this computer.", "이 PC에서 할 일 목록을 지웁니다.") : t("Tasks on this computer stay.", "이 PC의 작업은 그대로 남습니다."), team.host);
   if (!sure) return;
   await clientOf(at.hostId).request("team.leave", { teamId: at.teamId }).catch(report);
 }

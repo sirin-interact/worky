@@ -26,7 +26,7 @@ class Daemon:
             probe.bind(("127.0.0.1", 0))
             self.addr = f"127.0.0.1:{probe.getsockname()[1]}"
         self.config, self.env = config, env
-        self.command = [binary, "-addr", self.addr, "-config-dir", config, "-allow-origin", origin, "-team-share", "none"]
+        self.command = [binary, "-addr", self.addr, "-config-dir", config, "-allow-origin", origin, "-team-share", "none", "-search", "home"]
         self.start()
 
     def start(self):
@@ -77,9 +77,10 @@ def shot(page, name):
 def add_project(page, path):
     page.locator(".side-list, .home").first.wait_for()
     page.keyboard.press("Control+o")
-    field = page.locator(".dialog .path-box input")
+    field = page.locator(".dialog").get_by_role("combobox")
     field.fill(str(path))
-    page.locator(".dialog button[type=submit]:enabled").click()
+    expect(page.locator(".dialog [role=option][aria-selected=true]")).to_contain_text(path.name)
+    field.press("Enter")
     page.locator(".dialog").wait_for(state="hidden")
 
 
@@ -114,6 +115,7 @@ def check(ann, bob, first, second, root):
     bob.get_by_role("menuitem", name="팀 참여").click()
     bob.get_by_role("textbox", name="초대 링크").fill(invitation)
     bob.get_by_role("textbox", name="내 이름").fill("밥")
+    shot(bob, "win-join")
     bob.locator(".dialog button[type=submit]").click()
     bob.locator(".dialog").wait_for(state="hidden")
     expect(bob.locator(".todo")).to_have_count(2)
@@ -121,6 +123,19 @@ def check(ann, bob, first, second, root):
     expect(bob.locator(".project .task.quiet", has_text="할 일")).to_be_visible()
     expect(ann.locator(".team header")).to_contain_text("2명 중 2명 접속")
     weigh("host and member", first, second)
+    ann.get_by_role("button", name=re.compile("2명 중 2명 접속")).click()
+    expect(ann.locator(".people .row")).to_have_count(2)
+    expect(ann.locator(".people [aria-label='접속 중']")).to_have_count(2)
+    shot(ann, "win-members")
+    ann.keyboard.press("Escape")
+    ann.get_by_role("button", name="팀 메뉴").click()
+    ann.get_by_role("menuitem", name="자세히 추가").click()
+    ann.get_by_role("textbox", name="제목").fill("쿠폰 중복 적용 막기")
+    ann.get_by_role("textbox", name="내용").fill("정액 쿠폰과 정률 쿠폰은 함께 쓸 수 없습니다. 장바구니와 결제 화면에 모두 적용합니다.")
+    shot(ann, "win-item")
+    ann.keyboard.press("Control+Enter")
+    ann.locator(".dialog").wait_for(state="hidden")
+    expect(bob.locator(".todo", has_text="쿠폰 중복 적용 막기")).to_be_visible()
 
     item(bob, "로그인").get_by_role("button", name="시작").click()
     expect(bob.locator(".tab.front")).to_be_visible()
@@ -158,6 +173,8 @@ def check(ann, bob, first, second, root):
     first.kill()
     expect(bob.locator(".team .strip.warn")).to_be_visible()
     bob.get_by_role("button", name="이어받기").click()
+    expect(bob.locator(".dialog .btn.main")).to_have_text("이어받기")
+    shot(bob, "win-over")
     bob.locator(".dialog button[type=submit]").click()
     link = bob.locator(".dialog input[readonly]")
     expect(link).to_have_value(re.compile("^worky://team/"))

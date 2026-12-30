@@ -349,6 +349,61 @@
       },
       "result": {}
     },
+    "folder.find": {
+      "params": {
+        "find": "number",
+        "query": "string"
+      },
+      "result": {
+        "folders": [
+          {
+            "at?": "string",
+            "branch": "string",
+            "path": "string",
+            "repo": "boolean"
+          }
+        ],
+        "truncated": "boolean"
+      }
+    },
+    "folder.recent": {
+      "params": {
+        "also?": [
+          "string"
+        ]
+      },
+      "result": {
+        "folders": [
+          {
+            "at?": "string",
+            "branch": "string",
+            "path": "string",
+            "repo": "boolean"
+          }
+        ],
+        "truncated": "boolean"
+      }
+    },
+    "folder.scan": {
+      "params": {
+        "path": "string"
+      },
+      "result": {
+        "folders": [
+          {
+            "at?": "string",
+            "branch": "string",
+            "path": "string",
+            "repo": "boolean"
+          }
+        ],
+        "truncated": "boolean"
+      }
+    },
+    "folder.stop": {
+      "params": {},
+      "result": {}
+    },
     "fs.list": {
       "params": {
         "path": "string"
@@ -2133,6 +2188,17 @@
         },
         "seenAt": "string"
       }
+    },
+    "folder.found": {
+      "find": "number",
+      "folders": [
+        {
+          "at?": "string",
+          "branch": "string",
+          "path": "string",
+          "repo": "boolean"
+        }
+      ]
     },
     "fs.changed": {
       "ended?": "boolean",

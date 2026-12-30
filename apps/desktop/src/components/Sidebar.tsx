@@ -10,8 +10,9 @@ import { josa, t } from "../lib/i18n.ts";
 import { dirtyUnder, forgetProject } from "../lib/operations.ts";
 import { knownModels } from "../lib/options.ts";
 import { openSettings, prefs } from "../lib/preferences.ts";
+import { stepOf } from "../lib/questions.ts";
 import {
-  ask, clientOf, closedProjects, connectionDetail, counts, current, dialog, filter, groups, hosts, modelOf, now, query,
+  ask, clientOf, closedProjects, connectionDetail, counts, current, dialog, filter, groups, hosts, modelOf, now, query, titleOf,
   reconnectHost, report, select, startSession, supports,
   type Filter, type Host, type ProjectGroup, type Workspace,
 } from "../lib/store.ts";
@@ -19,11 +20,12 @@ import { openTeam, showTeam, teams, type TeamRef } from "../lib/teams.ts";
 import { createTeam } from "../lib/teamActions.ts";
 import { findProject, focusField, leftWidth, panels, projectSearch, toggleLeft } from "../lib/ui.ts";
 import { ago, classes } from "../lib/util.ts";
-import { DecisionButton } from "./Decisions.tsx";
 import { ResizeHandle } from "./Chrome.tsx";
 import { hostName } from "./Form.tsx";
 import { AgentMark, Icon, StateMark } from "./Icons.tsx";
 import { openMenu, type MenuItem } from "./Menu.tsx";
+import { QuestionRows, runMenu } from "./Questions.tsx";
+import { named, NameField, renaming } from "./Rename.tsx";
 import { Usage } from "./Usage.tsx";
 
 function matches(ws: Workspace, text: string): boolean {
@@ -39,8 +41,8 @@ function passes(ws: Workspace, f: Filter): boolean {
 
 export async function removeTask(ws: Workspace, force = false): Promise<void> {
   if (dirtyUnder(ws.host, [ws.path])) return report(t("Save the files you're editing first.", "편집 중인 파일을 먼저 저장하세요."));
-  if (!force && !(await ask(t(`Delete ${ws.title}?`, `${ws.title} 작업을 삭제할까요?`), t("Delete task", "작업 삭제"),
-    t(`Its folder is deleted. The branch ${ws.branch} stays.`, "작업 폴더를 지웁니다. 브랜치 " + josa(ws.branch, "은", "는") + " 남습니다.")))) return;
+  if (!force && !(await ask(t("Delete this task?", "이 작업을 삭제할까요?"), t("Delete", "삭제"),
+    t(`Its folder is deleted. The branch ${ws.branch} stays.`, "작업 폴더를 지웁니다. 브랜치 " + josa(ws.branch, "은", "는") + " 남습니다."), true))) return;
   const client = clientOf(ws.hostId);
   try {
     // The folder cannot go while a process still runs in it.
@@ -50,7 +52,7 @@ export async function removeTask(ws: Workspace, force = false): Promise<void> {
   } catch (error) {
     const changed = error instanceof RequestError && error.code === "git_failed" && /modified|untracked|dirty/i.test(error.message);
     if (!force && changed && (await ask(t("Discard the changes in it?", "커밋하지 않은 변경 사항을 버릴까요?"), t("Discard and delete", "버리고 삭제"),
-      t("You can't undo this.", "버린 내용은 복구할 수 없습니다.")))) {
+      t("You can't undo this.", "버린 내용은 복구할 수 없습니다."), true))) {
       await removeTask({ ...ws, sessions: [] }, true);
       return;
     }
@@ -58,15 +60,29 @@ export async function removeTask(ws: Workspace, force = false): Promise<void> {
   }
 }
 
+/** Names a task in the list, wherever that was asked for. */
+function renameTask(ws: Workspace): void {
+  toggleLeft(true);
+  closedProjects.value = { ...closedProjects.peek(), [ws.project.name]: false };
+  const text = query.peek().trim().toLowerCase();
+  if (!passes(ws, filter.peek()) || text && !ws.project.name.toLowerCase().includes(text) && !matches(ws, text)) {
+    filter.value = "all";
+    findProject(false);
+  }
+  renaming.value = "task:" + ws.key;
+}
+
 export function taskMenu(ws: Workspace): (MenuItem | null)[] {
   const icon = (name: Parameters<typeof Icon>[0]["name"]) => <Icon name={name} size={15} />;
+  const step = stepOf(ws);
   return [
     { label: t("Rename", "이름 바꾸기"), icon: icon("pencil"), disabled: !ws.host.ready,
-      onPick: () => (dialog.value = { kind: "title", workspace: ws, name: ws.tree.title }) },
+      onPick: () => renameTask(ws) },
     { label: t("New terminal", "새 터미널"), icon: icon("square-terminal"), disabled: !ws.host.ready,
       onPick: () => { select(ws); void startSession(ws); } },
     { label: t("Copy path", "경로 복사"), icon: icon("copy"), onPick: () => void navigator.clipboard.writeText(ws.path).catch(report) },
     null,
+    ...(step ? [...runMenu(step.host, step.run, step.task), null] : []),
     { label: t("Delete task", "작업 삭제"), icon: icon("trash-2"), danger: true, disabled: ws.tree.main || !ws.host.ready, onPick: () => void removeTask(ws) },
   ];
 }
@@ -77,13 +93,25 @@ function TaskRow({ ws }: { ws: Workspace }) {
   // With nothing more to say than its branch, one line is enough.
   const quiet = !ws.agent && (ws.title === ws.branch || !ws.tree.title);
   const age = ws.activityAt ? ago(ws.activityAt, now.value) : "";
+  const id = "task:" + ws.key;
+  const editing = renaming.value === id;
+  // Cleared, it goes by what its agent is doing, or by its branch.
+  const field = editing && <NameField id={id} value={ws.title} empty placeholder={ws.agent ? titleOf(ws.agent) : ws.branch}
+    save={(title) => clientOf(ws.hostId).request("worktree.rename", { projectId: ws.projectId, path: ws.path, title })} />;
   const common = {
-    type: "button" as const, title: [ws.title, ws.branch, hostName(ws.host), ws.path].join("\n"), "aria-current": active ? "page" as const : undefined,
+    ...named(id), type: "button" as const, title: [ws.title, ws.branch, hostName(ws.host), ws.path].join("\n"), "aria-current": active ? "page" as const : undefined,
     onClick: () => select(ws), onContextMenu: (event: MouseEvent) => openMenu(event, taskMenu(ws)),
   };
   const mark = <span class="slot">{ws.agent ? <AgentMark kind={agentOf(ws.agent)} />
     : <Icon name={ws.sessions.length ? "square-terminal" : "git-branch"} size={15} color="var(--dim)" />}</span>;
   const device = !ws.host.config.local && <span class="device"><Icon name="server" size={12} color="var(--lilac)" />{ws.host.config.label}</span>;
+  const age_ = <span class="age">{age}</span>;
+  if (editing) return (
+    <div class={classes("task", quiet && "quiet", "editing")} aria-current={active ? "page" : undefined}>
+      {mark}{quiet ? field : <><span class="task-top">{field}<StateMark status={ws.host.state === "open" ? ws.status : "off"} />{age && age_}</span>
+        <span class="task-meta">{device}{model && <span class="model cut">{model}</span>}<span class="cut">{ws.branch}</span></span></>}
+    </div>
+  );
   if (quiet) return (
     <button {...common} class="task quiet">
       {mark}<span class="cut grow">{ws.title}</span>{device}{ws.host.state !== "open" && <StateMark status="off" />}
@@ -93,7 +121,7 @@ function TaskRow({ ws }: { ws: Workspace }) {
     <button {...common} class={classes("task", ws.status === "wait" && "wait")}>
       {mark}
       <span class="task-top"><span class="cut grow title">{ws.title}</span><StateMark status={ws.host.state === "open" ? ws.status : "off"} />
-        {age && <span class="age">{age}</span>}</span>
+        {age && age_}</span>
       <span class="task-meta">{device}{model && <span class="model cut">{model}</span>}<span class="cut">{ws.branch}</span></span>
     </button>
   );
@@ -111,6 +139,15 @@ function TeamRow({ at, team, named }: { at: TeamRef; team: Team; named?: boolean
         : team.online.length > 1 && <span class="age">{t(`${team.online.length} online`, `${team.online.length}명 접속`)}</span>}
     </button>
   );
+}
+
+type Member = ProjectGroup["members"][number];
+export const nameOf = ({ host, project }: Member) => "project:" + host.config.id + project.id;
+
+/** The name of a project while it is being changed. */
+export function ProjectName({ host, project }: Member) {
+  return <NameField id={nameOf({ host, project })} value={project.name}
+    save={(name) => clientOf(host.config.id).request("project.rename", { projectId: project.id, name })} />;
 }
 
 function ProjectFolder({ group }: { group: ProjectGroup }) {
@@ -132,22 +169,24 @@ function ProjectFolder({ group }: { group: ProjectGroup }) {
         !supports(host, "team.create") || shared.some((s) => s.at.hostId === host.config.id) ? undefined
           : { label: t("Share a to-do list", "할 일 함께 쓰기"), hint: where, icon: <Icon name="users" size={15} />, disabled: !host.ready, onPick: () => void createTeam(host, project) },
         { label: t("Rename project", "프로젝트 이름 바꾸기"), hint: where, icon: <Icon name="pencil" size={15} />, disabled: !host.ready,
-          onPick: () => (dialog.value = { kind: "rename", hostId: host.config.id, projectId: project.id, name: project.name }) },
-        { label: t("Remove from the list", "목록에서 빼기"), hint: where, icon: <Icon name="x" size={15} />, danger: true, disabled: !host.ready,
+          onPick: () => (renaming.value = nameOf({ host, project })) },
+        { label: t("Remove from the list", "목록에서 빼기"), hint: where, icon: <Icon name="x" size={15} />, disabled: !host.ready,
           onPick: () => void forgetProject(host, project) },
       ].filter((item) => item !== undefined);
     }),
   ]);
+  const edited = group.members.find((member) => renaming.value === nameOf(member));
   const inside = (["wait", "run", "done"] as Status[]).map((status) => [status, items.filter((ws) => ws.status === status).length] as const).filter(([, n]) => n);
   return (
     <section class="project">
       <div class="project-head" onContextMenu={menu}>
-        <button type="button" class="project-fold" aria-expanded={open} title={open ? t("Collapse", "접기") : t("Expand", "펼치기")}
+        {edited ? <div class="project-fold"><span class="slot"><Icon name={open ? "chevron-down" : "chevron-right"} size={14} /></span><ProjectName {...edited} /></div>
+          : <button type="button" class="project-fold" {...named(nameOf(group.members[0]!))} aria-expanded={open} title={open ? t("Collapse", "접기") : t("Expand", "펼치기")}
           onClick={() => (closedProjects.value = { ...closedProjects.value, [group.name]: open })}>
           <span class="slot"><Icon name={open ? "chevron-down" : "chevron-right"} size={14} /></span>
           <span class="cut grow">{group.name}</span>
           {!open && <span class="inside num">{inside.map(([status, n]) => <span key={status}><StateMark status={status} size={12} />{n}</span>)}<span>{items.length}</span></span>}
-        </button>
+        </button>}
         <button type="button" class="ib" aria-label={t(`New task in ${group.name}`, `${group.name} 새 작업`)} title={t("New task", "새 작업")} onClick={create}><Icon name="plus" size={15} /></button>
       </div>
       {open && !filtered && shared.map((s) => <TeamRow key={s.at.hostId + s.at.teamId} {...s} />)}
@@ -246,7 +285,7 @@ export function Sidebar() {
         <button type="button" class="ib" aria-label={t("Filter", "필터")} title={t("Filter", "필터")} aria-pressed={filter.value !== "all"} onClick={filterMenu}><Icon name="list-filter" /></button>
       </div>}
       <LostHosts />
-      <DecisionButton />
+      <QuestionRows />
       <div class="side-list" data-compact={prefs.value.compact || undefined}>
         {!searching && <OtherTeams />}
         {all.map((group) => <ProjectFolder key={group.name} group={group} />)}

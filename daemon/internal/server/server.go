@@ -12,6 +12,7 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/account"
 	"github.com/sirin-interact/worky/daemon/internal/auth"
 	"github.com/sirin-interact/worky/daemon/internal/device"
+	"github.com/sirin-interact/worky/daemon/internal/folders"
 	"github.com/sirin-interact/worky/daemon/internal/orchestration"
 	"github.com/sirin-interact/worky/daemon/internal/project"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
@@ -51,6 +52,9 @@ type Options struct {
 	Projects *project.Manager
 	// Watcher watches directories for the clients.
 	Watcher *watch.Watcher
+	// Folders returns what finds folders. Unless a test says otherwise, that
+	// looks on all disks of the machine.
+	Folders func() *folders.Finder
 	// AllowedOrigins lists web origins that may connect besides the app's
 	// own, for example a development server.
 	AllowedOrigins []string
@@ -74,6 +78,9 @@ type server struct {
 func New(o Options) http.Handler {
 	if o.HelloTimeout == 0 {
 		o.HelloTimeout = 5 * time.Second
+	}
+	if o.Folders == nil {
+		o.Folders = folders.New
 	}
 	// A session belongs to the worktree it runs in, and is matched again
 	// whenever the worktrees change.

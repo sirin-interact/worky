@@ -856,6 +856,51 @@ units, which is how a JavaScript string counts.
 
 A search stops when the connection that asked for it closes.
 
+### Finding folders
+
+An optional extension, for adding a project without knowing its path. Its
+methods are among the `capabilities` in `hello`.
+
+| Method | Params | Result |
+|---|---|---|
+| `folder.recent` | `{ also? }` | `{ folders, truncated }` |
+| `folder.find` | `{ find, query }` | `{ folders, truncated }` |
+| `folder.scan` | `{ path }` | `{ folders, truncated }` |
+| `folder.stop` | none | `{}` |
+
+A folder is `{ path, repo, branch, at? }`. `repo` is true for a checkout of Git,
+and `branch` is the one that is checked out, or `""` when there is none or it is
+not known.
+
+- `folder.recent` returns the folders that were worked in, the latest first.
+  Agents remember them: the daemon reads the names of these folders in Claude's
+  `.claude.json` and Codex's `config.toml`, and nothing else of what they keep.
+  `also` has up to 64 paths that the client remembers itself. A folder in a
+  repository counts as the repository, and so does a linked worktree. What is
+  gone, temporary or in a project already is left out. `at` is about when
+  something last happened in the folder.
+- `folder.find` looks for folders by name, in the user's home first and then on
+  the other disks of the machine. Every word of `query` has to be in the name.
+  Case does not count. `find` is a number of the client's own. While the search
+  goes on, `folder.found` events with that number and `folders` say what the best
+  ones are so far. Each takes the place of the one before, and the result that of
+  the last. There are up to 60.
+- `folder.scan` returns the repositories below `path`, up to 200, sorted by path.
+- `folder.stop` ends the search that goes on, if any.
+
+A client has one search at a time. Another `folder.find` or `folder.scan` ends
+the one before, which then returns what it has, and so does the end of the
+connection. A search takes up to 10 seconds, a scan 5, and they go 10 and 5
+levels deep. `truncated` is true when they were ended, ran out of time or found
+more than they return.
+
+None of this leaves the machine. Links and junctions are not followed, and
+drives and mounts of other computers are left out, as are folders a cloud service
+has not fetched yet. Where the `.git` of a folder is a file that points to such a
+place, it is not followed, and `branch` is `""`. Hidden folders, those of the
+system and those of package managers are not gone into, and neither are
+repositories.
+
 ## Git
 
 What git says about a worktree, and the few commands an app needs to look
@@ -1289,7 +1334,7 @@ authenticated connection and paths on that host.
 | `project.inspect` | `path` | `root`, `worktree`, nullable `branch` and worktree `count`. Does not register the project. |
 | `project.init` | `path`, `branch`, `existing` | Registered project. An existing folder requires an explicit opt-in. |
 | `project.clone` | `source`, `path` | Registered project in a new folder. HTTPS, SSH or an absolute local path. Git on the host handles credentials. |
-| `git.remote` | `path`, optional `remote` | Local branch, head, available remotes, resolved fetch/push addresses, target, tracking state, counts and up to four commit subjects in each direction. |
+| `git.remote` | `path`, optional `remote` | Local branch, head, available remotes, resolved fetch/push addresses, target, tracking state, counts and up to four commit subjects in each direction. For a branch the remote does not have, `ahead` counts the commits it lacks. |
 | `git.remoteAdd` | `path`, `remote`, `address` | Empty object. Adds one new remote to local Git configuration. |
 | `git.sync` | `path`, `remote`, `action`, `address`, `branch`, `target`, `head` | `changed` after a fast-forward and `trackingFailed` when a first push succeeded but upstream setup failed. |
 | `usage.codex` | Empty object | Optional `primary` and `secondary` windows with `usedPercent`, optional `windowDurationMins` and `resetsAt`. No detailed account payload. |

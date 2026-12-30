@@ -117,6 +117,10 @@ var methods = map[string][2]any{
 	p.MethodDeviceConnect:         {p.DeviceLinkParams{}, p.DeviceResult{}},
 	p.MethodDeviceRename:          {p.DeviceRenameParams{}, none{}},
 	p.MethodDeviceRemove:          {p.DeviceRemoveParams{}, none{}},
+	p.MethodFolderRecent:          {p.FolderRecentParams{}, p.FolderListResult{}},
+	p.MethodFolderFind:            {p.FolderFindParams{}, p.FolderListResult{}},
+	p.MethodFolderScan:            {p.FolderScanParams{}, p.FolderListResult{}},
+	p.MethodFolderStop:            {none{}, none{}},
 }
 
 // Each run method accepts a subset of the shared command or query envelope.
@@ -170,6 +174,7 @@ var events = map[string]any{
 	p.EventTeamRemoved:    p.TeamIDParams{},
 	p.EventDeviceChanged:  p.DeviceListResult{},
 	p.EventDeviceJoined:   p.DeviceResult{},
+	p.EventFolderFound:    p.FolderFound{},
 }
 
 // types are the messages that are neither, by their names in TypeScript.

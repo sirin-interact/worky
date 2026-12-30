@@ -11,12 +11,12 @@ import { totals, sides } from "../lib/changes.ts";
 import { docKey, docs, saveAll, saveDoc, unsavedKeys } from "../lib/docs.ts";
 import { terminals } from "../lib/docViews.ts";
 import { josa, many, t } from "../lib/i18n.ts";
-import { installed, offered, startsWith } from "../lib/launch.ts";
+import { fresh, installed, offered, startsWith } from "../lib/launch.ts";
 import type { Pane } from "../lib/layout.ts";
 import { baseName, tilde } from "../lib/paths.ts";
 import { openSettings } from "../lib/preferences.ts";
 import {
-  agentOf, allWorkspaces, ask, closeReview, closeSession, current, dialog, frontTab, gitStatus, hideDock, mergePanes, moveTab, now, panes,
+  agentOf, allWorkspaces, ask, blank, clientOf, closeReview, closeSession, current, frontTab, gitStatus, hideDock, mergePanes, moveTab, now, panes,
   reconnectHost, report, restartSession, reviewFile, reviews, seen, select, showDock, showTab, startLauncher, startSession, tabs, titleOf,
   type Tab, type Workspace,
 } from "../lib/store.ts";
@@ -27,8 +27,11 @@ import { ResizeHandle } from "./Chrome.tsx";
 import { closeFileTab, FileView } from "./FileView.tsx";
 import { hostName } from "./Form.tsx";
 import { Home, TaskStart } from "./Home.tsx";
+import { openLaunch } from "./Options.tsx";
 import { AgentMark, FileMark, Icon, StateMark, type IconName } from "./Icons.tsx";
 import { openMenu, type MenuItem } from "./Menu.tsx";
+import { Asked } from "./Questions.tsx";
+import { named, NameField, renaming } from "./Rename.tsx";
 import { taskMenu } from "./Sidebar.tsx";
 
 const TerminalView = lazy(async () => ({ default: (await import("./TerminalView.tsx")).TerminalView }));
@@ -58,13 +61,21 @@ export async function toggleTerminal(ws: Workspace, create = false) {
   }
 }
 
+/** Has a terminal in sight, and runs nothing in it. */
+export async function openTerminal(ws: Workspace): Promise<void> {
+  if (!panes.peek().dock) await toggleTerminal(ws);
+  const { dock } = panes.peek();
+  // It is drawn a moment later, and takes the focus by itself then.
+  if (dock?.session) terminals.get(dock.session.id)?.focus();
+}
+
 function runAgain(ws: Workspace, session: Session, resume = false): void {
   terminals.get(session.id)?.prepare();
   restartSession(ws.hostId, session.id, resume);
   terminals.get(session.id)?.focus();
 }
 
-function launchItems(ws: Workspace, target: Pane): (MenuItem | null)[] {
+function launchItems(ws: Workspace, target: Pane, button: HTMLElement): (MenuItem | null)[] {
   return [
     ...offered(ws.host).map((launcher) => {
       const ready = installed(ws.host, launcher.id);
@@ -76,7 +87,8 @@ function launchItems(ws: Workspace, target: Pane): (MenuItem | null)[] {
       };
     }),
     null,
-    { label: t("Open with options…", "옵션 바꿔서 열기…"), icon: small("sliders-horizontal"), disabled: !ws.host.ready, onPick: () => (dialog.value = { kind: "launch", workspace: ws }) },
+    { label: t("Open with options…", "옵션 바꿔서 열기…"), icon: small("sliders-horizontal"), disabled: !ws.host.ready, onPick: () => openLaunch(ws, button, target) },
+    ...(ws.sessions.length || tabs.value.length ? [{ label: t("New request", "새 요청"), icon: small("arrow-up"), disabled: !ws.host.ready, onPick: () => { blank.value = fresh.value = ws.key; } }] : []),
     { label: panes.value.dock ? t("New terminal below", "아래에 새 터미널") : t("Terminal below", "아래에 터미널 열기"), icon: small("panel-bottom"), hint: "Ctrl `",
       disabled: !ws.host.ready, onPick: () => void toggleTerminal(ws, !!panes.value.dock) },
   ];
@@ -86,8 +98,8 @@ export async function closeTab(ws: Workspace, tab: Tab) {
   if (tab.kind === "review") return closeReview(ws);
   if (tab.path) return closeFileTab(ws, tab.path);
   const session = tab.session!;
-  if (session.status === "running" && !(await ask(t(`End ${labelOf(session)}?`, `${labelOf(session)} 세션을 종료할까요?`), t("End session", "세션 종료"),
-    t("The program in it stops.", "실행 중인 프로그램도 함께 종료됩니다.")))) return;
+  if (session.status === "running" && !(await ask(t("End the session?", "세션을 종료할까요?"), t("End", "종료"),
+    isShell(session) ? t("What runs in it stops too.", "실행 중인 프로그램도 함께 끝납니다.") : t(`${agentOf(session).name} in it stops too.`, `실행 중인 ${agentOf(session).name}도 함께 끝납니다.`)))) return;
   await closeSession(ws.hostId, session.id);
 }
 
@@ -104,9 +116,7 @@ function tabActions(ws: Workspace, tab: Tab, pane: Pane): (MenuItem | null)[] {
   }
   if (tab.session) {
     const session = tab.session;
-    actions.push({ label: t("Rename", "이름 바꾸기"), icon: small("pencil"), onPick: () => (dialog.value = {
-      kind: "rename", hostId: ws.hostId, sessionId: session.id, name: labelOf(session),
-    }) });
+    actions.push({ label: t("Rename", "이름 바꾸기"), icon: small("pencil"), onPick: () => { showTab(ws, tab.id); renaming.value = "session:" + session.id; } });
     if (session.status === "exited" && !session.managed) actions.push({ label: t("Run again", "다시 실행"), icon: small("rotate-cw"), onPick: () => { showTab(ws, tab.id); runAgain(ws, session); } });
     if (isShell(session)) actions.push({ label: t("Move below", "아래로 옮기기"), icon: small("panel-bottom"), onPick: () => moveTab(ws, tab.id, "dock") });
   }
@@ -146,8 +156,11 @@ function TabButton({ ws, tab, pane, front }: { ws: Workspace; tab: Tab; pane: Pa
     if (front) ref.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [front, pane]);
   const close = () => void closeTab(ws, tab);
+  const id = "session:" + session?.id;
+  const editing = !!session && renaming.value === id;
+  const mark = session ? <AgentMark kind={agentOf(session)} size={15} /> : tab.path ? <FileMark path={tab.path} /> : <Icon name="file-diff" size={15} color="var(--mint)" />;
   return (
-    <div ref={ref} class={classes("tab", front && "front")} draggable
+    <div ref={ref} class={classes("tab", front && "front")} draggable={!editing}
       onDragStart={(e) => {
         e.dataTransfer!.effectAllowed = "move";
         e.dataTransfer!.setData(dragType, tab.id);
@@ -155,11 +168,12 @@ function TabButton({ ws, tab, pane, front }: { ws: Workspace; tab: Tab; pane: Pa
       onDrop={(e) => dropTab(e, ws, pane, tab.id)}
       onContextMenu={(e) => openMenu(e, tabActions(ws, tab, pane))}
       onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); close(); } }}>
-      <button type="button" class="tab-main" aria-pressed={front} title={tip} onClick={() => showTab(ws, tab.id)}>
-        {session ? <AgentMark kind={agentOf(session)} size={15} /> : tab.path ? <FileMark path={tab.path} /> : <Icon name="file-diff" size={15} color="var(--mint)" />}
+      {editing ? <div class="tab-main">{mark}<NameField id={id} value={label} save={(name) => clientOf(ws.hostId).request("session.rename", { sessionId: session.id, name })} /></div>
+      : <button type="button" class="tab-main" {...named(id)} aria-pressed={front} title={tip} onClick={() => showTab(ws, tab.id)}>
+        {mark}
         <span class="cut">{label}</span>
         {!front && session && !isShell(session) && <StateMark status={state} size={12} />}
-      </button>
+      </button>}
       {(front || dirty) && <button type="button" class={classes("tab-close", !!dirty && "dirty")} aria-label={dirty ? t(`${label}, not saved`, `${label} 저장하지 않음`) : t(`Close ${label}`, `${label} 닫기`)}
         title={dirty ? t("Not saved", "저장하지 않음") : t("Close (Ctrl+W)", "닫기 (Ctrl+W)")} onClick={close}><i /><Icon name="x" size={13} /></button>}
     </div>
@@ -180,7 +194,7 @@ function TabBar({ ws, group, pane, front, last }: { ws: Workspace; group: Tab[];
       <div class="tabs-list" onWheel={(e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY; }}>
         {group.map((tab) => <TabButton ws={ws} tab={tab} front={tab.id === front?.id} pane={pane} key={tab.id} />)}
       </div>
-      <button type="button" class="ib tab-add" aria-label={t("New tab", "새 탭")} title={t("New tab (Ctrl+T)", "새 탭 (Ctrl+T)")} onClick={(e) => openMenu(e.currentTarget, launchItems(ws, pane))}><Icon name="plus" size={15} /></button>
+      <button type="button" class="ib tab-add" aria-label={t("New tab", "새 탭")} title={t("New tab (Ctrl+T)", "새 탭 (Ctrl+T)")} onClick={(e) => openMenu(e.currentTarget, launchItems(ws, pane, e.currentTarget))}><Icon name="plus" size={15} /></button>
       <div class="grow drag" data-tauri-drag-region="" />
       {last && <>
         <button type="button" class="ib" title={split ? t("One group again", "분할 합치기") : t("Split to the right", "오른쪽으로 분할")} aria-label={split ? t("One group again", "분할 합치기") : t("Split to the right", "오른쪽으로 분할")} aria-pressed={split} disabled={!canSplit}
@@ -249,10 +263,6 @@ function SessionStrips({ ws, session }: { ws: Workspace; session: Session }) {
       <span class="grow">{host.state === "connecting" && !host.detail ? t(`Connecting to ${hostName(host)}…`, `${hostName(host)}에 연결하는 중…`) : t(`The connection to ${hostName(host)} was lost`, josa(hostName(host), "과의", "와의") + " 연결이 끊겼습니다")}</span>
       <button type="button" class="btn s" onClick={() => reconnectHost(host.config.id)}>{t("Reconnect", "다시 연결")}</button></div>
   );
-  if (session.question) return <div class="strip warn in-sheet" role="status">
-    <span class="grow cut">{session.question.message}</span>
-    <button type="button" class="btn s" onClick={() => (dialog.value = { kind: "decisions" })}>{t("Answer", "답변하기")}</button>
-  </div>;
   if (session.status !== "exited") return session.limited ? <LimitStrip ws={ws} session={session} /> : null;
   return (
     <div class="strip in-sheet" role="status"><Icon name="circle-stop" size={17} color="var(--muted)" />
@@ -309,16 +319,18 @@ function TabGroup({ ws, side, group, front, width, available, last, dock }: Grou
     <section class={classes("group", side)} style={width === undefined ? undefined : { flex: "none", width: width + "px" }}>
       <div class={classes("bar", last && nativeWindow && !(ws && panels.value.right) && "with-controls")} data-tauri-drag-region="" onPointerDown={activate}>
         {!panels.value.left && side === "main" && <Crumbs ws={ws} />}
-        {ws && !!group.length ? <TabBar ws={ws} group={group} pane={side} front={front} last={last} /> : <div class="grow drag" data-tauri-drag-region="" />}
+        {ws ? <TabBar ws={ws} group={group} pane={side} front={front} last={last} /> : <div class="grow drag" data-tauri-drag-region="" />}
       </div>
       {front && ws ? <section class="sheet" onPointerDown={activate} onFocusIn={activate}>
         {front.session && <>
           <div class="body"><Suspense fallback={null}><TerminalView key={front.session.id} host={ws.host} session={front.session} /></Suspense></div>
           <SessionStrips ws={ws} session={front.session} />
+          {side === "main" && <Asked ws={ws} />}
           <SessionFoot ws={ws} session={front.session} />
         </>}
         {front.path && <FileView key={front.id} ws={ws} path={front.path} />}
         {front.kind === "review" && <Suspense fallback={<div class="body" />}><Review key={ws.key} ws={ws} /></Suspense>}
+        {side === "main" && !front.session && <Asked ws={ws} />}
       </section> : ws ? <TaskStart ws={ws} /> : <Home />}
       {dock && ws && <TerminalDock key={ws.key} ws={ws} session={dock} available={available} />}
     </section>
@@ -334,12 +346,14 @@ export function Workbench() {
     observer.observe(root.current!);
     return () => observer.disconnect();
   }, []);
-  const { main, mainTab, side, sideTab, front, dock } = panes.value;
+  const { main, mainTab, side, sideTab, dock, front } = panes.value;
+  // Asked for something new, a task shows its empty line again. The tabs stay.
+  const asking = !!ws && blank.value === ws.key;
   const split = size.width >= 640 && !!sideTab;
   const mainWidth = Math.max(310, Math.min(size.width - 310, Math.round(size.width * splitRatio.value)));
   return (
     <main class="workbench" ref={root}>
-      <TabGroup ws={ws} side="main" group={split ? main : main.concat(side)} front={split ? mainTab : front} last={!split}
+      <TabGroup ws={ws} side="main" group={split ? main : main.concat(side)} front={asking ? undefined : split ? mainTab : front} last={!split}
         available={size.height} width={split ? mainWidth : undefined} dock={dock?.session} />
       {split && <>
         <div class="divider">

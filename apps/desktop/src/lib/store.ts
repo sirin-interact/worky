@@ -6,7 +6,6 @@ import { batch, computed, signal } from "@preact/signals";
 import type {
   Account,
   DeviceList,
-  DeviceSide,
   EventMessage,
   GitStatus,
   HostOS,
@@ -21,6 +20,7 @@ import { checkTeams, forgetTeams, loadTeams, openTeam, teamChanged, teamRemoved 
 import { agentOf, isShell, modelOf, statusOf, titleOf, worst, type Status } from "./agents.ts";
 import { DaemonClient, type ConnectionState } from "./daemon.ts";
 import { devices } from "./devices.ts";
+import { found } from "./folders.ts";
 import { t } from "./i18n.ts";
 import { arrange, neighbor, placeTab, type Pane, type PaneLayout } from "./layout.ts";
 import { baseName, samePath } from "./paths.ts";
@@ -165,29 +165,24 @@ export const now = signal(Date.now());
 export const notice = signal<{ text: string; failed: boolean; code?: string } | null>(null);
 
 export type Dialog =
-  | { kind: "decisions" }
+  | { kind: "run-add"; hostId: string; runId: string }
   | { kind: "workspace"; project?: string }
-  | { kind: "project"; mode?: "open" | "new" | "clone" }
+  | { kind: "project"; mode?: "open" | "clone" }
   | { kind: "host"; hostId?: string }
   | { kind: "device-link" }
-  | { kind: "device-rename"; deviceId: string; side: DeviceSide; name: string }
-  | { kind: "rename"; hostId: string; projectId?: string; sessionId?: string; accountId?: string; name: string }
   | { kind: "sign-in"; hostId: string; account: Account; fresh: boolean }
-  | { kind: "title"; workspace: WorkspaceRef; name: string }
-  | { kind: "file-rename"; workspace: WorkspaceRef; path: string }
-  | { kind: "sync"; workspace: WorkspaceRef }
-  | { kind: "launch"; workspace: WorkspaceRef }
+  | { kind: "remote"; workspace: WorkspaceRef }
   | { kind: "team-join"; hostId: string }
   | { kind: "team-members"; hostId: string; teamId: string }
   | { kind: "team-item"; hostId: string; teamId: string; itemId?: string }
   | { kind: "save-changes"; keys: string[]; quit: boolean; resolve: (ok: boolean) => void }
-  | { kind: "confirm"; message: string; detail: string; action: string; resolve: (ok: boolean) => void };
+  | { kind: "confirm"; message: string; detail: string; action: string; final: boolean; resolve: (ok: boolean) => void };
 export const dialog = signal<Dialog | null>(null);
 
-/** Asks the user to confirm something that cannot be undone. */
-export function ask(message: string, action: string, detail = ""): Promise<boolean> {
+/** Asks the user before something happens. `final` is for what cannot be undone, and for nothing else. */
+export function ask(message: string, action: string, detail = "", final = false): Promise<boolean> {
   return new Promise((resolve) => {
-    dialog.value = { kind: "confirm", message, detail, action, resolve };
+    dialog.value = { kind: "confirm", message, detail, action, final, resolve };
   });
 }
 
@@ -335,6 +330,7 @@ function onEvent(hostId: string, message: EventMessage): void {
       if (dialog.peek()?.kind === "device-link") dialog.value = null;
       say(t(`${message.data.device.name} is connected`, `${message.data.device.name} 기기를 연결했습니다`));
       break;
+    case "folder.found": found.value = { hostId, ...message.data }; break;
     case "session.closed":
       closedWhileLoading.get(hostId)?.add(message.data.sessionId);
       sessions.value = {
@@ -720,7 +716,10 @@ export const panes = computed(() => {
   return arrange(tabs.value, layouts.value[key] ?? {}, activeTab.value[key]);
 });
 
-export const frontTab = computed(() => panes.value.front ?? null);
+/** The task whose empty line is shown over its tabs, by key. */
+export const blank = signal("");
+
+export const frontTab = computed(() => (current.value && blank.value === current.value.key ? null : panes.value.front ?? null));
 
 export const counts = computed(() => {
   const all = allWorkspaces.value;
@@ -737,10 +736,12 @@ export { agentOf, modelOf, titleOf };
 
 export function select(ws: WorkspaceRef | null): void {
   if (ws) settings.value = openTeam.value = null;
+  blank.value = "";
   selected.value = ws ? { hostId: ws.hostId, projectId: ws.projectId, path: ws.path } : null;
 }
 
 export function showTab(ws: Workspace, tabId: string): void {
+  blank.value = "";
   if (activeTab.peek()[ws.key] === tabId) return;
   const layout = layouts.peek()[ws.key] ?? {};
   batch(() => {

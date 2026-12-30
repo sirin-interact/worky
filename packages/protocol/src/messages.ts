@@ -2,6 +2,7 @@
 // The Go side lives in daemon/internal/protocol. Change both together.
 import type { AccountList, AccountMethods } from "./accounts.ts";
 import type { DeviceEvents, DeviceMethods } from "./devices.ts";
+import type { FolderEvents, FolderMethods } from "./folders.ts";
 import type { ManagedSession, RunCommands, RunQueries, RunReceipt } from "./runs.ts";
 import type { Team, TeamMethods } from "./team.ts";
 
@@ -437,7 +438,7 @@ export interface RateWindow {
 }
 
 /** Every method, with its params and result. */
-export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMethods, DeviceMethods {
+export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMethods, DeviceMethods, FolderMethods {
   "host.info": { params: Empty; result: HostInfo };
   "project.inspect": { params: { path: string }; result: Repository };
   "project.init": { params: { path: string; branch: string; existing: boolean }; result: { project: Project } };
@@ -497,7 +498,7 @@ export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMe
 export type Method = keyof Methods;
 
 /** Every event, with its data. */
-export interface Events extends DeviceEvents {
+export interface Events extends DeviceEvents, FolderEvents {
   "run.changed": RunReceipt;
   "account.changed": AccountList;
   "team.changed": { team: Team };
