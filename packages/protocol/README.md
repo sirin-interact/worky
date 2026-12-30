@@ -1550,9 +1550,13 @@ answer. Nothing ends one subagent or one command alone: the user tells the agent
 by the `name` or the title of the task. A message waits for a turn and not for tasks.
 
 `agent.setMode` takes one of `status.modes`, and `agent.setModel` a name that the
-agent's program knows. The status says when it has happened. An agent may keep a
-model for its next sessions as well. Codex can do both from here, and keeps neither.
-With Claude Code they are done in the terminal, so `can` has neither.
+agent's program knows. The status says when it has happened. Both hold for this
+session only. With Claude Code they go through its terminal, so like `agent.send`
+they are `busy` while that shows something else that takes keys, and `agent.setModel`
+is a `conflict` while text is there that was not sent. Claude Code can also ask in the
+terminal whether to change the model of a long conversation. That is `busy` as well.
+What Claude turns out not to have is `not_found`, and such a mode is gone from
+`status.modes` afterwards.
 
 ## Optional desktop methods
 

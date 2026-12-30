@@ -4,7 +4,8 @@ import { closeDoc, docs } from "./docs.ts";
 import { josa, t } from "./i18n.ts";
 import { baseName, isWithin, join, parent, samePath } from "./paths.ts";
 import {
-  activeTab, ask, clientOf, fileTabs, layouts, projects, refreshGit, removeHost, report, select, selected,
+  activeTab, archived, ask, clientOf, fileTabs, layouts, mark, pinned, projectKey, projects, refreshGit, removeHost, report, select, selected,
+  workspaceKey,
   type Host, type Workspace,
 } from "./store.ts";
 import { viewModes } from "./ui.ts";
@@ -30,6 +31,7 @@ export async function forgetProject(host: Host, project: Project) {
   try {
     await clientOf(id).request("project.remove", { projectId: project.id });
     projects.value = { ...projects.peek(), [id]: (projects.peek()[id] ?? []).filter((p) => p.id !== project.id) };
+    for (const marks of [pinned, archived]) mark(marks, [projectKey(host, project), ...project.worktrees.map((tree) => workspaceKey({ hostId: id, path: tree.path }))], false);
     const ref = selected.peek();
     if (ref?.hostId === id && ref.projectId === project.id) select(null);
   } catch (e) { report(e); }

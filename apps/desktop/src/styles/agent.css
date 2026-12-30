@@ -122,6 +122,8 @@ button.cli-helper:hover { background: var(--hov); color: var(--text); }
 .cli-status > :not(.grow, .cut, .account) { flex: none; }
 .cli-status > span:not(.grow, .account) { padding: 0 8px; color: var(--muted); white-space: nowrap; }
 .cli-status > button { display: flex; align-items: center; gap: 3px; height: 26px; margin: 0; padding: 0 8px; border-radius: var(--r1); color: var(--muted); white-space: nowrap; }
+.cli-status > .mode { display: flex; align-items: center; gap: 5px; }
+.cli-status > button:disabled { opacity: 0.55; }
 .cli-status > button:hover { background: var(--hov); color: var(--text); }
 .cli-status > button.on { background: var(--sel); color: var(--text); }
 .cli-status > .account { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--dim); }

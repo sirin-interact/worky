@@ -1,13 +1,13 @@
 // What stands under a task in the list: the subagents that run in its sessions,
 // and the workers of the parallel runs that were started from it.
 
-import { computed, signal } from "@preact/signals";
+import { computed, effect, signal } from "@preact/signals";
 import type { Run, RunTask, Session, SessionAgent } from "@worky/protocol";
 
 import { activeRuns, origins } from "./runs.ts";
-import { allWorkspaces, type Workspace } from "./store.ts";
+import { allWorkspaces, archived, isAway, mark, projectKey, type Workspace } from "./store.ts";
 import { load, save } from "./util.ts";
-import { parentOf, workerName } from "./workers.ts";
+import { parentOf, workerName, workerState } from "./workers.ts";
 
 /** Which tasks have it open in the list, by key. */
 export const openFamilies = signal<Record<string, boolean>>(load("families", {}));
@@ -51,3 +51,13 @@ export function familyOf(ws: Workspace): Family {
     workers: workers.value.get(ws.key) ?? [],
   };
 }
+
+/** Whether something goes on in a task or waits for the user, be it its own agent or a worker under it. */
+export const isBusy = (ws: Workspace): boolean => ws.status === "wait" || ws.status === "run" ||
+  familyOf(ws).workers.some(({ task }) => ["asks", "works", "checks"].includes(workerState(task.status)));
+
+// What is put away comes back by itself then, with its project on that device.
+effect(() => {
+  const back = allWorkspaces.value.filter((ws) => isAway(ws) && isBusy(ws));
+  if (back.length) mark(archived, back.flatMap((ws) => [ws.key, projectKey(ws.host, ws.project)]), false);
+});

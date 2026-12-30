@@ -6,26 +6,26 @@ import type { AgentCommand, AgentNow, AgentStatus, Session } from "@worky/protoc
 import type { ComponentChildren, RefObject } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 
-import { agentOf, modelName } from "../lib/agents.ts";
+import { agentOf } from "../lib/agents.ts";
 import { askToShow } from "../lib/agentAsks.ts";
 import type { Feed } from "../lib/agentFeed.ts";
 import { commandOf, commandsFor } from "../lib/agentInput.ts";
 import { Guard } from "../lib/agentKeys.ts";
 import { isRunning } from "../lib/agentRows.ts";
-import { commandWords, modeWords, span, tokens } from "../lib/agentWords.ts";
+import { commandWords, span, tokens } from "../lib/agentWords.ts";
 import {
-  answerAsk, commandsOf, dockOf, draftOf, foldsOf, forgetCommands, interrupt, isUnfolded, outgoingOf, sendMessage, setDock, setDraft, showTerminal, takeBack, unfoldAll, upload,
+  answerAsk, commandsOf, dockOf, draftOf, foldsOf, forgetCommands, interrupt, isUnfolded, outgoingOf, sendMessage, setDock, setDraft, setMode, setModel, showTerminal, takeBack, unfoldAll, upload,
   type Attached,
 } from "../lib/agentView.ts";
 import { terminals } from "../lib/docViews.ts";
 import { many, t } from "../lib/i18n.ts";
-import { knownModels } from "../lib/options.ts";
 import { dialog, frontTab, markSeen, report, say, type Workspace } from "../lib/store.ts";
 import { classes } from "../lib/util.ts";
 import { SessionAccount } from "./Accounts.tsx";
 import { AskPanel, type Answer } from "./AgentAsk.tsx";
 import { DockList, useFeed, WholeBar, WholeOutput } from "./AgentDock.tsx";
 import { AgentFlow, type FlowControl } from "./AgentFlow.tsx";
+import { ContextButton, ModeButton, ModelButton } from "./AgentLine.tsx";
 import { Ring, StageContext, useNow, type Stage } from "./AgentRows.tsx";
 import { Icon } from "./Icons.tsx";
 
@@ -146,7 +146,8 @@ interface BottomProps {
 }
 
 /** Why the terminal did not take the message, which is back in the input. */
-type Stuck = "conflict" | "busy" | null;
+/** Why nothing went to the terminal. "held" is a conflict that no message has met. */
+type Stuck = "conflict" | "busy" | "held" | null;
 
 function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
   const { host, hostId } = ws;
@@ -212,7 +213,8 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
   const [closed, setClosed] = useState("");
   const [at, setAt] = useState(0);
   const slash = can.has("commands") && draft.text.startsWith("/");
-  useEffect(() => { if (slash) void commandsOf(hostId, id).then(setCommands); }, [slash, hostId, id]);
+  const needed = slash || can.has("commands") && !!status.context;
+  useEffect(() => { if (needed) void commandsOf(hostId, id).then(setCommands); }, [needed, slash, hostId, id]); // again with a slash, if it failed
   const list = slash && closed !== draft.text && !blocks ? commandsFor(draft.text, commands) : [];
   const chosen = list[Math.min(at, list.length - 1)];
   useEffect(() => setAt(0), [draft.text]);
@@ -235,6 +237,23 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
       setDraft(id, { text: [text, now.text].filter(Boolean).join("\n"), files: [...files, ...now.files] });
       if (code === "busy" || code === "conflict") setStuck(code);
       else report(error);
+    }
+  };
+  /* What the agent is set to */
+  const [waits, setWaits] = useState(false);
+  const change = async (call: Promise<unknown>, missing: string) => {
+    setWaits(true);
+    setStuck(null);
+    try {
+      await call;
+    } catch (error) {
+      const code = codeOf(error);
+      if (code === "busy") setStuck("busy");
+      else if (code === "conflict") setStuck("held");
+      else if (code === "not_found") say(missing);
+      else report(error);
+    } finally {
+      setWaits(false);
     }
   };
   const send = (how: { now?: boolean; clear?: boolean } = {}, text = draft.text.trim()) => {
@@ -304,14 +323,13 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
     { list: "commands" as const, n: others, label: t(`${others} in the background`, `백그라운드 ${others}`) },
   ];
   const turn = status.now?.turn;
-  const model = status.model && modelName(status.model, knownModels(agentOf(session).id, host.info?.models));
-  const inTerminal = t("Changed in the terminal", "터미널에서 바꿉니다");
+  const kind = agentOf(session).id;
   return (
     <div class="cli-low" onPaste={(e) => { if (attach(e.clipboardData?.files)) e.preventDefault(); }}>
       {status.now && !blocks && <Work now={status.now} all={all} />}
       {dock && (!blocks || !dock.whole) && <DockList host={host} sessionId={id} tasks={tasks} dock={dock} set={(next) => setDock(id, next)} onLeave={() => field.current?.focus()} />}
       {!blocks && <Waiting ws={ws} session={session} status={status} />}
-      {stuck && <div class="strip in-sheet" role="alert"><span class="grow">{stuck === "conflict" ? t("The terminal has text that was not sent", "터미널에 보내지 않은 글이 있습니다") : t("The terminal waits for something", "터미널이 입력을 기다리고 있습니다")}</span>
+      {stuck && <div class="strip in-sheet" role="alert"><span class="grow">{stuck === "conflict" || stuck === "held" ? t("The terminal has text that was not sent", "터미널에 보내지 않은 글이 있습니다") : t("The terminal waits for something", "터미널이 입력을 기다리고 있습니다")}</span>
         <button type="button" class="btn quiet s" onClick={() => { setStuck(null); toTerminal(); }}>{t("Show the terminal", "터미널로 보기")}</button>
         {stuck === "conflict" && <button type="button" class="btn s" onClick={() => send({ clear: true })}>{t("Clear it and send", "지우고 보내기")}</button>}</div>}
       {ask && <AskPanel key={ask.id} ask={ask} tasks={tasks} guard={guard} answer={answer} toTerminal={toTerminal} />}
@@ -329,12 +347,12 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
         {!!turn && can.has("interrupt") && <button type="button" class="ib s" aria-label={t("Stop", "멈추기")} title={t("Stop (Esc)", "멈추기 (Esc)")} onClick={() => void interrupt(hostId, id, turn)}><Icon name="circle-stop" size={15} /></button>}
         <button type="button" class="ib s" aria-label={t("Send", "보내기")} title={t("Send (Enter)", "보내기 (Enter)") + (turn && can.has("send_now") ? "\n" + t("Read right away (Ctrl+Enter)", "바로 읽게 하기 (Ctrl+Enter)") : "")} disabled={!ready} onClick={() => { send(); field.current?.focus(); }}><Icon name="arrow-up" size={15} /></button></label>
       <div class="cli-status">
-        {status.mode && <span class="s" title={inTerminal}>{modeWords(status.mode)}</span>}
+        <ModeButton agent={kind} status={status} waits={waits} set={(mode) => void change(setMode(hostId, id, mode), t("This mode is not available here.", "여기서는 쓸 수 없는 권한입니다."))} />
         {lists.map(({ list, n, label }) => (n > 0 || dock?.list === list) && <button key={list} type="button" class={dock?.list === list ? "on" : undefined} aria-expanded={dock?.list === list} onClick={() => setDock(id, dock?.list === list ? undefined : { list })}>{n > 0 && <Ring />}{label}</button>)}
         <span class="grow" />
         <SessionAccount ws={ws} session={session} />
-        {status.context && <span class="num" title={t(`${tokens(status.context.tokens)} tokens`, `${tokens(status.context.tokens)} 토큰`)}>{t(`${Math.round(status.context.usedPercent)}% context`, `컨텍스트 ${Math.round(status.context.usedPercent)}%`)}</span>}
-        {model && <span class="cut" title={inTerminal}>{[model, status.effort].filter(Boolean).join(" · ")}</span>}
+        <ContextButton status={status} commands={new Set(commands.map((command) => command.name))} send={(command) => { flow.current?.toEnd(); void change(sendMessage(hostId, id, command, []), t("This command is not available here.", "여기서는 쓸 수 없는 명령입니다.")); }} />
+        <ModelButton agent={kind} status={status} waits={waits} told={host.info ?? {}} set={(model, effort) => void change(setModel(hostId, id, model, effort), t("This model is not available here.", "여기서는 쓸 수 없는 모델입니다."))} />
       </div>
     </div>
   );

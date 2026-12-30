@@ -77,6 +77,10 @@ type Source struct {
 	sent   map[string]string // IDs of what was sent to be queued, by text
 	before string            // the mode before a plan
 	mode   string
+	// free is that Claude can do without asking anything, and without has the modes
+	// that it turned out not to have.
+	free    bool
+	without []protocol.AgentMode
 }
 
 // call is a call of a tool that has not ended.
@@ -106,6 +110,7 @@ func New(sess *session.Session, a *agentview.Agent) agentview.Source {
 		tails: make(map[string]*tail), calls: make(map[string]*call), asks: make(map[string]*asked),
 		tasks: make(map[string]*task), follow: make(map[string]*reader), sent: make(map[string]string),
 	}
+	c.free = startsFree(info.Command)
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	c.SessionChanged()
 	return c
@@ -127,7 +132,7 @@ func (c *Source) SessionChanged() {
 	if info.Status != protocol.StatusRunning {
 		c.live = false
 	}
-	live := c.live
+	live, offered := c.live, c.offered()
 	c.mu.Unlock()
 	if live && !heard {
 		return // it may still ask whether to trust the directory
@@ -135,17 +140,17 @@ func (c *Source) SessionChanged() {
 	c.converse(info.Conversation)
 	draft := live && c.sess.Unsent()
 	c.a.Set(func(s *agentview.State) {
-		s.Draft, s.Can = draft, nil
+		s.Draft, s.Can, s.Modes = draft, nil, nil
 		if live {
-			s.Can = abilities
+			s.Can, s.Modes = abilities, offered
 		}
 	})
 }
 
-// abilities are what a client can do with a Claude that runs. Its mode and its
-// model are changed in the terminal.
+// abilities are what a client can do with a Claude that runs.
 var abilities = []protocol.AgentAbility{
-	protocol.CanSend, protocol.CanSendNow, protocol.CanSendFiles, protocol.CanInterrupt, protocol.CanCommands,
+	protocol.CanSend, protocol.CanSendNow, protocol.CanSendFiles, protocol.CanInterrupt,
+	protocol.CanSetMode, protocol.CanSetModel, protocol.CanCommands,
 }
 
 // converse notes which conversation the session is in.

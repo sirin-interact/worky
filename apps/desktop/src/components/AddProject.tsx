@@ -11,8 +11,8 @@ import { many, t } from "../lib/i18n.ts";
 import { baseName, join, parent, samePath, separator, tilde } from "../lib/paths.ts";
 import { openSettings, prefs } from "../lib/preferences.ts";
 import {
-  chooseDirectory, clientOf, closedProjects, current, dialog, filter, hosts, now, projects, query,
-  report, retryLocal, say, select, supports, type Host,
+  chooseDirectory, clientOf, current, dialog, filter, hosts, now, projects, query,
+  report, retryLocal, say, select, supports, unfoldProject, type Host,
 } from "../lib/store.ts";
 import { findProject, nativeWindow, toggleLeft } from "../lib/ui.ts";
 import { classes, day, load, save } from "../lib/util.ts";
@@ -41,7 +41,7 @@ export function revealProject(host: Host, project: Project, preferred?: string) 
   const hostId = host.config.id;
   const tree = project.worktrees.find((tree) => preferred && samePath(tree.path, preferred, host.os)) ?? project.worktrees[0];
   listProject(hostId, project);
-  closedProjects.value = { ...closedProjects.peek(), [project.name]: false };
+  unfoldProject(hostId, project, tree?.path);
   filter.value = "all";
   query.value = "";
   findProject(false);

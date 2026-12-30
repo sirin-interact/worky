@@ -9,7 +9,7 @@ import { installed } from "./launch.ts";
 import { agentCommand, optionsFor, overrides, prefs } from "./preferences.ts";
 import { canRequest } from "./requests.ts";
 import {
-  allWorkspaces, ask, clientOf, closedProjects, dialog, hostOf, projects, report, say, select, startLauncher, workspaceKey, type Host, type Workspace,
+  allWorkspaces, ask, clientOf, dialog, hostOf, projects, report, say, select, startLauncher, unfoldProject, workspaceKey, type Host, type Workspace,
 } from "./store.ts";
 import { branchFor, promptFor } from "./teamList.ts";
 import { lists, showTeam, teamKey, type TeamRef } from "./teams.ts";
@@ -106,7 +106,7 @@ async function makeTask(at: TeamRef, team: Team, item: TeamItem): Promise<void> 
       throw error;
     }
     void client.request("worktree.rename", { projectId: project.id, path, title: item.title }).catch(() => {});
-    closedProjects.value = { ...closedProjects.peek(), [project.name]: false };
+    unfoldProject(at.hostId, project, path);
     select({ hostId: at.hostId, projectId: project.id, path });
     const ws = allWorkspaces.peek().find((w) => w.key === workspaceKey({ hostId: at.hostId, path }));
     if (!ws) return;

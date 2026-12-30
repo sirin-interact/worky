@@ -151,10 +151,11 @@ func (c *Source) hear(e event) {
 		if e.Window.Size > 0 && e.Event != "StatusLine" {
 			c.window = e.Window.Size
 		}
-		if e.Model != "" || e.Effort.Level != "" {
-			c.a.Set(func(s *agentview.State) {
-				s.Model, s.Effort = first(e.Model, s.Model), first(e.Effort.Level, s.Effort)
-			})
+		if e.Model != "" {
+			c.changes(e.Model)
+		}
+		if e.Effort.Level != "" {
+			c.a.Set(func(s *agentview.State) { s.Effort = e.Effort.Level })
 		}
 	}
 	if (e.Event == "MessageDisplay" || e.Event == "PreToolUse") && main && e.PromptID != "" && e.PromptID == c.stopped {

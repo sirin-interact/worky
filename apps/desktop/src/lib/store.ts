@@ -23,7 +23,8 @@ import { DaemonClient, type ConnectionState } from "./daemon.ts";
 import { devices } from "./devices.ts";
 import { found } from "./folders.ts";
 import { t } from "./i18n.ts";
-import { arrange, neighbor, placeTab, type Pane, type PaneLayout } from "./layout.ts";
+import type { Dragged } from "./drag.ts";
+import { arrange, neighbor, placeTab, splitTab, type Pane, type PaneLayout } from "./layout.ts";
 import { baseName, samePath } from "./paths.ts";
 import { load, save } from "./util.ts";
 import { canIntegrateClaude } from "./usage.ts";
@@ -86,6 +87,8 @@ export interface Workspace extends WorkspaceRef {
   title: string;
   /** The session that says most about the workspace, if it has an agent. */
   agent?: Session;
+  /** All that are in it now, asleep or not. */
+  crew: Session[];
   /** When its agents last changed between working and waiting. */
   activityAt: string;
 }
@@ -159,6 +162,24 @@ export const theme = signal<ThemeId>(keptTheme());
 export const rightOpen = signal<boolean>(load("rightOpen", true));
 export const rightView = signal<RightView>(load<RightView>("rightView", "files"));
 export const closedProjects = signal<Record<string, boolean>>(load("closedProjects", {}));
+type Marks = Record<string, true>;
+/** What stands first in the list, and what is put away: tasks by their keys, and projects by `projectKey`. */
+export const pinned = signal<Marks>(load("pinned", {}));
+export const archived = signal<Marks>(load("archived", {}));
+export const projectKey = (host: Host, project: Project): string => "project:" + host.config.id + project.id;
+/** Opens a project in the list, where one of its tasks is about to be shown. */
+export function unfoldProject(hostId: string, project: Project, path?: string): void {
+  closedProjects.value = { ...closedProjects.peek(), [project.name]: false };
+  mark(archived, ["project:" + hostId + project.id, ...(path ? [workspaceKey({ hostId, path })] : [])], false);
+}
+export function mark(marks: typeof pinned, keys: string[], on: boolean): void {
+  const next = { ...marks.peek() };
+  for (const key of keys) {
+    if (on) next[key] = true;
+    else delete next[key];
+  }
+  marks.value = next;
+}
 export const filter = signal<Filter>("all");
 export const query = signal("");
 export const now = signal(Date.now());
@@ -198,6 +219,8 @@ theme.subscribe((v) => {
 rightOpen.subscribe((v) => save("rightOpen", v));
 rightView.subscribe((v) => save("rightView", v));
 closedProjects.subscribe((v) => save("closedProjects", v));
+pinned.subscribe((v) => save("pinned", v));
+archived.subscribe((v) => save("archived", v));
 
 window.setInterval(() => (now.value = Date.now()), 30000);
 
@@ -662,6 +685,7 @@ function describe(host: Host, project: Project, tree: Worktree, all: Session[], 
     status,
     title: tree.title || (latest ? titleOf(latest) : tree.branch ?? baseName(tree.path)),
     agent: latest,
+    crew: agents.filter((s) => s.status !== "exited" || s.asleep),
     activityAt: latest?.activityAt ?? "",
   };
 }
@@ -692,8 +716,25 @@ export const groups = computed<ProjectGroup[]>(() => {
     for (const group of result) group.workspaces.sort((a, b) => rank[a.status] - rank[b.status] || b.activityAt.localeCompare(a.activityAt));
     result.sort((a, b) => rank[a.workspaces[0]?.status ?? "idle"] - rank[b.workspaces[0]?.status ?? "idle"]);
   }
-  return result;
+  const first = (keys: string[]) => (keys.some((key) => pinned.value[key]) ? 0 : 1);
+  for (const group of result) group.workspaces.sort((a, b) => first([a.key]) - first([b.key]));
+  return result.sort((a, b) => first(keysOf(a)) - first(keysOf(b)));
 });
+
+/** Whether a task was put away, by itself or with its project. */
+export const isAway = (ws: Workspace): boolean => !!archived.value[ws.key] || !!archived.value[projectKey(ws.host, ws.project)];
+export const keysOf = (group: ProjectGroup): string[] => group.members.map(({ host, project }) => projectKey(host, project));
+
+/** Of several agents in a task, the one that was looked at last. */
+export function leadOf(ws: Workspace): Session | undefined {
+  if (ws.crew.length < 2) return;
+  const tabs = [activeTab.value[ws.key], ...(layouts.value[ws.key]?.recent ?? [])];
+  for (const tab of tabs) {
+    const agent = ws.crew.find((session) => "s:" + session.id === tab);
+    if (agent) return agent;
+  }
+  return ws.crew[0];
+}
 
 export const allWorkspaces = computed<Workspace[]>(() => groups.value.flatMap((g) => g.workspaces));
 
@@ -709,7 +750,7 @@ export const current = computed<Workspace | null>(() => {
 
 /** Whether a worktree is set apart from the tasks: other tools made it, and
  * nobody has worked in it here. */
-export const apart = (ws: Workspace) => !!ws.tree.foreign && !ws.sessions.length && ws.key !== current.value?.key;
+export const apart = (ws: Workspace) => !!ws.tree.foreign && !pinned.value[ws.key] && !ws.sessions.length && ws.key !== current.value?.key;
 
 // It is a task from when it is opened.
 computed(() => (current.value?.tree.foreign && current.value.host.ready ? current.value.key : "")).subscribe((key) => {
@@ -785,6 +826,21 @@ export function moveTab(ws: Workspace, id: string, to: Pane | "dock", before?: s
   batch(() => {
     setLayout(ws, next);
     if (to !== "dock") showTab(ws, id);
+  });
+}
+
+/** Puts what was dragged on one side, or among the tabs there in front of another. */
+export function dropAt(ws: Workspace, { key, tab, path }: Dragged, to: Pane, before?: string | null): void {
+  if (key !== ws.key || ws.key !== current.peek()?.key) return;
+  batch(() => {
+    if (path) openFile(ws, path);
+    const id = tab ?? activeTab.peek()[ws.key];
+    if (!id || !tabs.peek().some((tab) => tab.id === id)) return;
+    if (before !== undefined) moveTab(ws, id, to, before ?? undefined);
+    else {
+      setLayout(ws, splitTab(tabs.peek(), layouts.peek()[ws.key] ?? {}, id, to));
+      showTab(ws, id);
+    }
   });
 }
 

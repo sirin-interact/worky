@@ -1,5 +1,7 @@
-// The window that makes a task. Only its branch is typed. The project, where the
-// branch starts and who works in it are picked under the line.
+// The window that starts something in a project. It has the main branch at first,
+// and a branch that a task has already gets one more agent there. Any other makes
+// a task. The project, where a new branch starts and who works in it are picked
+// under the line.
 
 import type { GitBranch } from "@worky/protocol";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -7,7 +9,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { LAUNCHERS } from "../lib/agents.ts";
 import { t } from "../lib/i18n.ts";
 import { describeStart, fresh, lastStart, rememberStart, starts, takesRequest, commandOf } from "../lib/launch.ts";
-import { allWorkspaces, clientOf, closedProjects, current, filter, groups, projects, query, select, workspaceKey } from "../lib/store.ts";
+import { allWorkspaces, blank, clientOf, current, filter, groups, projects, query, select, unfoldProject, workspaceKey } from "../lib/store.ts";
 import { ago } from "../lib/util.ts";
 import { branchError, messageFor } from "../lib/validation.ts";
 import { AddProject } from "./AddProject.tsx";
@@ -30,7 +32,8 @@ export function NewTask({ project }: { project?: string }) {
   });
   const member = all.find((m) => m.host.config.id + "/" + m.project.id === memberId);
   const host = member?.host;
-  const [branch, setBranch] = useState("");
+  /** Nothing until something is typed, which leaves the main branch. */
+  const [typed, setBranch] = useState<string>();
   const [base, setBase] = useState("");
   const [branches, setBranches] = useState<GitBranch[]>();
   const start = useStart(host);
@@ -52,23 +55,27 @@ export function NewTask({ project }: { project?: string }) {
 
   const repo = member.project;
   const hostId = host.config.id;
+  const mainBranch = repo.worktrees.find((w) => w.main)?.branch;
+  const main = mainBranch ?? "HEAD";
+  const branch = typed ?? mainBranch ?? "";
   const name = branch.trim();
   const list = branches ?? [];
-  const known = list.find((b) => !b.remote && b.name === name);
-  const main = repo.worktrees.find((w) => w.main)?.branch ?? "HEAD";
-  const taken = (branch: string) => repo.worktrees.some((w) => w.branch === branch);
+  const treeOf = (branch: string) => repo.worktrees.find((w) => !!branch && w.branch === branch);
+  const using = treeOf(name);
+  const known = !!using || list.some((b) => !b.remote && b.name === name);
   const problem = error || (!host.ready ? t("The device is disconnected.", "기기와의 연결이 끊겼습니다.")
+    : using ? ""
     : branches && !branches.length ? t("Make the first commit in this project first.", "프로젝트에 첫 커밋을 먼저 만드세요.")
-    : name && (branchError(name) || (taken(name) ? t("Another task uses this branch.", "다른 작업에서 사용 중인 브랜치입니다.") : "")));
+    : name && branchError(name));
 
-  // Branches nobody works on yet. One that is only on a remote gets a local
-  // branch of the same name, which starts from it and follows it.
+  // One that is only on a remote gets a local branch of the same name, which
+  // starts from it and follows it.
   const local = new Set(list.filter((b) => !b.remote).map((b) => b.name));
-  const like = name ? list.flatMap((b) => {
+  const like = typed !== undefined && name ? list.flatMap((b) => {
     const own = b.remote ? b.name.slice(b.name.indexOf("/") + 1) : b.name;
-    if (own === name || !own.toLowerCase().includes(name.toLowerCase()) || taken(own) || b.remote && (local.has(own) || own === "HEAD")) return [];
+    if (own === name || !own.toLowerCase().includes(name.toLowerCase()) || b.remote && (local.has(own) || own === "HEAD")) return [];
     const age = ago(b.committedAt, Date.now());
-    return [{ key: b.name, text: own, icon: <Icon name="git-branch" size={15} color="var(--dim)" />, aside: b.remote ? t("Remote", "원격") + " · " + age : age,
+    return [{ key: b.name, text: own, icon: <Icon name="git-branch" size={15} color="var(--dim)" />, aside: treeOf(own) ? t("In use", "사용 중") : b.remote ? t("Remote", "원격") + " · " + age : age,
       onPick: () => { setBranch(own); setBase(b.remote ? b.name : ""); setError(""); } }];
   }).slice(0, OFFERED) : [];
 
@@ -77,15 +84,15 @@ export function NewTask({ project }: { project?: string }) {
     if (busy || problem || !name || incomplete) return;
     setBusy(true);
     try {
-      const { worktree } = await clientOf(hostId).request("worktree.create", {
+      const worktree = using ?? (await clientOf(hostId).request("worktree.create", {
         projectId: repo.id, branch: name, ...(!known && base ? { base } : {}),
-      });
+      })).worktree;
       const key = workspaceKey({ hostId, path: worktree.path });
       if (!allWorkspaces.peek().some((w) => w.key === key)) {
         const list = projects.peek()[hostId] ?? [];
         projects.value = { ...projects.peek(), [hostId]: list.map((p) => p.id === repo.id ? { ...p, worktrees: [...p.worktrees, worktree] } : p) };
       }
-      closedProjects.value = { ...closedProjects.peek(), [repo.name]: false };
+      unfoldProject(hostId, repo, worktree.path);
       filter.value = "all";
       query.value = "";
       const what = start.peek();
@@ -96,6 +103,8 @@ export function NewTask({ project }: { project?: string }) {
       if (takesRequest(host, what)) {
         starts.value = { ...starts.peek(), [key]: what };
         fresh.value = key;
+        // In front of the tabs that are there already.
+        if (using) blank.value = key;
         return;
       }
       const ws = allWorkspaces.peek().find((w) => w.key === key);
@@ -123,7 +132,7 @@ export function NewTask({ project }: { project?: string }) {
         <Chip label={t("Agent", "에이전트")} text={describeStart(host, start.value)} icon={<AgentMark kind={LAUNCHERS.find((l) => l.id === start.value.agent)!.kind} size={14} />} disabled={busy || !host.ready}
           open={popover.value?.kind === "task"} onClick={(e) => openPopover(e.currentTarget, t("Agent", "에이전트"), () => <StartOptions host={host} projectId={repo.id} start={start} />, { at: foot.current!.closest<HTMLElement>(".dialog")!, above: true, kind: "task" })} />
         <span class="grow" />
-        <button type="submit" class="btn main" disabled={busy || !name || !!problem || incomplete}>{busy ? t("Creating…", "만드는 중…") : t("Create", "만들기")}</button>
+        <button type="submit" class="btn main" disabled={busy || !name || !!problem || incomplete}>{busy ? t("Creating…", "만드는 중…") : using ? t("Open", "열기") : t("Create", "만들기")}</button>
       </div>
     </Frame>
   );

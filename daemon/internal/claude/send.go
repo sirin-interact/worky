@@ -51,6 +51,7 @@ const (
 	// hook that takes longer than hookWait in package session is not waited for.
 	typingLimit = 4 * time.Second
 	keysLimit   = 3500 * time.Millisecond
+	backLimit   = 1200 * time.Millisecond // of it, to go back in when they fail
 	// A call that has just passed its hook can still open a dialog.
 	youngCall = 250 * time.Millisecond
 
@@ -403,6 +404,8 @@ var _ interface {
 	agentview.Sender
 	agentview.Discarder
 	agentview.Interrupter
+	agentview.ModeSetter
+	agentview.ModelSetter
 	agentview.Follower
 	agentview.Commander
 	agentview.HookReceiver

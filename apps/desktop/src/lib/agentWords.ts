@@ -33,17 +33,30 @@ export function clockTime(iso: string): string {
   return Number.isNaN(at.getTime()) ? "" : [at.getHours(), at.getMinutes(), at.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
-/** The mode as it stands under the input. */
-export function modeWords(mode: AgentMode): string {
+/** ⏵⏵ and ⏸, which Claude Code has before the name of a mode. */
+export type Sign = "plays" | "pause";
+export interface ModeLook { label: string; sign?: Sign; color: string }
+
+/** A mode the way the agent's own program shows it: its word, its mark and its colour. */
+export function modeLook(agent: string, mode: AgentMode): ModeLook {
+  const plain = "var(--muted)";
+  if (agent === "codex") {
+    // Codex has no marks, and one colour for what is out of the ordinary.
+    const label = {
+      ask: t("Read Only", "읽기 전용"), sandbox: t("Default", "기본 권한"), edits: t("Default", "기본 권한"), auto: t("Approve for me", "자동 검토"),
+      plan: t("Plan mode", "계획 모드"), deny: t("Never asks", "묻지 않음"), all: t("Full Access", "전체 접근"),
+    }[mode] ?? "";
+    return { label, color: mode === "plan" || mode === "all" ? "var(--lilac)" : plain };
+  }
   switch (mode) {
-    case "ask": return t("⏵ Asks first", "⏵ 매번 확인");
-    case "edits": return t("⏵⏵ Accepts edits", "⏵⏵ 수정 자동 허용");
-    case "sandbox": return t("⏵⏵ Free in its folder", "⏵⏵ 폴더 안에서 자동");
-    case "plan": return t("⏸ Plans only", "⏸ 계획만");
-    case "auto": return t("⏵⏵ Auto mode", "⏵⏵ 자동");
-    case "deny": return t("⏵ Only what is allowed", "⏵ 허용된 것만");
-    case "all": return t("⏵⏵ Everything allowed", "⏵⏵ 모두 허용");
-    default: return "";
+    case "ask": return { label: t("Manual mode", "수동 모드"), sign: "pause", color: plain };
+    case "edits": return { label: t("Accept edits", "수정 자동 허용"), sign: "plays", color: "var(--mode-edits)" };
+    case "sandbox": return { label: t("Free in its folder", "폴더 안에서 자동"), sign: "plays", color: "var(--mode-edits)" };
+    case "plan": return { label: t("Plan mode", "계획 모드"), sign: "pause", color: "var(--mode-plan)" };
+    case "auto": return { label: t("Auto mode", "자동 모드"), sign: "plays", color: "var(--mode-auto)" };
+    case "deny": return { label: t("Don't ask", "허용된 것만"), sign: "plays", color: "var(--mode-all)" };
+    case "all": return { label: t("Bypass permissions", "권한 확인 안 함"), sign: "plays", color: "var(--mode-all)" };
+    default: return { label: "", color: plain };
   }
 }
 

@@ -68,6 +68,15 @@ export function placeTab(
   return next;
 }
 
+/** Puts one tab on a side of its own. Where there was one group, the others get the other side. */
+export function splitTab(tabs: { id: string }[], layout: PaneLayout, id: string, target: Pane): PaneLayout {
+  const { main, side } = arrange(tabs, layout);
+  if (target === "side" || side.length) return placeTab(tabs, layout, id, target);
+  const others = main.map((tab) => tab.id).filter((key) => key !== id);
+  const first = main[0]?.id === id ? layout : placeTab(tabs, layout, id, "main", main[0]?.id);
+  return { ...first, right: others, mainTab: id, sideTab: undefined };
+}
+
 export function neighbor(tabs: { id: string }[], id: string): string | undefined {
   const at = tabs.findIndex((tab) => tab.id === id);
   if (at < 0) return;

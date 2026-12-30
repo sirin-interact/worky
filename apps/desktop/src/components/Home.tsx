@@ -6,7 +6,7 @@ import { many, t } from "../lib/i18n.ts";
 import { installed, offered, startOf, startsWith, takesRequest } from "../lib/launch.ts";
 import { openSettings } from "../lib/preferences.ts";
 import {
-  allWorkspaces, connectionDetail, counts, dialog, hosts, now, reconnectHost, select, showTab, startLauncher, type Workspace,
+  allWorkspaces, connectionDetail, counts, dialog, hosts, isAway, now, reconnectHost, select, showTab, startLauncher, type Workspace,
 } from "../lib/store.ts";
 import { ago } from "../lib/util.ts";
 import { QuickTask } from "./QuickTask.tsx";
@@ -38,9 +38,10 @@ export function Home() {
   const machine = hosts.value.find((h) => h.ready) ?? hosts.value[0];
   const ready = !!machine?.ready;
   const n = counts.value;
-  const done = all.filter((ws) => ws.status === "done").length;
+  const here = all.filter((ws) => !isAway(ws));
+  const done = here.filter((ws) => ws.status === "done").length;
   const waiting = all.filter((ws) => ws.status === "wait");
-  const latest = all.filter((ws) => ws.status !== "wait" && ws.activityAt).sort((a, b) => b.activityAt.localeCompare(a.activityAt));
+  const latest = here.filter((ws) => ws.status !== "wait" && ws.activityAt).sort((a, b) => b.activityAt.localeCompare(a.activityAt));
   const shown = (waiting.length ? waiting : latest).slice(0, 5);
   const title = n.wait ? many(n.wait, "task is waiting for you", "tasks are waiting for you", "입력을 기다리는 작업이 #개 있습니다")
     : n.run ? many(n.run, "task is running", "tasks are running", "작업 #개가 실행 중입니다")

@@ -12,14 +12,15 @@ import { handBack, isReadable, showsView } from "../lib/agentView.ts";
 import { totals, sides } from "../lib/changes.ts";
 import { docKey, docs, saveAll, saveDoc, unsavedKeys } from "../lib/docs.ts";
 import { terminals } from "../lib/docViews.ts";
+import { dragged, startDrag, type Dragged } from "../lib/drag.ts";
 import { workerTasks } from "../lib/family.ts";
 import { josa, many, t } from "../lib/i18n.ts";
 import { fresh, installed, offered, startsWith } from "../lib/launch.ts";
 import type { Pane } from "../lib/layout.ts";
-import { baseName, tilde } from "../lib/paths.ts";
+import { baseName, samePath, tilde } from "../lib/paths.ts";
 import { openSettings } from "../lib/preferences.ts";
 import {
-  agentOf, allWorkspaces, apart, ask, blank, clientOf, closeReview, closeSession, current, frontTab, gitStatus, hideDock, mergePanes, moveTab, now, panes,
+  agentOf, allWorkspaces, apart, ask, blank, clientOf, closeReview, closeSession, current, dropAt, frontTab, gitStatus, hideDock, isAway, mergePanes, moveTab, now, openFile, panes,
   reconnectHost, report, restartSession, reviewFile, reviews, seen, select, showDock, showTab, startLauncher, startSession, tabs, titleOf,
   type Tab, type Workspace,
 } from "../lib/store.ts";
@@ -156,24 +157,55 @@ function tabActions(ws: Workspace, tab: Tab, pane: Pane): (MenuItem | null)[] {
   return actions;
 }
 
-const dragType = "application/x-worky-tab";
-
-function dropTab(e: DragEvent, ws: Workspace, target: Pane, before?: string) {
-  const id = e.dataTransfer?.getData(dragType);
-  if (!id || id === before || !tabs.value.some((tab) => tab.id === id)) return;
-  e.preventDefault();
-  e.stopPropagation();
-  moveTab(ws, id, target, before);
+/** The tab of what is dragged, if it has one. */
+function tabOf(ws: Workspace, what: Dragged): string | undefined {
+  return what.tab ?? tabs.value.find((tab) => tab.path && samePath(tab.path, what.path!, ws.host.os))?.id;
 }
 
-function acceptTab(event: DragEvent) {
-  if (event.dataTransfer?.types.includes(dragType)) {
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-  }
+function take(event: DragEvent): void {
+  event.preventDefault();
+  event.dataTransfer!.dropEffect = "move";
 }
 
-function TabButton({ ws, tab, pane, front }: { ws: Workspace; tab: Tab; pane: Pane; front: boolean }) {
+/** Over what is open while something is dragged. It shows where that would go, and puts it there.
+ * It also keeps the drag from a terminal or a page inside, which would take it. */
+function DropZones({ ws, split, width, mainWidth }: { ws: Workspace; split: boolean; width: number; mainWidth: number }) {
+  const [at, setAt] = useState<Pane | "all">();
+  const what = dragged.value;
+  useEffect(() => { if (!what) setAt(undefined); }, [what]);
+  if (!what || what.key !== ws.key) return null;
+  const id = tabOf(ws, what);
+  const { main, side } = panes.value;
+  const alone = ![...main, ...side].some((tab) => tab.id !== id);
+  // Nothing to put it beside, or no room for two.
+  const whole = alone || width < SPLITS;
+  if (what.tab && alone) return null;
+  const zone = (event: DragEvent & { currentTarget: HTMLElement }) => {
+    if (whole) return "all";
+    const to = event.clientX < event.currentTarget.getBoundingClientRect().x + parseFloat(getComputedStyle(event.currentTarget).paddingLeft) + mainWidth + 4 ? "main" : "side";
+    // It is there already.
+    return what.tab && split && (to === "main" ? main : side).some((tab) => tab.id === id) ? undefined : to;
+  };
+  const box = at === "main" ? { left: 0, width: mainWidth } : at === "side" ? { left: mainWidth + 8, width: width - mainWidth - 8 } : { left: 0, width };
+  return (
+    <div class="drop-zones" aria-hidden="true"
+      onDragOver={(e) => { const to = zone(e); setAt(to); if (to) take(e); }}
+      onDragLeave={() => setAt(undefined)}
+      onDrop={(e) => {
+        const to = zone(e);
+        if (!to) return;
+        e.preventDefault();
+        if (to !== "all") dropAt(ws, what, to);
+        else if (what.path) openFile(ws, what.path);
+        else showTab(ws, id!);
+        dragged.value = null;
+      }}>
+      {at && <div class="drop-zone" style={{ marginLeft: box.left + "px", width: box.width + "px" }} />}
+    </div>
+  );
+}
+
+function TabButton({ ws, tab, pane, front, slot }: { ws: Workspace; tab: Tab; pane: Pane; front: boolean; slot?: "before" | "after" }) {
   const session = tab.session;
   const state = session ? statusOf(session, seen.value[session.id] ?? 0) : "idle";
   const label = session ? labelOf(session) : tab.path ? baseName(tab.path) : t("Review", "변경 검토");
@@ -188,12 +220,7 @@ function TabButton({ ws, tab, pane, front }: { ws: Workspace; tab: Tab; pane: Pa
   const editing = !!session && renaming.value === id;
   const mark = session ? <AgentMark kind={agentOf(session)} size={15} /> : tab.path ? <FileMark path={tab.path} /> : <Icon name="file-diff" size={15} color="var(--mint)" />;
   return (
-    <div ref={ref} class={classes("tab", front && "front")} draggable={!editing}
-      onDragStart={(e) => {
-        e.dataTransfer!.effectAllowed = "move";
-        e.dataTransfer!.setData(dragType, tab.id);
-      }}
-      onDrop={(e) => dropTab(e, ws, pane, tab.id)}
+    <div ref={ref} class={classes("tab", front && "front", slot && "slot-" + slot)} draggable={!editing} onDragStart={(e) => startDrag(e, { key: ws.key, tab: tab.id })}
       onContextMenu={(e) => openMenu(e, tabActions(ws, tab, pane))}
       onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); close(); } }}>
       {editing ? <div class="tab-main">{mark}<NameField id={id} value={label} save={(name) => clientOf(ws.hostId).request("session.rename", { sessionId: session.id, name })} /></div>
@@ -217,10 +244,35 @@ function TabBar({ ws, group, pane, front, last }: { ws: Workspace; group: Tab[];
     ...taskMenu(ws),
   ]);
   const canSplit = split || group.length > 1;
+  // Where among the tabs something that is dragged would go.
+  const [slot, setSlot] = useState<number>();
+  const what = dragged.value?.key === ws.key ? dragged.value : undefined;
+  const slotAt = (event: DragEvent & { currentTarget: HTMLElement }) => {
+    const over = (event.target as Element).closest(".tab");
+    const at = over ? [...event.currentTarget.querySelectorAll(".tab")].indexOf(over) : -1;
+    if (at < 0) return group.length;
+    const { x, width } = over!.getBoundingClientRect();
+    return event.clientX < x + width / 2 ? at : at + 1;
+  };
+  const from = what && group.findIndex((tab) => tab.id === tabOf(ws, what));
+  // Beside itself nothing would change.
+  const shown = what && slot !== undefined && (from! < 0 || slot !== from && slot !== from! + 1) ? slot : undefined;
   return (
-    <div class="tabs" data-tauri-drag-region="" onDragOver={acceptTab} onDrop={(e) => dropTab(e, ws, pane)}>
+    <div class="tabs" data-tauri-drag-region=""
+      onDragOver={(e) => { if (what) { take(e); setSlot(slotAt(e)); } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSlot(undefined); }}
+      onDrop={(e) => {
+        if (!what) return;
+        e.preventDefault();
+        const to = slotAt(e);
+        const before = group[to === from ? to + 1 : to]?.id ?? null;
+        dropAt(ws, what, pane, before);
+        setSlot(undefined);
+        dragged.value = null;
+      }}>
       <div class="tabs-list" onWheel={(e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY; }}>
-        {group.map((tab) => <TabButton ws={ws} tab={tab} front={tab.id === front?.id} pane={pane} key={tab.id} />)}
+        {group.map((tab, i) => <TabButton ws={ws} tab={tab} front={tab.id === front?.id} pane={pane} key={tab.id}
+          slot={shown === i ? "before" : shown === group.length && i === shown - 1 ? "after" : undefined} />)}
       </div>
       <button type="button" class="ib tab-add" aria-label={t("New tab", "새 탭")} title={t("New tab (Ctrl+T)", "새 탭 (Ctrl+T)")} onClick={(e) => openMenu(e.currentTarget, launchItems(ws, pane, e.currentTarget))}><Icon name="plus" size={15} /></button>
       <div class="grow drag" data-tauri-drag-region="" />
@@ -242,7 +294,7 @@ function Crumbs({ ws }: { ws: Workspace | null }) {
     <div class="crumbs">
       <button type="button" class="ib" title={t("Show the sidebar (Ctrl+B)", "사이드바 열기 (Ctrl+B)")} aria-label={t("Show the sidebar", "사이드바 열기")} onClick={() => toggleLeft(true)}><Icon name="panel-left" /></button>
       {ws && <button type="button" class="crumb" title={[ws.project.name, ws.title, ws.branch].join("\n")}
-        onClick={(e) => openMenu(e.currentTarget, allWorkspaces.value.filter((w) => w.key === ws.key || !workerTasks.value.has(w.key) && !apart(w)).map((w) => ({
+        onClick={(e) => openMenu(e.currentTarget, allWorkspaces.value.filter((w) => w.key === ws.key || !workerTasks.value.has(w.key) && !apart(w) && !isAway(w)).map((w) => ({
           label: w.title, hint: w.project.name, checked: w.key === ws.key, icon: w.agent ? <AgentMark kind={agentOf(w.agent)} size={15} /> : <Icon name="git-branch" size={15} color="var(--dim)" />, onPick: () => select(w),
         })))}><span class="cut">{ws.project.name}</span><Icon name="chevrons-up-down" size={13} color="var(--dim)" /></button>}
     </div>
@@ -380,6 +432,9 @@ function TabGroup({ ws, side, group, front, width, available, last, dock }: Grou
   );
 }
 
+/** The least width that has room for two groups. */
+const SPLITS = 640;
+
 export function Workbench() {
   const ws = current.value;
   const root = useRef<HTMLElement>(null);
@@ -392,7 +447,7 @@ export function Workbench() {
   const { main, mainTab, side, sideTab, dock, front } = panes.value;
   // Asked for something new, a task shows its empty line again. The tabs stay.
   const asking = !!ws && blank.value === ws.key;
-  const split = size.width >= 640 && !!sideTab;
+  const split = size.width >= SPLITS && !!sideTab;
   const mainWidth = Math.max(310, Math.min(size.width - 310, Math.round(size.width * splitRatio.value)));
   return (
     <main class="workbench" ref={root}>
@@ -405,6 +460,7 @@ export function Workbench() {
         </div>
         <TabGroup ws={ws} side="side" group={side} front={sideTab} available={size.height} last />
       </>}
+      {ws && <DropZones ws={ws} split={split} width={size.width} mainWidth={mainWidth} />}
     </main>
   );
 }

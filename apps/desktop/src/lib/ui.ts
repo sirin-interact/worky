@@ -1,9 +1,10 @@
 import { computed, signal } from "@preact/signals";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 
+import { t } from "./i18n.ts";
 import { fitPanels } from "./layout.ts";
 import { prefs } from "./preferences.ts";
-import { query, rightOpen, rightView, type RightView } from "./store.ts";
+import { query, report, rightOpen, rightView, type Host, type RightView } from "./store.ts";
 import { load, save } from "./util.ts";
 import { firstMode, viewerOf, type ViewMode } from "./viewers.ts";
 
@@ -86,6 +87,11 @@ export function openLink(url: string): void {
   if (shell) void shell.invoke("plugin:opener|open_url", { url }).catch(() => {});
   else window.open(url, "_blank", "noopener");
 }
+
+/** Shows a folder of this computer where the system shows files, which only the app can. */
+export const canShowFolder = (host: Host): boolean => nativeWindow && host.config.local;
+export const showFolder = (path: string): void => void invoke("plugin:opener|reveal_item_in_dir", { paths: [path] })
+  .catch(() => report(t("This folder can't be opened.", "이 폴더를 열 수 없습니다.")));
 
 /**
  * A link in a file must never take the app's own window somewhere else,

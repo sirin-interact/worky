@@ -5,6 +5,7 @@ import type { FsEntry, GitFile } from "@worky/protocol";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { changedFiles, inConflict, isNew } from "../lib/changes.ts";
+import { startDrag } from "../lib/drag.ts";
 import { t } from "../lib/i18n.ts";
 import { deleteEntry, renameEntry } from "../lib/operations.ts";
 import { baseName, dirName, isWithin, join, relative } from "../lib/paths.ts";
@@ -129,6 +130,7 @@ export function Files({ ws }: { ws: Workspace }) {
   };
 
   const pick = (path: string) => openFile(ws, join(ws.path, path, ws.host.os));
+  const drag = (event: DragEvent, path: string) => startDrag(event, { key: ws.key, path: join(ws.path, path, ws.host.os) });
 
   const begin = (folder: boolean, dir = "") => {
     setDraft({ folder, dir });
@@ -214,7 +216,7 @@ export function Files({ ws }: { ws: Workspace }) {
       rows.push(field ? <div key={path} class={classes("node", path === active && "on")} style={{ paddingLeft: 8 + depth * 16 + "px" }}>{slot}{mark}{field}</div> :
         <button key={path} {...named(fileId(path))} type="button" role="treeitem" aria-level={depth + 1} aria-expanded={folder ? isOpen : undefined} aria-selected={path === active} title={path}
           class={classes("node", path === active && "on")} style={{ paddingLeft: 8 + depth * 16 + "px" }}
-          onContextMenu={(e) => context(e, path, folder)} onClick={() => folder ? toggle(path) : pick(path)}>
+          draggable={!folder} onDragStart={(e) => drag(e, path)} onContextMenu={(e) => context(e, path, folder)} onClick={() => folder ? toggle(path) : pick(path)}>
           {slot}{mark}
           <span class="cut grow">{entry.name}</span>
           {folder ? changedDirs.has(path) && !isOpen && <span class="dot faint" /> : <Dot file={files.get(path)} />}
@@ -264,7 +266,8 @@ export function Files({ ws }: { ws: Workspace }) {
         {note ? <p class="note">{note}</p> : !rows.length && listings.value[listingKey(ws, "")] && <p class="note">{t("Empty folder", "빈 폴더")}</p>}
       </> : found && <>
         {found.map((path) => editing(path) ? <div key={path} class="node"><FileMark path={path} />{editing(path)}</div> : (
-          <button key={path} {...named(fileId(path))} type="button" class={classes("node", path === active && "on")} title={path} onContextMenu={(e) => context(e, path, false)} onClick={() => pick(path)}>
+          <button key={path} {...named(fileId(path))} type="button" class={classes("node", path === active && "on")} title={path} draggable onDragStart={(e) => drag(e, path)}
+            onContextMenu={(e) => context(e, path, false)} onClick={() => pick(path)}>
             <FileMark path={path} /><span class="name">{baseName(path)}</span><span class="cut grow aside">{dirName(path)}</span><Dot file={files.get(path)} />
           </button>))}
         {searchNote ? <p class="note">{searchNote}{!found.length && <><br /><button type="button" class="link" onClick={() => retry(attempt + 1)}>{t("Try again", "다시 시도")}</button></>}</p>

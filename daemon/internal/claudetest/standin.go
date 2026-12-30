@@ -33,6 +33,15 @@ const (
 	EnvSpeed = "WORKY_STANDIN_SPEED"
 	// EnvTrust has it ask first whether to trust the directory.
 	EnvTrust = "WORKY_STANDIN_TRUST"
+	// EnvAuto gives it the auto mode.
+	EnvAuto = "WORKY_STANDIN_AUTO"
+	// EnvCached has it ask before another model reads the conversation.
+	EnvCached = "WORKY_STANDIN_CACHED"
+	// EnvSlow names a mode that takes long to be drawn the first time.
+	EnvSlow = "WORKY_STANDIN_SLOW"
+	// EnvPlain gives it a list of models from which none can be taken for one
+	// session.
+	EnvPlain = "WORKY_STANDIN_PLAIN"
 	// ChosenFile is written in Claude's directory when a key has chosen
 	// something in a menu, which no test wants.
 	ChosenFile = "chosen"
@@ -57,6 +66,11 @@ type standin struct {
 	id         string
 	parent     map[string]string // the last record of a conversation, by agent
 	mode       string
+	modes      []string // that Shift+Tab goes through
+	slowed     bool
+	model      int // in the list of models
+	effort     int
+	list       *models  // while it is open
 	shown      []string // the conversation on the screen
 	working    string
 	drawn      string // what the screen has, and its size
@@ -98,7 +112,7 @@ type dialog struct {
 // Main runs the stand-in and returns its exit code.
 func Main(args []string) int {
 	s := &standin{
-		speed: 1, mode: "default", parent: make(map[string]string), tasks: make(map[string]*running), cols: 100, rows: 30,
+		speed: 1, mode: "default", modes: []string{"default", "acceptEdits", "plan"}, effort: 2, parent: make(map[string]string), tasks: make(map[string]*running), cols: 100, rows: 30,
 		id: newUUID(), nowRead: make(chan struct{}),
 	}
 	resumed := false
@@ -122,6 +136,11 @@ func Main(args []string) int {
 				fmt.Fprintln(os.Stderr, "cannot read the settings:", err)
 				return 1
 			}
+		case "--permission-mode":
+			i++
+			s.mode = args[i]
+		case "--dangerously-skip-permissions":
+			s.mode, s.modes = "bypassPermissions", append(s.modes, "bypassPermissions")
 		case "--resume":
 			i++
 			s.id, resumed = args[i], true
@@ -153,6 +172,9 @@ func Main(args []string) int {
 			}
 		}
 	}()
+	if os.Getenv(EnvAuto) != "" {
+		s.modes = append(s.modes, "auto")
+	}
 	keys := whole(read)
 	fmt.Print("\x1b[?2004h\x1b]0;Claude Code\a")
 	if os.Getenv(EnvTrust) != "" {
@@ -207,7 +229,7 @@ func (s *standin) wait(ctx context.Context, d time.Duration) bool {
 
 // start says which conversation this is.
 func (s *standin) start(source string) {
-	s.hook(context.Background(), "", "SessionStart", object{"source": source, "model": "claude-opus-5-6"})
+	s.hook(context.Background(), "", "SessionStart", object{"source": source})
 }
 
 // --- The screen.
@@ -266,7 +288,9 @@ func (s *standin) draw() {
 		}
 	}
 	cursorX, cursorY := -1, 0
-	if len(s.dialogs) == 0 || s.box != "" && !s.dialogs[0].menu {
+	if s.list != nil {
+		bottom = append([]string{rule}, s.list.lines()...)
+	} else if len(s.dialogs) == 0 || s.box != "" && !s.dialogs[0].menu {
 		bottom = append(bottom, rule)
 		first := "❯"
 		if s.shell {
@@ -286,7 +310,7 @@ func (s *standin) draw() {
 				cursorX, cursorY = min(places(line), s.cols-1), len(bottom)-1
 			}
 		}
-		hint := "  ⏸ manual mode on"
+		hint := "  " + modeHints[s.mode]
 		if s.cancel != nil {
 			hint += " · esc to interrupt"
 		}
@@ -315,7 +339,7 @@ func (s *standin) draw() {
 		out.WriteString(line + "\x1b[K")
 	}
 	out.WriteString("\x1b[J")
-	if cursorX >= 0 {
+	if cursorX >= 0 && os.Getenv("CLAUDE_CODE_ACCESSIBILITY") != "" {
 		fmt.Fprintf(&out, "\x1b[%d;%dH\x1b[?25h", len(lines)+cursorY+1-gone, cursorX+1)
 	}
 	// While it has nothing to do it puts nothing out, as Claude Code does.
@@ -458,6 +482,10 @@ func (s *standin) special(key string) {
 	d := s.focus()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.list != nil {
+		s.list.move(key)
+		return
+	}
 	switch key {
 	case "\x1b[A", "\x1b[B":
 		if d != nil && key == "\x1b[A" {
@@ -472,13 +500,28 @@ func (s *standin) special(key string) {
 		}
 	case "\x1b[Z":
 		if d == nil {
-			all := []string{"default", "acceptEdits", "plan"}
-			s.mode = all[(slices.Index(all, s.mode)+1)%len(all)]
+			s.mode = s.modes[(slices.Index(s.modes, s.mode)+1)%len(s.modes)]
+			if s.mode == os.Getenv(EnvSlow) && !s.slowed {
+				s.slowed = true
+				time.Sleep(slowDraw)
+			}
 		}
 	}
 }
 
 func (s *standin) key(b byte) (exit bool) {
+	s.mu.Lock()
+	list := s.list
+	s.mu.Unlock()
+	if list != nil {
+		if b == 's' || b == '\r' || b == '\x1b' {
+			select {
+			case list.chosen <- b:
+			default:
+			}
+		}
+		return false
+	}
 	if s.chord {
 		s.chord = false
 		if d := s.focus(); d != nil {
@@ -634,7 +677,7 @@ func (s *standin) hook(ctx context.Context, agent, event string, data object) ob
 	s.mu.Lock()
 	body := object{
 		"session_id": s.id, "transcript_path": s.file(""), "cwd": s.cwd, "hook_event_name": event, "permission_mode": s.mode,
-		"model": "claude-opus-5-6", "effort": object{"level": "high"}, "context_window": object{"context_window_size": 1000000},
+		"model": modelIDs[s.model], "effort": object{"level": effortNames[s.effort]}, "context_window": object{"context_window_size": 1000000},
 		"prompt_id": s.turnID,
 	}
 	if t := s.tasks[agent]; agent != "" && t != nil {

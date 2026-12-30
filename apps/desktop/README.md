@@ -44,7 +44,9 @@ whatever runs in it.
    with several repositories in it you choose the ones to add. Git handles
    authentication. Embedded passwords are rejected. A directory inside a linked
    worktree opens that worktree. A clone goes on when the window is closed.
-2. Use **+** on a project to create a task. Type its branch, new or existing.
+2. Use **+** on a project to start something in it. The main branch is filled in,
+   and opens one more agent there, beside the tabs it has. So does any branch that
+   a task has already. Type another one, new or existing, to create a task for it.
    Under it are the project, where the branch starts, and what to work with: an
    agent or a shell. An agent can be given a model, an effort and a mode, as far
    as its CLI takes them, and an account where there are several. What is not
@@ -56,10 +58,15 @@ whatever runs in it.
    on that device.
 3. The list on the left shows what each task is about and whether its agent
    works, waits for you or is done. A task is named after what its agent does
-   until you rename it. Worktrees that other tools made are folded into one line
-   under the tasks. One becomes a task when you open it.
-4. Pick files on the right. Drag tabs to order them. **Split to the right** in
-   the tab bar puts one beside the others. Double-click a divider to reset it.
+   until you rename it. Where several agents share a task, each has a line of its
+   own. Worktrees that other tools made are folded into one line under the tasks.
+   One becomes a task when you open it. A right click on a task or a project can
+   pin it to the top, copy its path or branch, show its folder and archive it.
+   What is archived is folded under the others with its files as they were, and
+   comes back when an agent works there.
+4. Pick files on the right. Drag tabs to order them. Drag a tab or a file onto
+   what is open to split it there. **Split to the right** in the tab bar puts one
+   beside the others. Double-click a divider to reset it.
 5. Files that are more than their text have a preview: Markdown, SVG, HTML,
    CSV and TSV, JSON, Jupyter notebooks, pictures, PDF, video, sound and
    fonts. The icons under the file switch between preview, source and both
@@ -164,8 +171,9 @@ back. The first one opens every line, with times.
 Enter sends. While the agent works, a message waits until its turn is over and
 can be taken back until then. `/` lists the commands. Pictures and files are
 pasted or dropped, up to 8 MB each. The line under the input shows the mode,
-how full the context is and the model. The mode and the model are changed in the
-terminal. Its buttons list the subagents and the commands in the background.
+how full the context is and the model, and all three are buttons. The mode and
+the model change for this session only. The context can be compacted or cleared.
+The other buttons list the subagents and the commands in the background.
 Subagents also stand under their task on the left, and lead to what each does.
 
 A question or a request for leave takes the place of the input. Keys are not
