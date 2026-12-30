@@ -26,6 +26,7 @@ import (
 
 	"github.com/sirin-interact/worky/daemon/internal/agentview"
 	"github.com/sirin-interact/worky/daemon/internal/session"
+	"github.com/sirin-interact/worky/daemon/internal/tie"
 )
 
 // The first version whose terminal shows a server on a Unix socket the way the
@@ -148,7 +149,7 @@ type server struct {
 	folder                  string // that the gate asks about
 
 	mu    sync.Mutex
-	tie   *tie
+	tie   *tie.Tie
 	ended chan struct{} // closed when the program of tie has ended
 	conn  *conn
 	early []message
@@ -257,13 +258,13 @@ func (s *server) run(ctx context.Context) error {
 	}
 	last := &words{}
 	cmd.Stderr, cmd.WaitDelay = last, time.Second
-	t, err := start(cmd)
+	t, err := tie.Start(cmd)
 	if err != nil {
 		return err
 	}
 	ended := make(chan struct{})
 	s.worker.Go(func() {
-		t.wait()
+		_ = t.Wait()
 		close(ended)
 	})
 	s.mu.Lock()
@@ -531,7 +532,7 @@ func (s *server) stop() {
 	if t == nil {
 		return
 	}
-	t.cut()
+	t.Cut()
 	select {
 	case <-ended:
 	case <-time.After(endLimit):

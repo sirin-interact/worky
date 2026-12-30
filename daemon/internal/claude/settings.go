@@ -215,13 +215,21 @@ func (c *Source) offer() {
 func (c *Source) changes(model string) {
 	was := ""
 	c.a.Set(func(s *agentview.State) { was, s.Model = s.Model, model })
-	// Not all that tell of it add the size of its window, as in "[1m]".
-	was, _, _ = strings.Cut(was, "[")
-	model, _, _ = strings.Cut(model, "[")
+	was, model = plain(was), plain(model)
+	if was != "" && was != model && c.sized == "" {
+		c.sized = was
+	}
 	if was != "" && was != model && len(c.without) > 0 {
 		c.without = nil
 		c.offer()
 	}
+}
+
+// plain returns the name of a model without the size of its window, as in
+// "[1m]", which not all that tell of it add.
+func plain(model string) string {
+	name, _, _ := strings.Cut(model, "[")
+	return name
 }
 
 // inMode notes the mode that the screen shows, since no hook tells of a change.

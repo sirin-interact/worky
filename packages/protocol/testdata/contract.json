@@ -173,6 +173,29 @@
         ]
       }
     },
+    "agent.context": {
+      "params": {
+        "sessionId": "string"
+      },
+      "result": {
+        "parts": [
+          {
+            "id": "string",
+            "items?": [
+              {
+                "name": "string",
+                "tokens": "number"
+              }
+            ],
+            "name": "string",
+            "state": "string",
+            "tokens": "number"
+          }
+        ],
+        "tokens": "number",
+        "window": "number"
+      }
+    },
     "agent.follow": {
       "params": {
         "id": "string",
@@ -442,6 +465,7 @@
             {
               "oneOf": [
                 "commands",
+                "context",
                 "interrupt",
                 "send",
                 "send_files",
@@ -454,7 +478,8 @@
           "context": {
             "nullable": {
               "tokens": "number",
-              "usedPercent": "number"
+              "usedPercent": "number",
+              "window?": "number"
             }
           },
           "conversation": "string",
@@ -2945,6 +2970,7 @@
           {
             "oneOf": [
               "commands",
+              "context",
               "interrupt",
               "send",
               "send_files",
@@ -2957,7 +2983,8 @@
         "context": {
           "nullable": {
             "tokens": "number",
-            "usedPercent": "number"
+            "usedPercent": "number",
+            "window?": "number"
           }
         },
         "conversation": "string",

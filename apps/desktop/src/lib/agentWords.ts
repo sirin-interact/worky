@@ -1,6 +1,6 @@
 // What the agent view says with numbers, and in words of its own.
 
-import type { AgentMode } from "@worky/protocol";
+import type { AgentContextPart, AgentMode } from "@worky/protocol";
 
 import { t } from "./i18n.ts";
 
@@ -87,3 +87,37 @@ const COMMANDS: Record<string, string> = {
   "Show the usage limits": "사용 한도 보기",
 };
 export const commandWords = (text: string): string => t(text, COMMANDS[text] ?? text);
+
+/** The parts of a context in the order they are shown, each with its name and color. */
+const PARTS: Record<string, { label: () => string; color: string }> = {
+  system_prompt: { label: () => t("System prompt", "시스템 프롬프트"), color: "var(--part-system)" },
+  system_tools: { label: () => t("System tools", "시스템 도구"), color: "var(--part-system)" },
+  mcp_tools: { label: () => t("MCP tools", "MCP 도구"), color: "var(--part-mcp)" },
+  custom_agents: { label: () => t("Agents", "에이전트"), color: "var(--part-skills)" },
+  skills: { label: () => t("Skills", "스킬"), color: "var(--part-skills)" },
+  memory_files: { label: () => t("Memory files", "메모리 파일"), color: "var(--part-memory)" },
+  messages: { label: () => t("Messages", "대화"), color: "var(--part-messages)" },
+  free_space: { label: () => t("Free space", "남은 공간"), color: "" },
+  autocompact_buffer: { label: () => t("Kept for auto-compact", "자동 압축용 공간"), color: "" },
+};
+
+export interface Part extends AgentContextPart {
+  label: string;
+  /** "" for what is not filled. */
+  color: string;
+}
+
+/** What to show of a context: what is in it, then what is left. One that this app does not know comes after those it does. */
+export function contextParts(parts: AgentContextPart[]): Part[] {
+  const known = Object.keys(PARTS);
+  const place = (part: AgentContextPart) => (part.state === "used" ? 0 : 100) + (known.indexOf(part.id) + 1 || 50);
+  return parts.filter((part) => part.tokens > 0).sort((a, b) => place(a) - place(b))
+    .map((part) => ({ ...part, label: PARTS[part.id]?.label() ?? part.name, color: part.state === "used" ? PARTS[part.id]?.color ?? "var(--muted)" : "" }));
+}
+
+/** A share of the context: 18%, 3.3%, <0.1%. */
+export function share(tokens: number, window: number): string {
+  const percent = tokens * 100 / window;
+  if (percent < 0.05) return "<0.1%";
+  return (percent < 9.95 ? percent.toFixed(1).replace(/\.0$/, "") : Math.round(percent)) + "%";
+}

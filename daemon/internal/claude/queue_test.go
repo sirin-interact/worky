@@ -124,6 +124,16 @@ func TestShortTurns(t *testing.T) {
 		c.idle()
 		c.queued()
 	}
+	// The last of them can come after the word that the turn is over.
+	c.wait("all messages are there", func(_ *protocol.AgentStatus, steps []protocol.AgentStep, _ []protocol.AgentTask) bool {
+		n := 0
+		for _, line := range brief(steps) {
+			if strings.HasPrefix(line, "prompt done ") {
+				n++
+			}
+		}
+		return n >= 4*rounds
+	})
 	_, steps, _ := c.now()
 	said := brief(steps)
 	for i := range rounds {

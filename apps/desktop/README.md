@@ -172,7 +172,10 @@ Enter sends. While the agent works, a message waits until its turn is over and
 can be taken back until then. `/` lists the commands. Pictures and files are
 pasted or dropped, up to 8 MB each. The line under the input shows the mode,
 how full the context is and the model, and all three are buttons. The mode and
-the model change for this session only. The context can be compacted or cleared.
+the model change for this session only. The context
+opens a panel. For Claude Code it shows what fills the context: the system prompt,
+tools, MCP servers, skills, memory files and the conversation. There it can also be
+compacted or cleared.
 The other buttons list the subagents and the commands in the background.
 Subagents also stand under their task on the left, and lead to what each does.
 

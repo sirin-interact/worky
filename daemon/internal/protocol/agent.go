@@ -22,6 +22,7 @@ const (
 	MethodAgentSetMode   = "agent.setMode"
 	MethodAgentSetModel  = "agent.setModel"
 	MethodAgentCommands  = "agent.commands"
+	MethodAgentContext   = "agent.context"
 
 	EventAgentChanged = "agent.changed"
 	EventAgentOutput  = "agent.output"
@@ -31,7 +32,7 @@ const (
 var AgentMethods = []string{
 	MethodAgentSubscribe, MethodAgentOpen, MethodAgentMore, MethodAgentClose, MethodAgentRead, MethodAgentFollow,
 	MethodAgentUnfollow, MethodAgentAnswer, MethodAgentHandBack, MethodAgentSend, MethodAgentTakeBack,
-	MethodAgentInterrupt, MethodAgentSetMode, MethodAgentSetModel, MethodAgentCommands,
+	MethodAgentInterrupt, MethodAgentSetMode, MethodAgentSetModel, MethodAgentCommands, MethodAgentContext,
 }
 
 // MaxAgentMessage is the most text one agent.send or agent.answer carries, in
@@ -229,6 +230,7 @@ const (
 	CanSetMode   AgentAbility = "set_mode"
 	CanSetModel  AgentAbility = "set_model"
 	CanCommands  AgentAbility = "commands"
+	CanContext   AgentAbility = "context"
 )
 
 // AgentStatus is what holds for an agent now.
@@ -257,6 +259,8 @@ type AgentContext struct {
 	Tokens int64 `json:"tokens"`
 	// UsedPercent is of what there is before the conversation is compacted.
 	UsedPercent float64 `json:"usedPercent"`
+	// Window is how many tokens the model takes, or 0 when that is not known.
+	Window int64 `json:"window,omitempty"`
 }
 
 // AgentDoing is what an agent does. There can be more than these.
@@ -555,6 +559,36 @@ type AgentCommandsParams struct {
 
 type AgentCommandsResult struct {
 	Commands []AgentCommand `json:"commands"`
+}
+
+type AgentContextParams struct {
+	SessionID string `json:"sessionId"`
+}
+
+// AgentContextResult is what fills the context, by the agent's own estimate.
+type AgentContextResult struct {
+	Tokens int64 `json:"tokens"`
+	Window int64 `json:"window"`
+	// Parts are in the order of the agent's program, and add up to the window.
+	Parts []AgentContextPart `json:"parts"`
+}
+
+// AgentContextPart is one kind of what is in the context, or could be.
+type AgentContextPart struct {
+	// ID is the program's own, such as "messages" or "mcp_tools". There can be
+	// others than a client knows, for which it has the name.
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// State is "used", "free", or "kept" for what the program does not fill.
+	State  string `json:"state"`
+	Tokens int64  `json:"tokens"`
+	// Items are what the part consists of, the largest first, where that is known.
+	Items []AgentContextItem `json:"items,omitempty"`
+}
+
+type AgentContextItem struct {
+	Name   string `json:"name"`
+	Tokens int64  `json:"tokens"`
 }
 
 // AgentCommand is what a message can start with to have the agent's program do

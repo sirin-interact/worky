@@ -380,6 +380,22 @@ func (a *Agent) SetModel(ctx context.Context, model, effort string) *protocol.Er
 	return nil
 }
 
+// Context returns what fills the context of the agent.
+func (a *Agent) Context(ctx context.Context) (protocol.AgentContextResult, *protocol.Error) {
+	a.mu.Lock()
+	reader, ok := a.src.(ContextReader)
+	ok = ok && a.can(protocol.CanContext)
+	a.mu.Unlock()
+	if !ok {
+		return protocol.AgentContextResult{}, refuse("reading the context")
+	}
+	out, err := reader.Context(ctx)
+	if err != nil {
+		return protocol.AgentContextResult{}, failure(err)
+	}
+	return out, nil
+}
+
 // Commands returns the commands of the agent's program.
 func (a *Agent) Commands(ctx context.Context) ([]protocol.AgentCommand, *protocol.Error) {
 	a.mu.Lock()

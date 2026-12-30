@@ -144,7 +144,8 @@ export type AgentAbility =
   | "interrupt"
   | "set_mode"
   | "set_model"
-  | "commands";
+  | "commands"
+  | "context";
 
 /** What holds for an agent now. */
 export interface AgentStatus {
@@ -172,6 +173,33 @@ export interface AgentContext {
   tokens: number;
   /** Of what there is before the conversation is compacted. */
   usedPercent: number;
+  /** How many tokens the model takes, where that is known. */
+  window?: number;
+}
+
+/** What fills the context, by the agent's own estimate. */
+export interface AgentContextResult {
+  tokens: number;
+  window: number;
+  /** In the order of the agent's program. They add up to the window. */
+  parts: AgentContextPart[];
+}
+
+/** One kind of what is in the context, or could be. */
+export interface AgentContextPart {
+  /** The program's own, such as "messages" or "mcp_tools". There can be more than a client knows. */
+  id: string;
+  name: string;
+  /** "used", "free", or "kept" for what the program does not fill. */
+  state: string;
+  tokens: number;
+  /** What it consists of, the largest first, where that is known. */
+  items?: AgentContextItem[];
+}
+
+export interface AgentContextItem {
+  name: string;
+  tokens: number;
 }
 
 /** What goes on in a conversation. */
@@ -353,4 +381,5 @@ export interface AgentMethods {
   "agent.setMode": { params: { sessionId: string; mode: AgentMode }; result: Empty };
   "agent.setModel": { params: { sessionId: string; model: string; effort?: string }; result: Empty };
   "agent.commands": { params: { sessionId: string }; result: { commands: AgentCommand[] } };
+  "agent.context": { params: { sessionId: string }; result: AgentContextResult };
 }

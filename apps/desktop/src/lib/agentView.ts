@@ -3,7 +3,7 @@
 // agent and not sent yet, and the messages that are on their way.
 
 import { effect, signal } from "@preact/signals";
-import { MAX_AGENT_MESSAGE, MAX_FILE_CHUNK, type AgentAnswerParams, type AgentCommand, type AgentMode, type Session } from "@worky/protocol";
+import { MAX_AGENT_MESSAGE, MAX_FILE_CHUNK, type AgentAnswerParams, type AgentCommand, type AgentContextResult, type AgentMode, type Session } from "@worky/protocol";
 
 import { t } from "./i18n.ts";
 import { join } from "./paths.ts";
@@ -198,4 +198,20 @@ export function commandsOf(hostId: string, sessionId: string): Promise<AgentComm
   known.set(sessionId, asked);
   return asked;
 }
-export const forgetCommands = (sessionId: string): void => void known.delete(sessionId);
+
+const read = new Map<string, { of: string; result: Promise<AgentContextResult> }>();
+/** What fills the context of the agent. It takes a moment, so it is asked for again only when `of`, which tells one state from another, has changed. */
+export function contextOf(hostId: string, sessionId: string, of: string): Promise<AgentContextResult> {
+  const kept = read.get(sessionId);
+  if (kept?.of === of) return kept.result;
+  const result = clientOf(hostId).request("agent.context", { sessionId });
+  read.set(sessionId, { of, result });
+  result.catch(() => { if (read.get(sessionId)?.result === result) read.delete(sessionId); });
+  return result;
+}
+
+/** Forgets what was asked for the view of a session. */
+export function forgetAsked(sessionId: string): void {
+  known.delete(sessionId);
+  read.delete(sessionId);
+}

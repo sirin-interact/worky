@@ -23,6 +23,12 @@
   --mode-plan: #48968c;
   --mode-auto: #ffc107;
   --mode-all: #ff6b80;
+  /* What fills a context. Neighbours stay apart for the color-blind too, whichever parts are missing. */
+  --part-system: #338ced;
+  --part-mcp: #e76624;
+  --part-skills: #00a888;
+  --part-memory: #d28e05;
+  --part-messages: #9887ef;
   --plus: #8ed3a0;
   --minus: #ee9089;
   --del: #f08a83;
@@ -42,6 +48,7 @@
   --side: #f4f2ec; --main: #fdfcf9; --raise: #f0eee7; --text: #1b1a1e; --soft: #38363d; --muted: #625f69; --dim: #6e6b75;
   --wait: #e08a2c; --run: #3f86d8; --done: #1c7d55; --coral: #c4562c; --sky: #2b6cc4; --lilac: #7552cf; --apricot: #a8650a; --mint: #1c7d55;
   --mode-edits: #8700ff; --mode-plan: #004c4c; --mode-auto: #804c00; --mode-all: #ab003f;
+  --part-system: #257de0; --part-mcp: #f47230; --part-skills: #00b894; --part-memory: #f2a600; --part-messages: #6a4ce2;
   --plus: #23794a; --minus: #b8433b; --del: #b8372e; --key: #1f1d23; --on-key: #fdfcf9; --on-del: #fdfcf9;
   --shade: rgb(40 37 46 / 0.32);
   --pop: 0 0 0 1px var(--edge), 0 16px 40px rgb(40 37 46 / 0.18);

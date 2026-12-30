@@ -128,6 +128,30 @@ button.cli-helper:hover { background: var(--hov); color: var(--text); }
 .cli-status > button.on { background: var(--sel); color: var(--text); }
 .cli-status > .account { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--dim); }
 
+.context { width: 296px; max-width: 100%; padding: 5px; }
+.context header { display: flex; align-items: center; height: 32px; padding: 0 9px; outline: none; color: var(--text); }
+.context header b { font-weight: 500; }
+.context-bar { display: flex; gap: 2px; height: 8px; margin: 2px 9px 8px; overflow: hidden; border-radius: 4px; }
+.context-bar span { flex: 0 1 0; min-width: 2px; }
+.context-bar::after { content: ""; flex: 1 0 0; background: var(--sel); }
+.context-bar:has(.free)::after { display: none; }
+.context :is(.free, .kept) { background: var(--sel); }
+.context .kept { background: repeating-linear-gradient(135deg, var(--dim) 0 1.5px, transparent 1.5px 4px); }
+.context-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) 44px 46px; align-items: center; gap: 0 9px; width: 100%; height: 26px; padding: 0 9px; border-radius: 5px; color: var(--soft); text-align: left; }
+.context-row i { width: 8px; height: 8px; border-radius: 2px; }
+.context-name { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.context-name svg { flex: none; }
+.context-row > :nth-child(n + 3) { text-align: right; }
+.context-row > :nth-child(4) { color: var(--dim); }
+button.context-row:hover { background: var(--hov); }
+.context-items { margin: 0 0 4px; padding: 0; list-style: none; color: var(--dim); font-size: 12.5px; }
+.context-items li { display: grid; grid-template-columns: minmax(0, 1fr) 44px 46px; gap: 0 9px; padding: 0 9px 0 26px; line-height: 22px; }
+.context-items li span + span { text-align: right; }
+.context-note { display: flex; align-items: center; gap: 7px; margin: 0; padding: 0 9px 6px; color: var(--dim); }
+.context .row { height: 30px; padding: 0 9px; border-radius: 5px; font-size: 13px; }
+.context .row.del { color: var(--del); }
+.context .row:disabled { opacity: 0.55; }
+
 /* ---- Lists over the input ---- */
 .cli-list { max-height: 250px; margin-bottom: 6px; padding: 5px; border-radius: var(--r); background: var(--raise); box-shadow: inset 0 0 0 1px var(--edge); }
 .cli-list .row { height: 30px; padding: 0 9px; border-radius: var(--r1); cursor: pointer; }

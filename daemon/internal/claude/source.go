@@ -54,6 +54,8 @@ type Source struct {
 	said    []*spoken
 	status  bool // a status line has told how full the context is
 	window  int64
+	sized   string // the model that has this window, without the size in its name
+	reading *reading
 	dir     string // of the output files
 	follow  map[string]*reader
 
@@ -150,7 +152,7 @@ func (c *Source) SessionChanged() {
 // abilities are what a client can do with a Claude that runs.
 var abilities = []protocol.AgentAbility{
 	protocol.CanSend, protocol.CanSendNow, protocol.CanSendFiles, protocol.CanInterrupt,
-	protocol.CanSetMode, protocol.CanSetModel, protocol.CanCommands,
+	protocol.CanSetMode, protocol.CanSetModel, protocol.CanCommands, protocol.CanContext,
 }
 
 // converse notes which conversation the session is in.
