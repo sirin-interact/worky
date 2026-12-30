@@ -88,6 +88,10 @@ class World:
         for name, folder in homes.items():
             (root / folder).mkdir()
             env[name] = str(root / folder)
+        # What Codex has written down of its models.
+        models = [{"slug": slug, "display_name": name, "visibility": "list", "default_reasoning_level": "low", "supported_reasoning_levels": [{"effort": e} for e in ("low", "high")]}
+                  for slug, name in (("gpt-6.3-astra", "GPT-6.3 Astra"), ("gpt-6-luna", "GPT-6 Luna"))]
+        (root / "codex-home/models_cache.json").write_text(json.dumps({"models": models}), encoding="utf-8")
         env.update(PATH=str(made) + os.pathsep + env["PATH"], WORKY_STANDIN_SPEED=str(speed))
         for name in ("claude", "codex", "agy", "gemini"):
             assert Path(shutil.which(name, path=env["PATH"])).is_relative_to(root), name + " is a real one"
@@ -507,6 +511,51 @@ class Tour:
         self.send("/context")
         expect(self.lines.last).to_contain_text("Context usage")
 
+    def pick(self, button, name):
+        button.click()
+        self.page.locator(".menu").get_by_role("menuitemradio", name=name, exact=True).click()
+        expect(button).to_contain_text(name)
+        expect(button).to_be_enabled()
+
+    def settings(self):
+        page, t = self.page, self.t
+        line, menu = page.locator(".cli-status"), page.locator(".menu")
+        mode, model, context = line.locator("button.mode"), line.locator("button.cut"), line.locator("button.num")
+        expect(mode).to_have_text(t("Manual mode", "수동 모드"))
+        mode.click()
+        expect(menu.get_by_role("menuitemradio")).to_have_text([t("Manual mode", "수동 모드"), t("Accept edits", "수정 자동 허용"), t("Plan mode", "계획 모드"), t("Auto mode", "자동 모드")])
+        self.look("modes")
+        self.press("Escape")
+        self.pick(mode, t("Plan mode", "계획 모드"))
+        self.pick(mode, t("Accept edits", "수정 자동 허용"))
+        # This Claude has no auto mode. It is back in the one before, and it is not offered again.
+        mode.click()
+        menu.get_by_role("menuitemradio", name=t("Auto mode", "자동 모드")).click()
+        expect(page.get_by_text(t("This mode is not available here.", "여기서는 쓸 수 없는 권한입니다."))).to_be_visible()
+        expect(mode).to_have_text(t("Accept edits", "수정 자동 허용"))
+        self.pick(mode, t("Manual mode", "수동 모드"))
+        mode.click()
+        expect(menu.get_by_role("menuitemradio")).to_have_count(3)
+        self.press("Escape")
+        self.pick(model, "Sonnet")
+        expect(model).to_have_text("Sonnet 5.6 · high")
+        self.pick(model, "low")
+        # What it says of itself with the next message is the same.
+        self.send("hello")
+        self.idle()
+        expect(model).to_have_text("Sonnet 5.6 · low")
+        expect(mode).to_have_text(t("Manual mode", "수동 모드"))
+        assert not (self.world.root / "claude-home/default-model").exists(), "new sessions begin with another model"
+        # A text in the input stays there.
+        self.line.fill("mine")
+        context.click()
+        self.look("context")
+        menu.get_by_role("menuitem", name=t("Shorten the conversation", "대화 줄이기")).click()
+        expect(self.lines.filter(has_text=t("148k → 21k tokens", "148k → 21k 토큰")).last).to_be_visible()
+        expect(self.line).to_have_value("mine")
+        self.line.fill("")
+        self.idle()
+
     def terminal(self):
         page, t = self.page, self.t
         show = self.button("Show the terminal", "터미널로 보기")
@@ -523,6 +572,12 @@ class Tour:
         page.wait_for_timeout(500)
         show.click()
         expect(self.line).to_be_focused()
+        # The model is chosen with a command, for which there is no room then either.
+        page.locator(".cli-status button.cut").click()
+        page.locator(".menu").get_by_role("menuitemradio", name="Haiku").click()
+        strip = page.locator(".cli .strip")
+        expect(strip).to_contain_text(t("text that was not sent", "보내지 않은 글"))
+        expect(strip.get_by_role("button")).to_have_count(1)
         self.line.fill("hello")
         self.press("Enter")
         clear = page.get_by_role("button", name=t("Clear it and send", "지우고 보내기"))
@@ -633,6 +688,184 @@ class Tour:
             expect(self.tool("Bash").locator("button.cli-head")).to_have_attribute("aria-expanded", "true" if reads else "false")
         self.idle()
 
+    # ---- More than one
+
+    def several(self):
+        """More agents on one branch. Each has a line in the sidebar."""
+        page, t = self.page, self.t
+        page.set_viewport_size({"width": 1400, "height": 800})
+        rows, tabs = page.locator(".side .task"), page.locator(".group.main .tab")
+        expect(rows).to_have_count(1)
+        self.world.trust(self.world.repo)
+        page.locator(".project-head").hover()
+        page.get_by_role("button", name=t("New task in shop", "shop 새 작업")).click()
+        branch = page.get_by_role("combobox", name=t("Branch", "브랜치"))
+        expect(branch).to_have_value("main")
+        expect(branch).to_be_focused()
+        page.locator(".chips .chip", has_text=re.compile("Claude|Codex")).first.click()
+        page.locator(".popover").get_by_role("radio", name="Codex CLI", exact=True).click()
+        self.press("Escape")
+        page.get_by_role("button", name=t("Open", "열기"), exact=True).click()
+        request = page.get_by_label(t("Request", "작업 요청"), exact=True)
+        expect(request).to_be_focused()
+        request.press("Enter")
+        expect(tabs).to_have_count(2)
+        expect(rows).to_have_count(2)
+        expect(rows.nth(1)).to_contain_text("Codex")
+        for i in (0, 1):
+            rows.nth(i).click()
+            expect(rows.nth(i)).to_have_attribute("aria-current", "page")
+            expect(page.locator(".side .task[aria-current]")).to_have_count(1)
+            expect(tabs.nth(i)).to_have_class(re.compile("front"))
+        # A name is the agent's own then, and a file in front is nobody's.
+        rows.nth(1).click(button="right")
+        page.get_by_role("menuitem", name=t("Rename", "이름 바꾸기")).click()
+        name = page.locator(".side .task.editing input")
+        name.fill("Reviewer")
+        name.press("Enter")
+        expect(rows.nth(1)).to_contain_text("Reviewer")
+        expect(tabs.nth(1)).to_contain_text("Reviewer")
+        page.locator(".node", has_text="README.md").click()
+        expect(page.locator(".md-body")).to_be_visible()
+        expect(rows.nth(1)).to_have_attribute("aria-current", "page")
+        self.look("several")
+        tabs.filter(has_text="README.md").locator(".tab-main").click()
+        self.press("Control+w")
+        rows.nth(1).click()
+        self.press("Control+w")
+        page.locator(".dialog .btn").last.click()
+        expect(rows).to_have_count(1)
+
+    def drags(self):
+        """Tabs and files dragged onto what is open."""
+        page, t = self.page, self.t
+        page.set_viewport_size({"width": 1500, "height": 800})
+        for name in ("guide.md", "notes.md"):
+            (self.world.repo / name).write_text("# " + name + "\n\n" + "words " * 300, encoding="utf-8")
+        zones, zone, side = page.locator(".drop-zones"), page.locator(".drop-zone"), page.locator(".group.side")
+        node = lambda name: page.locator(".node", has_text=name)
+        tab = lambda name: page.locator(".tab", has_text=name)
+        names = lambda group: page.locator(f".group.{group} .tab .cut").all_inner_texts()
+        expect(node("notes.md")).to_be_visible()
+
+        def at(what, across=0.5):
+            box = what.bounding_box()
+            return box["x"] + box["width"] * across, box["y"] + box["height"] / 2
+
+        def drag(what, to, drop=True, slot=None):
+            """Returns where the mark was. The browser of a test tells of a drag only while the pointer moves."""
+            x, y = at(what)
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x + 6, y + 6, steps=3)
+            page.wait_for_timeout(60)
+            page.mouse.move(*to, steps=6)
+            page.mouse.move(to[0] + 1, to[1])
+            page.wait_for_timeout(80)
+            shown = zone.bounding_box() if zone.count() else None
+            if slot:
+                expect(page.locator(".slot-" + slot)).to_have_count(1)
+            if not drop:
+                self.press("Escape")
+            page.mouse.up()
+            expect(zones).to_have_count(0)
+            return shown
+
+        bench, sheet = page.locator(".workbench"), lambda group: page.locator(f".group.{group} .sheet")
+        same = lambda a, b: a and all(abs(a[k] - b[k]) < 2 for k in ("x", "width"))
+        assert drag(page.locator(".tab").first, at(bench, 0.8)) is None, "the only tab has nowhere to go"
+        shown = drag(node("guide.md"), at(bench, 0.85))
+        expect(side.locator(".md-body h1")).to_have_text("guide.md")
+        assert same(shown, sheet("side").bounding_box()), shown
+        drag(node("notes.md"), at(bench, 0.85), drop=False)
+        assert names("side") == ["guide.md"]
+        drag(node("notes.md"), at(tab("guide.md"), 0.4), slot="before")
+        assert names("side") == ["notes.md", "guide.md"], names("side")
+        assert same(drag(tab("notes.md"), at(bench, 0.3)), sheet("main").bounding_box())
+        assert names("side") == ["guide.md"] and names("main")[-1] == "notes.md"
+        page.get_by_role("button", name=t("One group again", "분할 합치기")).click()
+        expect(side).to_have_count(0)
+        shown = drag(tab("guide.md"), at(bench, 0.2))
+        assert names("main") == ["guide.md"] and same(shown, sheet("main").bounding_box()), names("main")
+        page.get_by_role("button", name=t("One group again", "분할 합치기")).click()
+        # Too narrow for two, so what is dropped comes to the front.
+        page.set_viewport_size({"width": 1060, "height": 800})
+        page.wait_for_timeout(200)
+        assert bench.bounding_box()["width"] < 640, bench.bounding_box()
+        assert same(drag(node("README.md"), at(bench, 0.85)), sheet("main").bounding_box())
+        expect(page.locator(".tab.front")).to_contain_text("README.md")
+        expect(side).to_have_count(0)
+
+    def menus(self):
+        """What a right click offers for tasks and projects."""
+        page, t, world = self.page, self.t, self.world
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+        zoo = world.root / "zoo"
+        zoo.mkdir()
+        for args in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "Start")):
+            subprocess.run(["git", "-C", zoo, *args], env=world.env, check=True)
+        shop = next(p["id"] for p in world.call(page, "project.list")["projects"] if p["name"] == "shop")
+        paths = {name: world.call(page, "worktree.create", projectId=shop, branch=name)["worktree"]["path"] for name in ("feat/one", "feat/two")}
+        world.call(page, "project.add", path=str(zoo))
+        rows, folds, menu = page.locator(".side .task:not(.others)"), page.locator(".project-fold"), page.locator(".menu")
+        away = lambda en, ko: page.get_by_role("button", name=t(en, ko), exact=True)
+        task, project = lambda name: rows.filter(has_text=name), lambda name: page.locator(".project-head", has_text=name)
+
+        def pick(what, en, ko):
+            what.click(button="right")
+            menu.get_by_role("menuitem", name=t(en, ko), exact=True).click()
+            expect(menu).to_have_count(0)
+
+        def copied(text):
+            assert page.evaluate("navigator.clipboard.readText()") == text
+
+        expect(rows).to_have_count(4)
+        expect(folds).to_have_text(["shop", "zoo"])
+        pick(task("feat/two"), "Copy branch name", "브랜치 이름 복사")
+        copied("feat/two")
+        pick(task("feat/two"), "Copy path", "경로 복사")
+        copied(paths["feat/two"])
+        pick(project("zoo"), "Copy path", "경로 복사")
+        assert Path(page.evaluate("navigator.clipboard.readText()")) == zoo
+        # On top until it is let go, also after a restart.
+        pick(task("feat/two"), "Pin to top", "상단에 고정")
+        expect(rows.first).to_contain_text("feat/two")
+        pick(project("zoo"), "Pin to top", "상단에 고정")
+        expect(folds).to_have_text(["zoo", "shop"])
+        # What is put away leaves the screen, and only the list.
+        task("feat/one").click()
+        pick(task("feat/one"), "Archive", "보관")
+        expect(rows).to_have_count(3)
+        expect(page.locator(".home")).to_be_visible()
+        page.reload()
+        expect(rows).to_have_count(3)
+        expect(folds).to_have_text(["zoo", "shop"])
+        expect(rows.nth(1)).to_contain_text("feat/two")
+        away("1 archived task", "보관한 작업 1개").click()
+        expect(task("feat/one")).to_have_count(1)
+        # It is back as soon as an agent works there, and cannot be put away then.
+        id = world.session(page, "claude", paths["feat/one"])
+        world.call(page, "agent.send", sessionId=id, id="message-away", text="slow 60", files=[])
+        expect(away("1 archived task", "보관한 작업 1개")).to_have_count(0)
+        task("feat/one").click(button="right")
+        expect(menu.get_by_role("menuitem", name=t("Archive", "보관"), exact=True)).to_be_disabled()
+        self.press("Escape")
+        world.call(page, "session.close", sessionId=id)
+        # A project with all it has. A new task there brings it back.
+        pick(project("zoo"), "Archive", "보관")
+        expect(folds).to_have_text(["shop"])
+        fold = away("1 archived project", "보관한 프로젝트 1개")
+        fold.click()
+        expect(folds).to_have_count(2)
+        project("zoo").hover()
+        page.get_by_role("button", name=t("New task in zoo", "zoo 새 작업")).click()
+        page.get_by_role("button", name=t("Open", "열기"), exact=True).click()
+        expect(fold).to_have_count(0)
+        expect(folds).to_have_text(["zoo", "shop"])
+        pick(project("zoo"), "Unpin", "고정 해제")
+        expect(folds).to_have_text(["shop", "zoo"])
+
     # ---- Codex, where that is different
 
     def codex(self):
@@ -654,11 +887,19 @@ class Tour:
         expect(self.lines.last).to_contain_text("Refunds take an amount and a reason now.")
         self.idle()
         expect(self.lines.filter(has_text="Looking at refunds")).not_to_contain_text("**")
-        # What Codex could change here is only shown.
         status = page.locator(".cli-status")
         expect(status).to_contain_text("%")
-        expect(status.locator("button, select, input")).to_have_count(0)
         self.look("codex-work")
+        mode, model = status.locator("button.mode"), status.locator("button.cut")
+        for name in (t("Plan mode", "계획 모드"), t("Read Only", "읽기 전용"), t("Default", "기본 권한")):
+            self.pick(mode, name)
+        self.pick(model, "GPT-6.3 Astra")
+        self.pick(model, "high")
+        expect(model).to_have_text("GPT-6.3 Astra · high")
+        # Its conversation can be made shorter, and not be begun anew, from here.
+        status.locator("button.num").click()
+        expect(page.locator(".menu").get_by_role("menuitem")).to_have_count(2)
+        self.press("Escape")
         # One step changes two files.
         self.send("edit")
         expect(self.ask).to_contain_text("reasons.ts")
@@ -712,7 +953,7 @@ class Tour:
         other.close()
 
 
-PARTS = ("works", "fails", "asks", "questions", "agents", "background", "queue", "commands", "terminal", "files")
+PARTS = ("works", "fails", "asks", "questions", "agents", "background", "queue", "commands", "settings", "terminal", "files", "several", "drags", "menus")
 
 
 def go_through(language, size, agent, parts):

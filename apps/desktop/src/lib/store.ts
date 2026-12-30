@@ -2,7 +2,7 @@
 // daemons: this keeps a copy of what they said, and the choices that are only
 // about this window, such as which tab is open.
 
-import { batch, computed, signal } from "@preact/signals";
+import { batch, computed, effect, signal } from "@preact/signals";
 import type {
   Account,
   DeviceList,
@@ -162,6 +162,24 @@ export const theme = signal<ThemeId>(keptTheme());
 export const rightOpen = signal<boolean>(load("rightOpen", true));
 export const rightView = signal<RightView>(load<RightView>("rightView", "files"));
 export const closedProjects = signal<Record<string, boolean>>(load("closedProjects", {}));
+type Marks = Record<string, true>;
+/** What stands first in the list, and what is put away: tasks by their keys, and projects by `projectKey`. */
+export const pinned = signal<Marks>(load("pinned", {}));
+export const archived = signal<Marks>(load("archived", {}));
+export const projectKey = (host: Host, project: Project): string => "project:" + host.config.id + project.id;
+/** Opens a project in the list, where one of its tasks is about to be shown. */
+export function unfoldProject(hostId: string, project: Project, path?: string): void {
+  closedProjects.value = { ...closedProjects.peek(), [project.name]: false };
+  mark(archived, ["project:" + hostId + project.id, ...(path ? [workspaceKey({ hostId, path })] : [])], false);
+}
+export function mark(marks: typeof pinned, keys: string[], on: boolean): void {
+  const next = { ...marks.peek() };
+  for (const key of keys) {
+    if (on) next[key] = true;
+    else delete next[key];
+  }
+  marks.value = next;
+}
 export const filter = signal<Filter>("all");
 export const query = signal("");
 export const now = signal(Date.now());
@@ -201,6 +219,8 @@ theme.subscribe((v) => {
 rightOpen.subscribe((v) => save("rightOpen", v));
 rightView.subscribe((v) => save("rightView", v));
 closedProjects.subscribe((v) => save("closedProjects", v));
+pinned.subscribe((v) => save("pinned", v));
+archived.subscribe((v) => save("archived", v));
 
 window.setInterval(() => (now.value = Date.now()), 30000);
 
@@ -696,7 +716,22 @@ export const groups = computed<ProjectGroup[]>(() => {
     for (const group of result) group.workspaces.sort((a, b) => rank[a.status] - rank[b.status] || b.activityAt.localeCompare(a.activityAt));
     result.sort((a, b) => rank[a.workspaces[0]?.status ?? "idle"] - rank[b.workspaces[0]?.status ?? "idle"]);
   }
-  return result;
+  const first = (keys: string[]) => (keys.some((key) => pinned.value[key]) ? 0 : 1);
+  for (const group of result) group.workspaces.sort((a, b) => first([a.key]) - first([b.key]));
+  return result.sort((a, b) => first(keysOf(a)) - first(keysOf(b)));
+});
+
+/** Whether a task was put away, by itself or with its project. */
+export const isAway = (ws: Workspace): boolean => !!archived.value[ws.key] || !!archived.value[projectKey(ws.host, ws.project)];
+export const keysOf = (group: ProjectGroup): string[] => group.members.map(({ host, project }) => projectKey(host, project));
+
+// What is put away comes back by itself when an agent works there, or asks something.
+effect(() => {
+  const back = groups.value.flatMap((group) => {
+    const busy = group.workspaces.filter((ws) => ws.status === "wait" || ws.status === "run").map((ws) => ws.key);
+    return busy.length ? [...busy, ...keysOf(group)] : [];
+  }).filter((key) => archived.value[key]);
+  if (back.length) mark(archived, back, false);
 });
 
 /** Of several agents in a task, the one that was looked at last. */
@@ -724,7 +759,7 @@ export const current = computed<Workspace | null>(() => {
 
 /** Whether a worktree is set apart from the tasks: other tools made it, and
  * nobody has worked in it here. */
-export const apart = (ws: Workspace) => !!ws.tree.foreign && !ws.sessions.length && ws.key !== current.value?.key;
+export const apart = (ws: Workspace) => !!ws.tree.foreign && !pinned.value[ws.key] && !ws.sessions.length && ws.key !== current.value?.key;
 
 // It is a task from when it is opened.
 computed(() => (current.value?.tree.foreign && current.value.host.ready ? current.value.key : "")).subscribe((key) => {

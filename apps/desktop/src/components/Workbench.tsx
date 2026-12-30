@@ -20,7 +20,7 @@ import type { Pane } from "../lib/layout.ts";
 import { baseName, samePath, tilde } from "../lib/paths.ts";
 import { openSettings } from "../lib/preferences.ts";
 import {
-  agentOf, allWorkspaces, apart, ask, blank, clientOf, closeReview, closeSession, current, dropAt, frontTab, gitStatus, hideDock, mergePanes, moveTab, now, openFile, panes,
+  agentOf, allWorkspaces, apart, ask, blank, clientOf, closeReview, closeSession, current, dropAt, frontTab, gitStatus, hideDock, isAway, mergePanes, moveTab, now, openFile, panes,
   reconnectHost, report, restartSession, reviewFile, reviews, seen, select, showDock, showTab, startLauncher, startSession, tabs, titleOf,
   type Tab, type Workspace,
 } from "../lib/store.ts";
@@ -256,7 +256,7 @@ function TabBar({ ws, group, pane, front, last }: { ws: Workspace; group: Tab[];
   };
   const from = what && group.findIndex((tab) => tab.id === tabOf(ws, what));
   // Beside itself nothing would change.
-  const shown = what && slot !== undefined && slot !== from && slot !== from! + 1 ? slot : undefined;
+  const shown = what && slot !== undefined && (from! < 0 || slot !== from && slot !== from! + 1) ? slot : undefined;
   return (
     <div class="tabs" data-tauri-drag-region=""
       onDragOver={(e) => { if (what) { take(e); setSlot(slotAt(e)); } }}
@@ -294,7 +294,7 @@ function Crumbs({ ws }: { ws: Workspace | null }) {
     <div class="crumbs">
       <button type="button" class="ib" title={t("Show the sidebar (Ctrl+B)", "사이드바 열기 (Ctrl+B)")} aria-label={t("Show the sidebar", "사이드바 열기")} onClick={() => toggleLeft(true)}><Icon name="panel-left" /></button>
       {ws && <button type="button" class="crumb" title={[ws.project.name, ws.title, ws.branch].join("\n")}
-        onClick={(e) => openMenu(e.currentTarget, allWorkspaces.value.filter((w) => w.key === ws.key || !workerTasks.value.has(w.key) && !apart(w)).map((w) => ({
+        onClick={(e) => openMenu(e.currentTarget, allWorkspaces.value.filter((w) => w.key === ws.key || !workerTasks.value.has(w.key) && !apart(w) && !isAway(w)).map((w) => ({
           label: w.title, hint: w.project.name, checked: w.key === ws.key, icon: w.agent ? <AgentMark kind={agentOf(w.agent)} size={15} /> : <Icon name="git-branch" size={15} color="var(--dim)" />, onPick: () => select(w),
         })))}><span class="cut">{ws.project.name}</span><Icon name="chevrons-up-down" size={13} color="var(--dim)" /></button>}
     </div>

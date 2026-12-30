@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { LAUNCHERS } from "../lib/agents.ts";
 import { t } from "../lib/i18n.ts";
 import { describeStart, fresh, lastStart, rememberStart, starts, takesRequest, commandOf } from "../lib/launch.ts";
-import { allWorkspaces, blank, clientOf, closedProjects, current, filter, groups, projects, query, select, workspaceKey } from "../lib/store.ts";
+import { allWorkspaces, blank, clientOf, current, filter, groups, projects, query, select, unfoldProject, workspaceKey } from "../lib/store.ts";
 import { ago } from "../lib/util.ts";
 import { branchError, messageFor } from "../lib/validation.ts";
 import { AddProject } from "./AddProject.tsx";
@@ -92,7 +92,7 @@ export function NewTask({ project }: { project?: string }) {
         const list = projects.peek()[hostId] ?? [];
         projects.value = { ...projects.peek(), [hostId]: list.map((p) => p.id === repo.id ? { ...p, worktrees: [...p.worktrees, worktree] } : p) };
       }
-      closedProjects.value = { ...closedProjects.peek(), [repo.name]: false };
+      unfoldProject(hostId, repo, worktree.path);
       filter.value = "all";
       query.value = "";
       const what = start.peek();
