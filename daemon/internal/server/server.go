@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/account"
+	"github.com/sirin-interact/worky/daemon/internal/agentview"
 	"github.com/sirin-interact/worky/daemon/internal/auth"
+	"github.com/sirin-interact/worky/daemon/internal/device"
+	"github.com/sirin-interact/worky/daemon/internal/folders"
 	"github.com/sirin-interact/worky/daemon/internal/orchestration"
 	"github.com/sirin-interact/worky/daemon/internal/project"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/session"
-	"github.com/sirin-interact/worky/daemon/internal/share"
 	"github.com/sirin-interact/worky/daemon/internal/team"
 	"github.com/sirin-interact/worky/daemon/internal/watch"
 )
@@ -38,6 +40,11 @@ type Options struct {
 	Accounts *account.Manager
 	// Teams is optional too.
 	Teams *team.Manager
+	// Devices is optional as well. Without it no other device works with this
+	// one.
+	Devices *device.Manager
+	// Agents is as well. Without it agents have their terminal only.
+	Agents *agentview.Hub
 	// Token is what a client must present.
 	Token string
 	// Version is the daemon's build version.
@@ -48,8 +55,9 @@ type Options struct {
 	Projects *project.Manager
 	// Watcher watches directories for the clients.
 	Watcher *watch.Watcher
-	// Sharer makes the daemon reachable from other machines.
-	Sharer *share.Sharer
+	// Folders returns what finds folders. Unless a test says otherwise, that
+	// looks on all disks of the machine.
+	Folders func() *folders.Finder
 	// AllowedOrigins lists web origins that may connect besides the app's
 	// own, for example a development server.
 	AllowedOrigins []string
@@ -73,6 +81,9 @@ type server struct {
 func New(o Options) http.Handler {
 	if o.HelloTimeout == 0 {
 		o.HelloTimeout = 5 * time.Second
+	}
+	if o.Folders == nil {
+		o.Folders = folders.New
 	}
 	// A session belongs to the worktree it runs in, and is matched again
 	// whenever the worktrees change.
@@ -103,10 +114,16 @@ func New(o Options) http.Handler {
 	// This one is for the programs in the sessions, which are given a key for
 	// it and never see the token.
 	mux.HandleFunc("POST /v1/report/{key}", s.report)
+	if o.Agents != nil {
+		mux.HandleFunc("POST /v1/hook", s.hook)
+	}
 	if o.Runs != nil {
 		mux.HandleFunc("POST /v1/worker", s.worker)
 	}
-	return mux
+	if o.Devices != nil {
+		mux.HandleFunc("GET /v1/devices/{id}/ws", s.serveDevice)
+	}
+	return onlyProtocol(mux)
 }
 
 func (s *server) report(w http.ResponseWriter, r *http.Request) {

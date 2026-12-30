@@ -880,9 +880,10 @@ func (m *Manager) CreateWorktree(params protocol.WorktreeCreateParams) (protocol
 	// A worktree whose directory was deleted by hand is still on git's
 	// books, and git will not put the branch or the directory to use again
 	// until it is struck off. Only the one in the way goes: another that is
-	// missing may be on a drive that is not there at the moment.
+	// missing may be on a drive that is not there at the moment. Without
+	// --force, so that one which is back by now keeps its changes.
 	for _, gone := range registeredButGone(p.path, target, branch) {
-		if _, err := git(queryLimit, p.path, "worktree", "remove", "--force", "--", gone); err != nil {
+		if _, err := git(queryLimit, p.path, "worktree", "remove", "--", gone); err != nil {
 			slog.Warn("striking a worktree off", "project", p.path, "worktree", gone, "err", err)
 		}
 	}

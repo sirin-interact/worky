@@ -65,6 +65,7 @@ export function workerCommand(command: string[]): string[] {
   switch (agent) {
     case "codex": return [agent, "exec", ...options, "{task}"];
     case "claude": return [agent, ...options, "-p", "{task}"];
+    case "agy": return [agent, ...options, "--print", "{task}"];
     case "gemini": return [agent, ...options, "--prompt", "{task}"];
     default: throw new Error("Unsupported agent");
   }

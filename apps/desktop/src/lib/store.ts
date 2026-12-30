@@ -5,6 +5,7 @@
 import { batch, computed, signal } from "@preact/signals";
 import type {
   Account,
+  DeviceList,
   EventMessage,
   GitStatus,
   HostOS,
@@ -15,9 +16,12 @@ import type {
 } from "@worky/protocol";
 
 import { accountsChanged, loadAccounts } from "./accounts.ts";
+import { agentChanged, agentOutput, agentsLost } from "./agentFeed.ts";
 import { checkTeams, forgetTeams, loadTeams, openTeam, teamChanged, teamRemoved } from "./teams.ts";
 import { agentOf, isShell, modelOf, statusOf, titleOf, worst, type Status } from "./agents.ts";
 import { DaemonClient, type ConnectionState } from "./daemon.ts";
+import { devices } from "./devices.ts";
+import { found } from "./folders.ts";
 import { t } from "./i18n.ts";
 import { arrange, neighbor, placeTab, type Pane, type PaneLayout } from "./layout.ts";
 import { baseName, samePath } from "./paths.ts";
@@ -25,9 +29,9 @@ import { load, save } from "./util.ts";
 import { canIntegrateClaude } from "./usage.ts";
 import { agentCommand, forgetProfile, launcherCommand, optionsFor, overrides, prefs, settings, showsUsage } from "./preferences.ts";
 import { parallelPlan, splitRequest, type Edit } from "./planning.ts";
-import { runChanged, submitPlan, watchRuns } from "./runs.ts";
+import { rememberOrigin, runChanged, submitPlan, watchRuns } from "./runs.ts";
 import { canRequest, recordLaunch } from "./requests.ts";
-import { endpoint, messageFor } from "./validation.ts";
+import { messageFor } from "./validation.ts";
 import { changed, reconnected, watchDir, type Listener } from "./watch.ts";
 
 export interface HostConfig {
@@ -35,9 +39,12 @@ export interface HostConfig {
   label: string;
   url: string;
   token: string;
-  remember?: boolean;
-  /** The daemon on this machine. It is found, not typed in. */
+  /** The daemon on this machine. It is found, and connects this app with the others. */
   local: boolean;
+  /** The id that daemon has for the device. */
+  device?: string;
+  /** Kept from a version that had an address and a token for it. Both lead nowhere now. */
+  old?: boolean;
 }
 
 export interface Host {
@@ -159,27 +166,24 @@ export const now = signal(Date.now());
 export const notice = signal<{ text: string; failed: boolean; code?: string } | null>(null);
 
 export type Dialog =
-  | { kind: "decisions" }
+  | { kind: "run-add"; hostId: string; runId: string }
   | { kind: "workspace"; project?: string }
-  | { kind: "project"; mode?: "open" | "new" | "clone" }
+  | { kind: "project"; mode?: "open" | "clone" }
   | { kind: "host"; hostId?: string }
-  | { kind: "rename"; hostId: string; projectId?: string; sessionId?: string; accountId?: string; name: string }
+  | { kind: "device-link" }
   | { kind: "sign-in"; hostId: string; account: Account; fresh: boolean }
-  | { kind: "title"; workspace: WorkspaceRef; name: string }
-  | { kind: "file-rename"; workspace: WorkspaceRef; path: string }
-  | { kind: "sync"; workspace: WorkspaceRef }
-  | { kind: "launch"; workspace: WorkspaceRef }
+  | { kind: "remote"; workspace: WorkspaceRef }
   | { kind: "team-join"; hostId: string }
   | { kind: "team-members"; hostId: string; teamId: string }
   | { kind: "team-item"; hostId: string; teamId: string; itemId?: string }
   | { kind: "save-changes"; keys: string[]; quit: boolean; resolve: (ok: boolean) => void }
-  | { kind: "confirm"; message: string; detail: string; action: string; resolve: (ok: boolean) => void };
+  | { kind: "confirm"; message: string; detail: string; action: string; final: boolean; resolve: (ok: boolean) => void };
 export const dialog = signal<Dialog | null>(null);
 
-/** Asks the user to confirm something that cannot be undone. */
-export function ask(message: string, action: string, detail = ""): Promise<boolean> {
+/** Asks the user before something happens. `final` is for what cannot be undone, and for nothing else. */
+export function ask(message: string, action: string, detail = "", final = false): Promise<boolean> {
   return new Promise((resolve) => {
-    dialog.value = { kind: "confirm", message, detail, action, resolve };
+    dialog.value = { kind: "confirm", message, detail, action, final, resolve };
   });
 }
 
@@ -265,11 +269,14 @@ async function loadHost(hostId: string): Promise<void> {
   patchHost(hostId, { os: hello.host.os, hostname: hello.host.hostname, clientId: hello.clientId,
     version: hello.daemon.version, capabilities: hello.capabilities ?? [], taskAgents: hello.taskAgents, runSlots: hello.runSlots });
   watchRuns(hostId, client, report);
+  // From now on this window can show what an agent asks, also a subagent.
+  if (hello.capabilities?.includes("agent.subscribe")) void client.request("agent.subscribe").catch(() => {});
   const changes = new Map<string, Project | null>();
   projectChanges.set(hostId, changes);
   void readPrograms(hostId).catch(() => {});
   void loadAccounts(hostId, client).catch(() => {});
   void loadTeams(hostId, client).catch(() => {});
+  if (hostId === "local") void loadDevices(client).catch(report);
   try {
     const [roots, projectList, sessionList] = await Promise.all([
       client.request("fs.roots"), client.request("project.list"), client.request("session.list"),
@@ -307,6 +314,8 @@ function onEvent(hostId: string, message: EventMessage): void {
   const list = sessions.value[hostId] ?? [];
   switch (message.event) {
     case "run.changed": runChanged(hostId, message.data); break;
+    case "agent.changed": agentChanged(clientOf(hostId), message.data); break;
+    case "agent.output": agentOutput(clientOf(hostId), message.data); break;
     case "session.created":
     case "session.updated": {
       const next = message.data.session;
@@ -320,6 +329,13 @@ function onEvent(hostId: string, message: EventMessage): void {
     case "account.changed": accountsChanged(hostId, message.data); break;
     case "team.changed": teamChanged(hostId, message.data.team); break;
     case "team.removed": teamRemoved(hostId, message.data.teamId); break;
+    case "device.changed": if (hostId === "local") syncDevices(message.data); break;
+    case "device.joined":
+      if (hostId !== "local") break;
+      if (dialog.peek()?.kind === "device-link") dialog.value = null;
+      say(t(`${message.data.device.name} is connected`, `${message.data.device.name} 기기를 연결했습니다`));
+      break;
+    case "folder.found": found.value = { hostId, ...message.data }; break;
     case "session.closed":
       closedWhileLoading.get(hostId)?.add(message.data.sessionId);
       sessions.value = {
@@ -363,7 +379,7 @@ onQuiet((hostId, session) => { if (isShell(session)) lookAgain(hostId); });
 
 const lastOpen = load<Record<string, number>>("lastOpen", {});
 
-function connect(config: HostConfig, missingToken = false): void {
+function connect(config: HostConfig): void {
   const client = new DaemonClient({
     url: config.url,
     token: config.token,
@@ -374,7 +390,10 @@ function connect(config: HostConfig, missingToken = false): void {
         save("lastOpen", lastOpen);
       }
       patchHost(config.id, { state, detail, ready: false, lastOpen: lastOpen[config.id] });
-      if (state !== "open") watchRuns(config.id);
+      if (state !== "open") {
+        watchRuns(config.id);
+        agentsLost(client);
+      }
       if (state === "open") {
         // What was known before the connection dropped may be out of date.
         sessions.value = { ...sessions.value, [config.id]: [] };
@@ -390,8 +409,8 @@ function connect(config: HostConfig, missingToken = false): void {
     ...hosts.value,
     { config, state: "connecting", detail: "", os: "linux", hostname: "", clientId: "", home: "", roots: [], capabilities: [], version: "", ready: false, lastOpen: lastOpen[config.id] },
   ];
-  if (!missingToken) client.start();
-  else patchHost(config.id, { state: "failed", detail: "missing_token" });
+  if (!config.old) client.start();
+  else patchHost(config.id, { state: "failed", detail: "old" });
 }
 
 function forget(hostId: string): void {
@@ -410,116 +429,139 @@ function forget(hostId: string): void {
   });
 }
 
-// Never put new credentials into WebView storage. When upgrading from the
-// preview, migrate older saved tokens to the system credential store.
-function remoteConfigs(): HostConfig[] {
-  const list = load<HostConfig[]>("hosts", []);
-  return Array.isArray(list) ? list.filter((h) => h?.id?.startsWith("h_") && h.url && !h.local) : [];
+/** What this app keeps of a device. Its daemon has the rest, and no secret is ever kept here. */
+interface SavedHost {
+  id: string;
+  /** Of one from an earlier version, until it is connected with a link. */
+  label?: string;
+  url?: string;
+  /** From then on. What the app remembers about the device goes by the id it had. */
+  device?: string;
 }
 
-async function secret(config: HostConfig, action: "read" | "write" | "delete"): Promise<string | null> {
-  const shell = tauri();
-  if (!shell) return null;
-  return shell.invoke("host_secret", {
-    id: config.id, address: config.url, action, token: action === "write" ? config.token : null,
-  }) as Promise<string | null>;
+function savedHosts(): SavedHost[] {
+  const list = load<SavedHost[]>("hosts", []);
+  return Array.isArray(list) ? list.filter((h) => h?.id?.startsWith("h_") && (h.device || h.url)) : [];
 }
 
-async function restoreRemote(stored: HostConfig) {
-  const config = { ...stored, token: "" };
+function saveHosts(list: SavedHost[]): void {
+  save("hosts", list.map(({ id, label, url, device }) => (device ? { id, device } : { id, label, url })));
+}
+
+function hostIdOf(device: string): string {
+  return savedHosts().find((h) => h.device === device)?.id ?? "d_" + device;
+}
+
+async function loadDevices(client: DaemonClient): Promise<void> {
   try {
-    if (endpoint(config.url) !== config.url) throw Error(t("Check the device's address.", "기기 주소를 확인하세요."));
-    if (stored.token) {
-      config.token = stored.token;
-      if (tauri()) {
-        await secret(config, "write");
-        config.remember = true;
-        save("hosts", remoteConfigs().map((c) => c.id === config.id ? { ...config, token: "" } : c));
-      }
-    } else if (config.remember) config.token = (await secret(config, "read")) ?? "";
-  } catch (error) { report(error); }
-  if (!clients.has(config.id)) connect(config, !config.token);
+    if (!client.hello?.capabilities?.includes("device.list")) {
+      devices.value = null;
+      return;
+    }
+    const list = await client.request("device.list");
+    if (client === clients.get("local")) syncDevices(list);
+  } finally {
+    initialConnections.value = true;
+  }
 }
 
-export function connectionDetail(host: Host): string {
-  if (host.detail === "unauthorized") return t("The token isn't right.", "토큰이 맞지 않습니다.");
-  if (host.detail === "missing_token") return t("Enter the token to connect.", "토큰을 입력해 연결하세요.");
-  if (host.detail === "unsupported_protocol") return t("This version of workyd isn't compatible.", "workyd 버전이 호환되지 않습니다.");
-  if (host.detail) return host.detail;
-  if (host.state === "connecting") return t("Connecting…", "연결 중…");
-  if (host.state === "open") return host.ready ? t("Connected", "연결됨") : t("Loading…", "불러오는 중…");
-  return t("No response. Check the address and that workyd is running.", "응답이 없습니다. 주소와 workyd 실행 상태를 확인하세요.");
-}
-
-export async function probeHost(address: string, token: string): Promise<string> {
-  const url = endpoint(address);
-  if (!token.trim() || token.length > 1024 || /[\r\n\x00]/.test(token.trim())) throw Error(t("Check the token.", "토큰을 확인하세요."));
-  return new Promise((resolve, reject) => {
-    let finished = false;
-    const finish = (error?: string) => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(timeout);
-      const name = probe.hello?.host.hostname;
-      probe.stop();
-      if (error) reject(Error(error));
-      else resolve(name || new URL(url).hostname);
-    };
-    const probe = new DaemonClient({
-      url, token: token.trim(), onEvent: () => {},
-      onState: (state, detail) => {
-        if (state === "open") finish();
-        if (state === "failed" || state === "closed") finish(detail === "unauthorized" ? t("The token isn't right.", "토큰이 맞지 않습니다.") :
-          detail === "unsupported_protocol" ? t("This version of workyd isn't compatible.", "workyd 버전이 호환되지 않습니다.") : t("No response. Check the address and that workyd is running.", "응답이 없습니다. 주소와 workyd 실행 상태를 확인하세요."));
-      },
-    });
-    const timeout = window.setTimeout(() => finish(t("The device didn't respond. Check the address and the network.", "기기가 응답하지 않습니다. 주소와 네트워크를 확인하세요.")), 10000);
-    probe.start();
-  });
-}
-
-export async function addHost(label: string, address: string, token: string, remember = false, id?: string): Promise<void> {
-  const url = endpoint(address);
-  if (hosts.peek().some((h) => h.config.id !== id && h.config.url === url)) throw Error(t("This device is already added.", "이미 등록된 기기입니다."));
-  const previous = id ? hostOf(id)?.config : undefined;
-  if (previous && previous.url !== url) throw Error(t("Add another address as a new device.", "주소가 다르면 새 기기로 추가하세요."));
-  const name = await probeHost(url, token);
-  const config: HostConfig = {
-    id: id ?? "h_" + crypto.randomUUID(), label: label.trim() || name, url, token: token.trim(),
-    local: false, remember: remember && !!tauri(),
-  };
-  if (config.remember) await secret(config, "write");
-  else if (previous?.remember || remoteConfigs().some((h) => h.id === id && h.token)) await secret(config, "delete");
-  const stored = remoteConfigs().filter((item) => item.id !== config.id);
-  save("hosts", [...stored, { ...config, token: "" }]);
+/** Has a host for each device that this machine's daemon knows, and for no other. */
+function syncDevices(list: DeviceList): void {
+  const local = hostOf("local")?.config;
+  if (!local) return;
   batch(() => {
-    if (id) forget(id);
-    connect(config);
+    devices.value = list;
+    const known = new Map(list.known.map((device) => [hostIdOf(device.id), device]));
+    for (const { config } of hosts.peek()) if (config.device && !known.has(config.id)) dropHost(config.id);
+    for (const [id, device] of known) {
+      const url = local.url.replace(/\/v1\/ws$/, `/v1/devices/${device.id}/ws`);
+      const config: HostConfig = { id, label: device.name, url, token: local.token, local: false, device: device.id };
+      const now = hosts.peek().find((h) => h.config.id === id)?.config;
+      if (!now) connect(config);
+      else if (now.url !== url || now.token !== local.token) {
+        forget(id);
+        connect(config);
+      } else if (now.label !== device.name) patchHost(id, { config });
+    }
   });
 }
 
-export async function removeHost(hostId: string): Promise<void> {
-  const host = hostOf(hostId);
-  if (!host || host.config.local) return;
-  if (host.config.remember) await secret(host.config, "delete");
-  save("hosts", remoteConfigs().filter((h) => h.id !== hostId));
+/** Connects a device with its link. With `hostId` it is one that was here before. */
+export async function connectDevice(link: string, hostId?: string): Promise<void> {
+  const client = clientOf("local");
+  const { device } = await client.request("device.connect", { link });
+  const old = hostId ? hostOf(hostId)?.config : undefined;
+  if (old?.old) {
+    if (!savedHosts().some((h) => h.device === device.id)) {
+      // Its name, and what is remembered for it, go on with the device.
+      forget("d_" + device.id);
+      saveHosts(savedHosts().map((h) => (h.id === old.id ? { id: h.id, device: device.id } : h)));
+      forget(old.id);
+      await client.request("device.rename", { deviceId: device.id, side: "known", name: old.label }).catch(report);
+    } else dropHost(old.id);
+    await dropSecret(old).catch(report);
+  }
+  syncDevices(await client.request("device.list"));
+  const id = hostIdOf(device.id);
+  if (hostOf(id)?.state === "failed") restart(id);
+}
+
+/** Deletes the token of a device from an earlier version. */
+async function dropSecret(config: HostConfig): Promise<void> {
+  await tauri()?.invoke("forget_host_secret", { id: config.id });
+}
+
+function dropHost(hostId: string): void {
+  saveHosts(savedHosts().filter((h) => h.id !== hostId));
   forgetProfile(hostId);
   if (selected.peek()?.hostId === hostId) select(null);
   forget(hostId);
 }
 
+export async function removeHost(hostId: string): Promise<void> {
+  const config = hostOf(hostId)?.config;
+  if (!config || config.local) return;
+  if (config.device) {
+    await clientOf("local").request("device.remove", { deviceId: config.device, side: "known" }).catch((error) => {
+      if (error.code !== "not_found") throw error;
+    });
+  } else await dropSecret(config);
+  dropHost(hostId);
+}
+
+/** True for a device that only a new link connects again. */
+export function needsLink(host: Host): boolean {
+  return !!host.config.old || host.detail === "permission_denied";
+}
+
+export function connectionDetail(host: Host): string {
+  if (host.detail === "old") return t("Not connected", "연결되지 않음");
+  if (host.detail === "permission_denied") return t("The device doesn't let this computer in any more", "기기에서 이 컴퓨터를 삭제했습니다");
+  if (host.detail === "unavailable") return t("No response", "응답 없음");
+  if (host.detail === "unauthorized") return t("The token isn't right.", "토큰이 맞지 않습니다.");
+  if (host.detail === "unsupported_protocol") return t("This version of workyd isn't compatible.", "workyd 버전이 호환되지 않습니다.");
+  if (host.detail) return host.detail;
+  if (host.state === "connecting") return t("Connecting…", "연결 중…");
+  if (host.state === "open") return host.ready ? t("Connected", "연결됨") : t("Loading…", "불러오는 중…");
+  return host.config.local ? t("No response. Check that workyd is running.", "응답이 없습니다. workyd 실행 상태를 확인하세요.") : t("No response", "응답 없음");
+}
+
+function restart(hostId: string): void {
+  const config = hostOf(hostId)?.config;
+  if (!config) return;
+  batch(() => {
+    forget(hostId);
+    connect(config);
+  });
+}
+
 export function reconnectHost(hostId: string) {
   const h = hostOf(hostId);
   if (!h) return;
-  if (h.config.local) return void retryLocal();
-  if (!h.config.token || h.detail === "unauthorized") {
-    dialog.value = { kind: "host", hostId };
-    return;
-  }
-  batch(() => {
-    forget(hostId);
-    connect(h.config);
-  });
+  if (needsLink(h)) dialog.value = { kind: "host", hostId };
+  // The others are reached through the daemon here.
+  else if (h.config.local || hostOf("local")?.state !== "open") void retryLocal();
+  else restart(hostId);
 }
 
 export async function chooseDirectory(directory?: string): Promise<string | null> {
@@ -565,8 +607,9 @@ export async function start(): Promise<void> {
     url = params.get("daemon") ?? LOCAL_URL;
   }
   connect({ id: "local", label: "local", url, token, local: true });
-  await Promise.all(remoteConfigs().map(restoreRemote));
-  initialConnections.value = true;
+  // Drops the tokens that the first versions kept here.
+  saveHosts(savedHosts());
+  for (const { id, label, url, device } of savedHosts()) if (!device) connect({ id, label: label || "?", url: url!, token: "", local: false, old: true });
 }
 
 /** Reads the local token again, for when the daemon was started after the app. */
@@ -681,7 +724,10 @@ export const panes = computed(() => {
   return arrange(tabs.value, layouts.value[key] ?? {}, activeTab.value[key]);
 });
 
-export const frontTab = computed(() => panes.value.front ?? null);
+/** The task whose empty line is shown over its tabs, by key. */
+export const blank = signal("");
+
+export const frontTab = computed(() => (current.value && blank.value === current.value.key ? null : panes.value.front ?? null));
 
 export const counts = computed(() => {
   const all = allWorkspaces.value;
@@ -698,10 +744,12 @@ export { agentOf, modelOf, titleOf };
 
 export function select(ws: WorkspaceRef | null): void {
   if (ws) settings.value = openTeam.value = null;
+  blank.value = "";
   selected.value = ws ? { hostId: ws.hostId, projectId: ws.projectId, path: ws.path } : null;
 }
 
 export function showTab(ws: Workspace, tabId: string): void {
+  blank.value = "";
   if (activeTab.peek()[ws.key] === tabId) return;
   const layout = layouts.peek()[ws.key] ?? {};
   batch(() => {
@@ -837,6 +885,7 @@ async function startParallel(ws: Workspace, command: string[], request: string, 
     }
     const plan = parallelPlan(ws.projectId, status.head, edits, command, hello.runSlots!, hello.capabilities?.includes("worker.inbox"));
     const receipt = await submitPlan(client, plan);
+    rememberOrigin(receipt.runId, ws.key);
     runChanged(ws.hostId, receipt);
     recordLaunch(start);
     say(t("Started in separate branches", "별도 브랜치에서 작업을 시작했습니다"));

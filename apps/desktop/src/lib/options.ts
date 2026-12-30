@@ -34,6 +34,8 @@ export interface Abilities {
 export function abilities(agent: string, known: Record<string, AgentModel[]> = {}, model?: string): Abilities {
   const models = agent === "claude" ? CLAUDE : known[agent] ?? [];
   const picked = models.find((m) => m.id === model);
+  // The id of a model of Antigravity's can end in its effort, which is then set.
+  if (agent === "agy") return { models, efforts: COMMON_EFFORTS.some((e) => model?.endsWith("-" + e)) ? [] : COMMON_EFFORTS, fast: false, ultracode: false };
   if (agent !== "claude" && agent !== "codex") return { models, efforts: [], fast: false, ultracode: false };
   return {
     models,
@@ -73,7 +75,10 @@ export function argumentsFor(agent: string, o: Options): string[] {
     if (o.model) args.push("-m", o.model);
     if (o.effort) args.push("-c", `model_reasoning_effort=${o.effort}`);
     if (o.fast) args.push("-c", "service_tier=fast");
-  } else if (o.model) args.push("--model", o.model);
+  } else {
+    if (o.model) args.push("--model", o.model);
+    if (o.effort && agent === "agy") args.push("--effort", o.effort);
+  }
   return args;
 }
 

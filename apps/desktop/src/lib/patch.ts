@@ -11,6 +11,8 @@ export interface Hunk {
   /** Where the hunk is, in git's words: usually the function around it. */
   title: string;
   rows: DiffRow[];
+  /** The file it is in, when the patch says so: one patch can have several. */
+  file?: string;
 }
 
 export const signOf = (row: DiffRow): "+" | "−" | "" => (row.before === undefined ? "+" : row.after === undefined ? "−" : "");
@@ -25,8 +27,11 @@ export function readPatch(patch: string): Hunk[] {
   // inside it, such as a removed "-- comment", is text.
   let left = 0;
   let right = 0;
+  let file: string | undefined;
   for (const line of patch.split("\n")) {
     if (left <= 0 && right <= 0) {
+      const named = /^(?:---|\+\+\+) (?!\/dev\/null)(?:[ab]\/)?([^\t\r]+)/.exec(line);
+      if (named) file = named[1]!;
       const head = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/.exec(line);
       if (!head) continue;
       before = Number(head[1]);
@@ -34,7 +39,7 @@ export function readPatch(patch: string): Hunk[] {
       left = Number(head[2] ?? 1);
       right = Number(head[4] ?? 1);
       rows = [];
-      hunks.push({ title: head[5]!.trim(), rows });
+      hunks.push({ title: head[5]!.trim(), rows, ...(file ? { file } : {}) });
       continue;
     }
     const text = line.slice(1).replace(/\r$/, "");

@@ -37,8 +37,6 @@ var methods = map[string][2]any{
 	p.MethodTerminalAttach:        {p.TerminalAttachParams{}, p.TerminalAttachResult{}},
 	p.MethodTerminalDetach:        {p.TerminalDetachParams{}, none{}},
 	p.MethodTerminalResize:        {p.TerminalResizeParams{}, none{}},
-	p.MethodNetworkList:           {none{}, p.NetworkResult{}},
-	p.MethodNetworkShare:          {p.NetworkShareParams{}, p.NetworkResult{}},
 	p.MethodProjectList:           {none{}, p.ProjectListResult{}},
 	p.MethodProjectAdd:            {p.ProjectAddParams{}, p.ProjectResult{}},
 	p.MethodProjectRename:         {p.ProjectRenameParams{}, none{}},
@@ -94,6 +92,7 @@ var methods = map[string][2]any{
 	p.MethodGitRemoteAdd:          {p.GitRemoteAddParams{}, none{}},
 	p.MethodGitSync:               {p.GitSyncParams{}, p.GitSyncResult{}},
 	p.MethodUsageCodex:            {none{}, p.RateLimits{}},
+	p.MethodUsageAgy:              {none{}, p.RateLimits{}},
 	p.MethodAccountList:           {p.AccountListParams{}, p.AccountListResult{}},
 	p.MethodAccountAdd:            {p.AccountAddParams{}, p.AccountResult{}},
 	p.MethodAccountRename:         {p.AccountRenameParams{}, none{}},
@@ -101,6 +100,21 @@ var methods = map[string][2]any{
 	p.MethodAccountSetDefault:     {p.AccountSetDefaultParams{}, none{}},
 	p.MethodAccountUsage:          {p.AccountIDParams{}, p.AccountUsage{}},
 	p.MethodSessionMove:           {p.SessionMoveParams{}, p.SessionResult{}},
+	p.MethodAgentSubscribe:        {none{}, none{}},
+	p.MethodAgentOpen:             {p.AgentOpenParams{}, p.AgentOpenResult{}},
+	p.MethodAgentMore:             {p.AgentMoreParams{}, p.AgentMoreResult{}},
+	p.MethodAgentClose:            {p.AgentViewParams{}, none{}},
+	p.MethodAgentRead:             {p.AgentReadParams{}, p.AgentReadResult{}},
+	p.MethodAgentFollow:           {p.AgentFollowParams{}, p.AgentOutput{}},
+	p.MethodAgentUnfollow:         {p.AgentFollowParams{}, none{}},
+	p.MethodAgentAnswer:           {p.AgentAnswerParams{}, none{}},
+	p.MethodAgentHandBack:         {p.AgentHandBackParams{}, none{}},
+	p.MethodAgentSend:             {p.AgentSendParams{}, p.AgentSendResult{}},
+	p.MethodAgentTakeBack:         {p.AgentTakeBackParams{}, p.AgentTakeBackResult{}},
+	p.MethodAgentInterrupt:        {p.AgentInterruptParams{}, none{}},
+	p.MethodAgentSetMode:          {p.AgentSetModeParams{}, none{}},
+	p.MethodAgentSetModel:         {p.AgentSetModelParams{}, none{}},
+	p.MethodAgentCommands:         {p.AgentCommandsParams{}, p.AgentCommandsResult{}},
 	p.MethodTeamList:              {p.TeamListParams{}, p.TeamListResult{}},
 	p.MethodTeamGet:               {p.TeamGetParams{}, p.TeamDelta{}},
 	p.MethodTeamCreate:            {p.TeamCreateParams{}, p.TeamResult{}},
@@ -112,6 +126,16 @@ var methods = map[string][2]any{
 	p.MethodTeamDo:                {p.TeamDoParams{}, p.TeamDoResult{}},
 	p.MethodTeamDiscard:           {p.TeamDiscardParams{}, none{}},
 	p.MethodTeamHost:              {p.TeamIDParams{}, p.TeamResult{}},
+	p.MethodDeviceList:            {none{}, p.DeviceListResult{}},
+	p.MethodDeviceLink:            {none{}, p.DeviceLinkResult{}},
+	p.MethodDeviceUnlink:          {p.DeviceLinkParams{}, none{}},
+	p.MethodDeviceConnect:         {p.DeviceLinkParams{}, p.DeviceResult{}},
+	p.MethodDeviceRename:          {p.DeviceRenameParams{}, none{}},
+	p.MethodDeviceRemove:          {p.DeviceRemoveParams{}, none{}},
+	p.MethodFolderRecent:          {p.FolderRecentParams{}, p.FolderListResult{}},
+	p.MethodFolderFind:            {p.FolderFindParams{}, p.FolderListResult{}},
+	p.MethodFolderScan:            {p.FolderScanParams{}, p.FolderListResult{}},
+	p.MethodFolderStop:            {none{}, none{}},
 }
 
 // Each run method accepts a subset of the shared command or query envelope.
@@ -161,8 +185,13 @@ var events = map[string]any{
 	p.EventGitChanged:     p.GitWatchParams{},
 	p.EventRunChanged:     p.RunReceipt{},
 	p.EventAccountChanged: p.AccountListResult{},
+	p.EventAgentChanged:   p.AgentChanged{},
+	p.EventAgentOutput:    p.AgentOutput{},
 	p.EventTeamChanged:    p.TeamResult{},
 	p.EventTeamRemoved:    p.TeamIDParams{},
+	p.EventDeviceChanged:  p.DeviceListResult{},
+	p.EventDeviceJoined:   p.DeviceResult{},
+	p.EventFolderFound:    p.FolderFound{},
 }
 
 // types are the messages that are neither, by their names in TypeScript.
@@ -178,6 +207,7 @@ var numbers = map[string]int{
 	"PROTOCOL_VERSION":     p.MaxVersion,
 	"MAX_FILE_CHUNK":       p.MaxFileChunk,
 	"MAX_FRAME_PAYLOAD":    p.MaxFramePayload,
+	"MAX_AGENT_MESSAGE":    p.MaxAgentMessage,
 }
 
 func main() {

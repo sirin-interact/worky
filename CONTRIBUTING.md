@@ -85,8 +85,7 @@ no flag.
 
 The daemon listens on `127.0.0.1:7433`. It keeps its files in `worky/` in
 your user config directory: the token it writes on first run, the lists of
-projects and sessions, the network interfaces to share, and its log,
-`workyd.log`. `-config-dir` points it at
+projects, sessions and devices, and its log, `workyd.log`. `-config-dir` points it at
 another directory, which is handy for trying things without touching your own
 setup. Two daemons must not share one.
 
@@ -107,13 +106,20 @@ discussing it first.
 
 - Never change PTY output. It goes from the PTY to the wire as the same bytes.
   The daemon reads it to track terminal modes, but it does not convert it to a
-  string, rewrite it or emulate a terminal.
+  string, rewrite it or emulate a terminal. There is one exception: in a session
+  with the agent view, and only while it sends a message there or stops a turn,
+  it works out what the terminal shows, to see that the keys go into the agent's
+  input and answer no question. That screen is thrown away afterwards, and the
+  app still gets the same bytes.
 - Record resize events in the same ordered stream as output.
-- Listen on loopback by default, on other interfaces only when the user picked
-  them, and there not on a public address. Never accept a connection without a
-  token. The one exception is the port for lists of teams: it opens on every
-  private address while this daemon keeps a list, takes members by their key
-  only, and serves nothing else.
+- The port of the protocol is on loopback, unless `-addr` says otherwise, and
+  takes nobody without the token. Other machines have a port of their own, on
+  private addresses only and never on a public one. It is encrypted, and it is
+  open only while this daemon keeps a team's list, lets a device in or has a link
+  that is still good. Whoever comes in there is known by the key they prove to
+  have: a member gets to the list of their team and to nothing else, and a device
+  gets the protocol. The one is never taken for the other. A device can neither
+  let in others nor go on through this machine to a third one.
 - Every goroutine has an owner that stops it. Pass a `context.Context` and
   respect cancellation.
 - Prefer the standard library. A new dependency needs a sentence in the pull

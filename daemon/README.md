@@ -1,7 +1,8 @@
 # workyd
 
 The daemon of [Worky](https://github.com/sirin-interact/worky). One runs on
-each machine and owns the terminal sessions there. The app connects to it.
+each machine and owns the terminal sessions there. The app connects to the one on
+its own machine, and that one to the others.
 
 On the machine where the app runs, the app takes care of the daemon. This page
 is for other machines, and for looking under the hood.
@@ -17,26 +18,48 @@ curl -fsSL https://github.com/sirin-interact/worky/releases/latest/download/inst
 This puts `workyd` and `workyctl` in `~/.local/bin` after checking the archive. On Windows,
 get the zip file from the
 [releases](https://github.com/sirin-interact/worky/releases) and run
-`workyd.exe -share tailscale` yourself: the service below is for Linux and
-macOS. git has to be installed for projects and worktrees.
+`workyd.exe` yourself: the service below is for Linux and macOS. git has to be installed for projects and worktrees.
 
 ## Run it on another machine
 
-Worky has no relay. Machines reach each other over a private network, such as
-[Tailscale](https://tailscale.com).
+Worky has no relay. Machines reach each other over a network they are both in: the
+one at home or at work, or a VPN such as [Tailscale](https://tailscale.com).
 
 ```sh
-workyd service install -share tailscale   # starts now, and when you log in
-loginctl enable-linger                    # Linux: also without a login
-workyd status                             # shows the address
-workyd token                              # shows the token
+workyd service install    # starts now, and when you log in
+loginctl enable-linger    # Linux: also without a login
+workyd link               # prints a link and a QR code, and waits for the device
 ```
 
-Add the machine in the app with that address and token. What comes after
+Paste the link in the app, under *Settings → Devices → Add device*. It lets one
+device in, once, within ten minutes. `workyd link` says when that has happened,
+and Ctrl+C ends the link. Making another one ends the one before. What comes after
 `service install` are flags of the daemon. `workyd help` lists them.
 
-The connection is not encrypted by itself. Tailscale encrypts it. Do not share
-an ordinary network with `-share` unless you trust everyone on it.
+A device that was let in can do anything here that you can, until you remove it:
+
+```sh
+workyd devices                  # who may come in
+workyd devices remove laptop    # by its name or ID; cuts it off at once
+```
+
+The connection is encrypted by Worky itself, between the two daemons. Each knows
+the other by its key, so a link leads to that machine and to no other. It goes to
+the port that teams use as well, 7434 when that is free, and is open only while
+someone may come in. A firewall has to let it through. `-team-share tailscale`
+limits it to an interface, for devices and teams, and `-team-share none` closes
+it. When a machine has got another address, the other one finds it again as long
+as one of the addresses it knew still works. Otherwise a new link says where it
+is.
+
+### From a version with addresses and tokens
+
+Earlier versions connected to an address with a token, without encryption. The
+daemon does not listen for that any more. `-share` is still accepted, for services
+that were installed with it, and does nothing. Connect each machine once with a
+link. In the app, the devices from before are still listed and have a button for
+it. `-addr` still puts the port for the app on another address, without
+encryption: only do that where nobody else can read it.
 
 ## Run tasks
 
@@ -179,14 +202,11 @@ for the fields, retry rules and examples.
 A team's list is kept by the daemon of whoever makes it. The others' daemons
 connect to that one, over any network in which they reach it: an office's, a
 home's or a VPN such as Tailscale. The connection is encrypted by Worky itself,
-and on a port of its own, 7434 when that is free. A firewall has to let it
-through. Members can do nothing but change the list.
-
-`-team-share tailscale` limits it to an interface. `-team-share none` closes it.
+and goes to the port for [other machines](#run-it-on-another-machine). Members can
+do nothing but change the list. Being one lets no device in.
 
 - **What it takes.** A list is at most 768 KiB, and some 3 MiB on disk with its
-  journal and a copy from before. Nothing is queued for slow members. Without a
-  team no port is open.
+  journal and a copy from before. Nothing is queued for slow members.
 - **When the machine goes down.** Every change is on disk before it is
   confirmed. Members keep their copy and go on when it is back, and get only
   what changed meanwhile. The daemon has to run for that. With the app closed it
@@ -207,14 +227,20 @@ listed and can be run again. Managed sessions belong to their run.
 
 ## Lock everyone out
 
-When the token has reached the wrong hands, have the daemon make another one.
-`workyd stop` needs the old one, so it comes first:
+`workyd devices remove` locks out one device. When you do not know who has been
+in, have the daemon make another token and another key, and let nobody in.
+`workyd stop` needs the old token, so it comes first:
 
 ```sh
 workyd stop
-rm ~/.config/worky/token      # see Files for the place on your system
+cd ~/.config/worky            # see Files for the place on your system
+rm token devices.json teams/identity.json
 workyd service restart
 ```
+
+Without `teams/identity.json` the daemon is a stranger to the teams it was in and
+to the machines it connected to. Each of them needs a new link then. Leave the
+file when only the token has got into the wrong hands.
 
 ## Files
 
@@ -230,8 +256,8 @@ They are in `worky` in the user's config directory: `~/.config` on Linux,
 | `accounts/` | A directory for each account, where its agent keeps the login |
 | `sessions.json` | Ordinary sessions with their commands, variables and titles |
 | `orchestration/runs.db` | Plans, decisions, verification results, event history and command receipts |
+| `devices.json` | The devices that may come in, and those this one connects to |
 | `teams/` | A directory for each team with its list, and in `identity.json` this daemon's key |
-| `network.json` | The network interfaces picked in the app |
 | `workyd.log` | The log. The part before is in `workyd.log.1` |
 | `workyd.json`, `workyd.lock` | Say that a daemon runs, and where |
 
@@ -240,8 +266,9 @@ They are in `worky` in the user's config directory: `~/.config` on Linux,
 - **An agent is not found.** The daemon uses the `PATH` your login shell sets
   up. Check with `$SHELL -ilc 'command -v claude'`. If that finds it, look into
   the log for a line about reading the environment.
-- **The app cannot connect.** `workyd status` shows the addresses. The
-  machine's firewall has to let the port through on that interface.
+- **A device does not respond.** Its machine has to be on, with workyd running,
+  and in a network with this one. Its firewall has to let port 7434 through. The
+  log there has a line for each device that was not let in.
 - **The state of an agent is a guess.** The daemon only sees whether it prints.
   With [hooks](https://github.com/sirin-interact/worky/blob/master/packages/protocol/README.md#reports),
   an agent can say what it is doing.

@@ -5,14 +5,10 @@ import (
 	"errors"
 	"net"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
 const waitLimit = 15 * time.Second
@@ -65,15 +61,12 @@ func freePort(t *testing.T) uint16 {
 }
 
 // start returns a running Sharer for a daemon that listens elsewhere.
-func start(t *testing.T, n *network, file string, port uint16) *Sharer {
+func start(t *testing.T, n *network, port uint16, pick ...string) *Sharer {
 	t.Helper()
 	old := checkEvery
 	checkEvery = 20 * time.Millisecond
 	t.Cleanup(func() { checkEvery = old })
-	s, err := New(Options{File: file, Addr: netip.AddrPortFrom(netip.MustParseAddr("127.0.0.9"), port)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := New(Options{Pick: pick, Addr: netip.AddrPortFrom(netip.MustParseAddr("127.0.0.9"), port)})
 	s.list = n.list
 	s.Start(echo)
 	t.Cleanup(s.Close)
@@ -104,27 +97,15 @@ func reachable(port uint16) bool {
 	return true
 }
 
-func set(t *testing.T, s *Sharer, ids ...string) protocol.NetworkInterface {
-	t.Helper()
-	res, perr := s.Set(ids)
-	if perr != nil {
-		t.Fatal(perr)
-	}
-	if len(res.Interfaces) != 1 || res.Port != int(s.Addr.Port()) {
-		t.Fatalf("status: %+v", res)
-	}
-	return res.Interfaces[0]
-}
-
 func TestShare(t *testing.T) {
-	n, file, port := &network{}, filepath.Join(t.TempDir(), "network.json"), freePort(t)
+	n, port := &network{}, freePort(t)
 	n.up.Store(true)
-	s := start(t, n, file, port)
-	if reachable(port) {
-		t.Fatal("the daemon is shared before anyone asked for it")
+	if start(t, n, port, "eth7"); reachable(port) {
+		t.Fatal("an interface nobody picked is shared")
 	}
-	got := set(t, s, Tailscale)
-	if got.ID != Tailscale || got.Name != "utun4" || !got.Tailscale || !got.Shared || got.Error != "" || !slices.Equal(got.Addresses, []string{"127.0.0.1"}) {
+	s := start(t, n, port, Tailscale)
+	got := s.Shared()
+	if len(got) != 1 || got[0].Name != "utun4" || !got[0].Tailscale || !got[0].VPN || !slices.Equal(got[0].Addrs, []netip.Addr{loopback}) {
 		t.Errorf("the shared interface: %+v", got)
 	}
 
@@ -142,17 +123,16 @@ func TestShare(t *testing.T) {
 		t.Errorf("over the shared interface: %q, %v", line, err)
 	}
 
-	// Taking it back also ends what came in that way.
-	if got := set(t, s); got.Shared {
-		t.Errorf("still shared: %+v", got)
+	// Trouble with the system's list changes nothing.
+	n.broken.Store(true)
+	time.Sleep(100 * time.Millisecond)
+	if !reachable(port) || len(s.Shared()) != 1 {
+		t.Error("the interface was let go without a reason")
 	}
-	// It has a moment left, for the answer to whoever took it back.
-	if _, err := c.Write([]byte("bye\n")); err != nil {
-		t.Fatal(err)
-	}
-	if line, err := answer.ReadString('\n'); err != nil || line != "bye\n" {
-		t.Errorf("right after the end of the sharing: %q, %v", line, err)
-	}
+	n.broken.Store(false)
+
+	// The end of the sharing is also the end of what came in that way.
+	s.Close()
 	var timeout net.Error
 	if _, err := answer.ReadString('\n'); err == nil || (errors.As(err, &timeout) && timeout.Timeout()) {
 		t.Errorf("a connection outlived the sharing: %v", err)
@@ -160,49 +140,18 @@ func TestShare(t *testing.T) {
 	if reachable(port) {
 		t.Error("the daemon can still be reached")
 	}
+}
 
-	// The choice is there after a restart, and the interface may not be yet.
-	set(t, s, Tailscale)
-	s.Close()
-	eventually(t, "the port to be free", func() bool { return !reachable(port) })
-	n.up.Store(false)
-	s = start(t, n, file, port)
-	res, perr := s.Status()
-	if perr != nil || len(res.Interfaces) != 1 || !res.Interfaces[0].Shared || len(res.Interfaces[0].Addresses) != 0 {
-		t.Errorf("a picked interface that is down: %+v, %v", res, perr)
+func TestInterfaceComesAndGoes(t *testing.T) {
+	n, port := &network{}, freePort(t)
+	s := start(t, n, port, Tailscale)
+	if got := s.Shared(); len(got) != 0 {
+		t.Errorf("an interface that is not there: %+v", got)
 	}
 	n.up.Store(true)
 	eventually(t, "the interface that came up to be shared", func() bool { return reachable(port) })
 	n.up.Store(false)
 	eventually(t, "the interface that went down to be let go", func() bool { return !reachable(port) })
-}
-
-// Trouble with the system's list must not keep the daemon shared.
-func TestSharingEndsWithoutAList(t *testing.T) {
-	n, port := &network{}, freePort(t)
-	n.up.Store(true)
-	s := start(t, n, "", port)
-	set(t, s, Tailscale)
-	n.broken.Store(true)
-	s.mu.Lock()
-	s.ids = nil // as Set leaves it when the list fails right after
-	s.mu.Unlock()
-	eventually(t, "the sharing to end", func() bool { return !reachable(port) })
-}
-
-func TestFixed(t *testing.T) {
-	n := &network{}
-	n.up.Store(true)
-	for _, addr := range []string{"0.0.0.0:7433", "127.0.0.1:7433"} {
-		s, err := New(Options{Addr: netip.MustParseAddrPort(addr)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.list = n.list
-		if res, perr := s.Status(); perr != nil || !res.Interfaces[0].Shared || !res.Interfaces[0].Fixed {
-			t.Errorf("a daemon started on %s: %+v, %v", addr, res, perr)
-		}
-	}
 }
 
 func TestPortInUse(t *testing.T) {
@@ -213,59 +162,20 @@ func TestPortInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer taken.Close()
-	s := start(t, n, "", netip.MustParseAddrPort(taken.Addr().String()).Port())
-	if got := set(t, s, Tailscale); !got.Shared || got.Error == "" {
+	s := start(t, n, netip.MustParseAddrPort(taken.Addr().String()).Port(), Tailscale)
+	if got := s.Shared(); len(got) != 0 {
 		t.Errorf("a port that is taken: %+v", got)
 	}
 	taken.Close()
-	eventually(t, "the port to be shared once it is free", func() bool {
-		res, perr := s.Status()
-		return perr == nil && res.Interfaces[0].Error == ""
-	})
-}
-
-func TestSetErrors(t *testing.T) {
-	n := &network{}
-	n.up.Store(true)
-	s := start(t, n, "", freePort(t))
-	if _, perr := s.Set([]string{"eth7"}); perr == nil || perr.Code != protocol.ErrNotFound {
-		t.Errorf("an unknown interface: %v", perr)
-	}
-
-	// Settings that make no sense share nothing.
-	file := filepath.Join(t.TempDir(), "network.json")
-	if err := os.WriteFile(file, []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if res, perr := start(t, n, file, freePort(t)).Status(); perr != nil || len(res.Interfaces) != 1 || res.Interfaces[0].Shared {
-		t.Errorf("with a broken file: %+v, %v", res, perr)
-	}
-
-	everywhere, err := New(Options{Addr: netip.MustParseAddrPort("0.0.0.0:7433")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, perr := everywhere.Set(nil); perr == nil || perr.Code != protocol.ErrInvalidRequest {
-		t.Errorf("a daemon that listens everywhere: %v", perr)
-	}
+	eventually(t, "the port to be shared once it is free", func() bool { return len(s.Shared()) == 1 })
 }
 
 // On a command line an interface may go by its own name.
 func TestPickByName(t *testing.T) {
 	n, port := &network{}, freePort(t)
 	n.up.Store(true)
-	s, err := New(Options{Pick: []string{"UTUN4"}, Addr: netip.AddrPortFrom(netip.MustParseAddr("127.0.0.9"), port)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.list = n.list
-	s.Start(echo)
-	t.Cleanup(s.Close)
-	if !reachable(port) {
+	if start(t, n, port, "UTUN4"); !reachable(port) {
 		t.Error("the interface is not shared")
-	}
-	if res, perr := s.Status(); perr != nil || len(res.Interfaces) != 1 || !res.Interfaces[0].Shared {
-		t.Errorf("status: %+v, %v", res, perr)
 	}
 }
 

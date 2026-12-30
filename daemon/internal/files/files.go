@@ -76,42 +76,54 @@ func kind(path string, mode fs.FileMode) (typ protocol.FileType, link bool) {
 }
 
 // checkout tells whether a directory holds a Git checkout, and the branch it
-// is on. It reads what Git keeps there instead of asking Git, because a
-// listing can have thousands of directories.
+// is on.
 func checkout(dir string) (repo bool, branch string) {
-	git := filepath.Join(dir, ".git")
+	// Windows signs in to a server that a path names. A file that came with a
+	// download must not choose one, just by being listed.
+	_, branch, repo = Checkout(dir, func(git string) bool {
+		vol := filepath.VolumeName(git)
+		return !strings.HasPrefix(filepath.ToSlash(vol), "//") || strings.EqualFold(vol, filepath.VolumeName(dir))
+	})
+	return repo, branch
+}
+
+// Checkout reads what Git keeps in a directory instead of asking Git, because
+// there can be thousands of them. git is where the rest of it is. A file in the
+// directory can say that this is elsewhere, and follow decides whether to look
+// there. Without that the branch is not known.
+func Checkout(dir string, follow func(git string) bool) (git, branch string, repo bool) {
+	git = filepath.Join(dir, ".git")
 	info, err := os.Lstat(git)
 	switch {
 	case err != nil:
-		return false, ""
+		return "", "", false
 	case info.Mode().IsRegular():
 		// A linked worktree or a submodule keeps its Git directory elsewhere.
 		rest, ok := strings.CutPrefix(note(git), "gitdir:")
 		if !ok {
-			return false, ""
+			return "", "", false
 		}
 		if git = strings.TrimSpace(rest); !filepath.IsAbs(git) {
 			git = filepath.Join(dir, git)
 		}
-		// Windows signs in to a server that a path names. A file that came
-		// with a download must not choose one, just by being listed.
-		if vol := filepath.VolumeName(git); strings.HasPrefix(filepath.ToSlash(vol), "//") && !strings.EqualFold(vol, filepath.VolumeName(dir)) {
-			return true, ""
+		git = filepath.Clean(git)
+		if !follow(git) {
+			return git, "", true
 		}
 	case !info.IsDir():
-		return false, ""
+		return "", "", false
 	}
 	head := note(filepath.Join(git, "HEAD"))
 	if head == "" {
-		return false, ""
+		return "", "", false
 	}
-	branch, _ = strings.CutPrefix(head, "ref: refs/heads/")
+	branch, ok := strings.CutPrefix(head, "ref: refs/heads/")
 	// With reftable the file only stands in for a HEAD, and names a branch
 	// that cannot be. Which one is checked out is not in a file to read.
-	if branch == head || branch == ".invalid" {
-		return true, ""
+	if !ok || branch == ".invalid" {
+		return git, "", true
 	}
-	return true, branch
+	return git, branch, true
 }
 
 // note reads a short text file, or nothing if it is not one. Git's own are a

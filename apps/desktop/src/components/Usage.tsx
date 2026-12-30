@@ -14,7 +14,7 @@ import { HINT, providers, readings, refreshUsage } from "../lib/usageFeed.ts";
 import { ago, classes } from "../lib/util.ts";
 import { AgentMark, Icon } from "./Icons.tsx";
 
-const COLOR = { claude: "var(--coral)", codex: "var(--muted)", gemini: "var(--sky)" };
+const COLOR = { claude: "var(--coral)", codex: "var(--muted)", agy: "var(--sky)", gemini: "var(--sky)" };
 const nameOf = (id: Provider) => LAUNCHERS.find((l) => l.id === id)!.label;
 
 /** Where the panel stands while it is open: over the line that opened it. */
@@ -100,7 +100,7 @@ function Panel({ host }: { host: Host }) {
 export function Usage({ host }: { host?: Host }) {
   // Which agents are there decides whom to ask, so that comes first.
   const ready = !!host?.ready && !!host.home && (!!host.info || !supports(host, "host.info"));
-  const codex = ready && detected(host, "codex");
+  const asked = ready && ["codex", "agy"].filter((id) => detected(host, id)).join();
   useEffect(() => {
     if (!ready || !host) return;
     const update = () => { if (!document.hidden) void refreshUsage(host); };
@@ -110,7 +110,7 @@ export function Usage({ host }: { host?: Host }) {
     const quiet = onQuiet((id, session) => { if (id === host.config.id && agentOf(session).id === "claude") update(); });
     update();
     return () => { quiet(); clearInterval(timer); document.removeEventListener("visibilitychange", update); };
-  }, [host?.config.id, host?.clientId, ready, codex]);
+  }, [host?.config.id, host?.clientId, ready, asked]);
   // Another device's numbers are another panel.
   useEffect(() => () => { panel.value = null; }, [host?.config.id]);
   if (!ready) return null;

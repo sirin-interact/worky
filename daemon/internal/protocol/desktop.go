@@ -12,6 +12,7 @@ const (
 	MethodGitRemoteAdd   = "git.remoteAdd"
 	MethodGitSync        = "git.sync"
 	MethodUsageCodex     = "usage.codex"
+	MethodUsageAgy       = "usage.agy"
 )
 
 type FsSaveParams struct {
@@ -27,7 +28,7 @@ type FsSaveParams struct {
 var DesktopMethods = []string{
 	MethodFsSave,
 	MethodHostInfo, MethodProjectInspect, MethodProjectInit, MethodProjectClone,
-	MethodGitRemote, MethodGitRemoteAdd, MethodGitSync, MethodUsageCodex,
+	MethodGitRemote, MethodGitRemoteAdd, MethodGitSync, MethodUsageCodex, MethodUsageAgy,
 }
 
 // AgentModel is a model one of the host's agents says it can use.

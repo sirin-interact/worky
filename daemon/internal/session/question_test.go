@@ -68,12 +68,12 @@ func TestDirectQuestionLifetime(t *testing.T) {
 }
 
 func TestTaskPickerFlags(t *testing.T) {
-	for _, argv := range [][]string{{"codex", "-m", "one", "-c", "model_reasoning_effort=high", "-c", "service_tier=fast"}, {"claude", "--effort", "ultracode", "--settings", `{"fastMode":true}`}, {"gemini", "--model", "flash"}} {
+	for _, argv := range [][]string{{"codex", "-m", "one", "-c", "model_reasoning_effort=high", "-c", "service_tier=fast"}, {"claude", "--effort", "ultracode", "--settings", `{"fastMode":true}`}, {"gemini", "--model", "flash"}, {"agy", "--model", "gemini-helium", "--effort", "xhigh"}} {
 		if !taskOptions(argv) {
 			t.Fatal(argv)
 		}
 	}
-	for _, argv := range [][]string{{}, {"pwsh"}, {"codex", "-m", "one", "-m", "two"}, {"codex", "-c", "model_reasoning_effort=high", "-c", "model_reasoning_effort=low"}, {"codex", "-m"}, {"codex", "-m", "--flag"}, {"codex", "-c", "other=true"}, {"claude", "--settings", "{}"}, {"gemini", "--model", "a\nb"}, {"claude", "-p", "prompt"}} {
+	for _, argv := range [][]string{{}, {"pwsh"}, {"codex", "-m", "one", "-m", "two"}, {"codex", "-c", "model_reasoning_effort=high", "-c", "model_reasoning_effort=low"}, {"codex", "-m"}, {"codex", "-m", "--flag"}, {"codex", "-c", "other=true"}, {"claude", "--settings", "{}"}, {"gemini", "--model", "a\nb"}, {"claude", "-p", "prompt"}, {"agy", "--effort", "ultra"}, {"agy", "--dangerously-skip-permissions", "true"}, {"agy", "--mode", "auto"}} {
 		if taskOptions(argv) {
 			t.Fatal(argv)
 		}

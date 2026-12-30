@@ -1,0 +1,76 @@
+// What the agent view says with numbers, and in words of its own.
+
+import type { AgentMode } from "@worky/protocol";
+
+import { t } from "./i18n.ts";
+
+/** How long something took. Under a second its tenths count, and after ten minutes only the minutes. */
+export function span(ms: number): string {
+  if (!(ms >= 0)) return "";
+  if (ms < 950) return t(`${(Math.max(ms, 100) / 1000).toFixed(1)}s`, `${(Math.max(ms, 100) / 1000).toFixed(1)}초`);
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return t(`${seconds}s`, `${seconds}초`);
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) {
+    const rest = minutes < 10 ? seconds % 60 : 0;
+    return t(`${minutes}m${rest ? ` ${rest}s` : ""}`, `${minutes}분${rest ? ` ${rest}초` : ""}`);
+  }
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return t(`${hours}h${rest ? ` ${rest}m` : ""}`, `${hours}시간${rest ? ` ${rest}분` : ""}`);
+}
+
+/** A number of tokens: 310, 3.1k, 21k, 1.2M. */
+export function tokens(n: number): string {
+  if (n < 1000) return String(n);
+  const [size, unit] = n < 999_500 ? [n / 1000, "k"] : [n / 1_000_000, "M"];
+  const short = size < 9.95 ? size.toFixed(1).replace(/\.0$/, "") : String(Math.round(size));
+  return short + unit;
+}
+
+export function clockTime(iso: string): string {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? "" : [at.getHours(), at.getMinutes(), at.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+/** The mode as it stands under the input. */
+export function modeWords(mode: AgentMode): string {
+  switch (mode) {
+    case "ask": return t("⏵ Asks first", "⏵ 매번 확인");
+    case "edits": return t("⏵⏵ Accepts edits", "⏵⏵ 수정 자동 허용");
+    case "sandbox": return t("⏵⏵ Free in its folder", "⏵⏵ 폴더 안에서 자동");
+    case "plan": return t("⏸ Plans only", "⏸ 계획만");
+    case "auto": return t("⏵⏵ Auto mode", "⏵⏵ 자동");
+    case "deny": return t("⏵ Only what is allowed", "⏵ 허용된 것만");
+    case "all": return t("⏵⏵ Everything allowed", "⏵⏵ 모두 허용");
+    default: return "";
+  }
+}
+
+// The commands of Claude Code say what they do in English. A command of the
+// user's own keeps its own words, also when it has the same name.
+const COMMANDS: Record<string, string> = {
+  "Start a new conversation with empty context": "대화를 비우고 새로 시작",
+  "Summarize the conversation to free up context": "지금까지의 대화를 줄여서 이어 가기",
+  "Show what uses the context": "컨텍스트를 무엇이 쓰고 있는지 보기",
+  "Review the current diff for bugs": "바뀐 내용에서 버그 찾기",
+  "Create a CLAUDE.md for the project": "프로젝트의 CLAUDE.md 만들기",
+  "Review the pending changes for security": "바뀐 내용을 보안 관점에서 검토",
+  "Clean up the changed code": "바뀐 코드 정리",
+  "Show how to manage subagents": "하위 에이전트 관리",
+  "Change settings": "설정 바꾸기",
+  "Show what the session has used": "이 세션에서 쓴 양 보기",
+  "Set the effort level": "추론 강도 바꾸기",
+  "Show the hooks": "훅 보기",
+  "Manage MCP servers": "MCP 서버 관리",
+  "Edit memory files": "메모리 파일 편집",
+  "Switch the model": "모델 바꾸기",
+  "Manage what is allowed without asking": "묻지 않고 허용할 것 관리",
+  "Manage plugins": "플러그인 관리",
+  "Go on with another conversation": "다른 대화 이어 가기",
+  "Go back to an earlier point": "이전 시점으로 되돌리기",
+  "Show version, model and account": "버전, 모델, 계정 보기",
+  "Show subagents and commands in the background": "하위 에이전트와 백그라운드 명령 보기",
+  "Show the usage limits": "사용 한도 보기",
+};
+export const commandWords = (text: string): string => t(text, COMMANDS[text] ?? text);

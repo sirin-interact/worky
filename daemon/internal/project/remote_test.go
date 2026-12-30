@@ -37,7 +37,7 @@ func TestSyncRoundTrip(t *testing.T) {
 		t.Fatal("overwrote remote")
 	}
 	state, publish := syncPlan(t, repo, "push")
-	if state.Known || len(state.Outgoing) != 1 || state.PushURL == "" || state.Remote != "origin" {
+	if state.Known || state.Ahead != 1 || len(state.Outgoing) != 1 || state.PushURL == "" || state.Remote != "origin" {
 		t.Fatal(state)
 	}
 	if result, err := Sync(t.Context(), publish); err != nil || result.TrackingFailed {
@@ -50,6 +50,16 @@ func TestSyncRoundTrip(t *testing.T) {
 	if !state.Known || state.Tracking != "origin/main" || state.Ahead != 0 || state.Behind != 0 {
 		t.Fatal(state)
 	}
+	// Of a branch that is not there yet, only what the remote lacks counts.
+	run(t, repo, "switch", "-q", "-c", "feature")
+	if state, _ = syncPlan(t, repo, "push"); state.Known || state.Ahead != 0 || len(state.Outgoing) != 0 {
+		t.Fatal(state)
+	}
+	commit(t, repo, "feature", "only here")
+	if state, _ = syncPlan(t, repo, "push"); state.Ahead != 1 || len(state.Outgoing) != 1 || !strings.Contains(state.Outgoing[0], "only here") {
+		t.Fatal(state)
+	}
+	run(t, repo, "switch", "-q", "main")
 	peer := tempDir(t)
 	run(t, peer, "clone", "--no-local", bare, ".")
 	commit(t, peer, "워크트리.md", "peer changes")

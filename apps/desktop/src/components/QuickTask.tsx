@@ -1,60 +1,77 @@
-import { useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 import { LAUNCHERS } from "../lib/agents.ts";
 import { t } from "../lib/i18n.ts";
-import { startsWith } from "../lib/launch.ts";
-import { agentCommand, optionsFor, overrides, prefs, setPref } from "../lib/preferences.ts";
-import { canRequest } from "../lib/requests.ts";
-import { parallelEdits, startLauncher, type Workspace } from "../lib/store.ts";
+import { describeStart, fresh, shortName, starts, takesRequest } from "../lib/launch.ts";
+import { parallelEdits, type Workspace } from "../lib/store.ts";
+import { Chip } from "./Form.tsx";
 import { AgentMark, Icon } from "./Icons.tsx";
-import { openMenu } from "./Menu.tsx";
+import { launch, StartOptions, useStart } from "./Options.tsx";
+import { openPopover, popover } from "./Popover.tsx";
 
-/** An existing worktree needs neither a new branch nor a separate plan. */
+/** The line of a task in which nothing runs: what to do, and who does it.
+ * Without a word in it, the agent just opens. */
 export function QuickTask({ ws }: { ws: Workspace }) {
   const [prompt, write] = useState("");
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
-  const available = LAUNCHERS.filter(({ id }) => canRequest(ws.host, id,
-    agentCommand(ws.host, id, optionsFor(ws.host, id)), !!overrides(ws.hostId)[id]));
-  const agent = available.find((a) => a.id === prefs.value.launcher) ?? available[0];
-  if (!agent) return null;
-  const parallel = parallelEdits(ws.host, prompt);
-  const disabled = !ws.host.ready || busy;
+  const field = useRef<HTMLTextAreaElement>(null);
+  const { host, key } = ws;
+  const picked = useStart(host, starts.peek()[key]);
+  // What the window of a new task picked for this one.
+  useEffect(() => { if (starts.value[key]) picked.value = starts.value[key]; }, [starts.value[key]]);
+  useEffect(() => {
+    if (fresh.value !== key) return;
+    fresh.value = "";
+    requestAnimationFrame(() => field.current?.focus());
+  }, [fresh.value]);
+  const start = picked.value;
+  const kind = LAUNCHERS.find((l) => l.id === start.agent)!;
+  const text = prompt.trim();
+  const accepts = takesRequest(host, start);
+  // A plan has no account of its own, so one that was picked keeps it in one session.
+  const parallel = accepts && !start.account ? parallelEdits(host, text) : undefined;
+  const disabled = !host.ready || busy;
   const submit = async () => {
-    if (disabled || sending.current || !prompt.trim()) return;
+    if (disabled || sending.current || text && !accepts) return;
     sending.current = true;
     setBusy(true);
     try {
-      if (await startLauncher(ws, agent.id, "main", undefined, prompt.trim())) write("");
+      if (await launch(ws, start, text)) {
+        write("");
+        const { [key]: _, ...rest } = starts.peek();
+        starts.value = rest;
+      }
     } finally {
       sending.current = false;
       setBusy(false);
     }
   };
+  const label = text ? t("Send", "보내기") : t(`Open ${shortName(kind.label)}`, `${shortName(kind.label)} 열기`);
   return (
     <form class="quick-task" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      <textarea aria-label={t("Request", "작업 요청")} value={prompt} rows={3} disabled={disabled}
-        placeholder={t("What should change in this task?", "이 작업에서 무엇을 바꿀까요?")}
-        onInput={(e) => write(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.key !== "Enter" || e.isComposing || e.keyCode === 229 || e.shiftKey) return;
-          e.preventDefault();
-          if (!e.repeat) void submit();
-        }} />
-      {parallel && <ParallelHint count={parallel.length} />}
-      <div>
-        <button type="button" class="btn quiet s" aria-haspopup="menu" disabled={disabled} onClick={(e) => openMenu(e.currentTarget,
-          available.map((a) => ({ label: a.label, hint: startsWith(ws.host, a.id), checked: a === agent, onPick: () => setPref("launcher", a.id) })))}>
-          <AgentMark kind={agent.kind} size={15} />{agent.label}<Icon name="chevrons-up-down" size={13} /></button>
-        <span class="cut grow">{startsWith(ws.host, agent.id)}</span>
-        <button type="submit" class="btn main s" disabled={disabled || !prompt.trim()}>{t("Start", "바로 실행")}<Icon name="arrow-right" size={14} /></button>
+      <label class="say"><span aria-hidden="true">&gt;</span>
+        <textarea ref={field} class="mono scroll" aria-label={t("Request", "작업 요청")} value={prompt} rows={1} disabled={disabled} spellcheck={false}
+          onInput={(e) => write(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.isComposing || e.keyCode === 229 || e.shiftKey) return;
+            e.preventDefault();
+            if (!e.repeat) void submit();
+          }} />
+        <button type="submit" class="ib s" aria-label={label} title={label} disabled={disabled || !!text && !accepts}><Icon name="arrow-up" size={16} /></button>
+      </label>
+      <div class="say-foot">
+        <span class="cut grow" role="status">{text && !accepts ? <span class="warned">{t("This one can't be started with a request", "요청을 보낼 수 없는 에이전트입니다")}</span>
+          : parallel && <ParallelHint count={parallel.length} />}</span>
+        <Chip label={t("Agent", "에이전트")} text={describeStart(host, start)} icon={<AgentMark kind={kind.kind} size={14} />} disabled={disabled} open={popover.value?.kind === "line"}
+          onClick={(e) => openPopover(e.currentTarget, t("Agent", "에이전트"), () => <StartOptions host={host} projectId={ws.projectId} start={picked} />, { above: true, kind: "line" })} />
       </div>
     </form>
   );
 }
 
-export function ParallelHint({ count }: { count: number }) {
-  return <small title={t("Each is committed and checked on its own branch. With uncommitted changes they stay in one session.",
+function ParallelHint({ count }: { count: number }) {
+  return <span title={t("Each is committed and checked on its own branch. With uncommitted changes they stay in one session.",
     "각각 별도 브랜치에서 커밋하고 검증합니다. 커밋하지 않은 변경이 있으면 한 세션에서 진행합니다.")}>
-    {t(`${count} edits on separate branches`, `작업 ${count}개를 별도 브랜치에서 진행`)}</small>;
+    {t(`${count} edits on separate branches`, `작업 ${count}개를 별도 브랜치에서 진행`)}</span>;
 }
