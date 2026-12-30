@@ -35,7 +35,12 @@ jobs:
           go-version: "1.26.x" # not go.mod, which names the oldest that will do
           check-latest: true
           cache-dependency-path: daemon/go.mod
-      - run: go test -run '^$' -fuzz . -fuzztime 90s ./internal/${{ matrix.package }}
+      # Go fuzzes one target at a time, and refuses a pattern that fits several.
+      - run: |
+          targets=$(go test -list '^Fuzz' ./internal/${{ matrix.package }} | grep '^Fuzz')
+          for target in $targets; do
+            go test -run '^$' -fuzz "^$target\$" -fuzztime 90s ./internal/${{ matrix.package }}
+          done
       # Put it in testdata/fuzz with the fix, and it is tested from then on.
       - name: The input that failed
         if: failure()
