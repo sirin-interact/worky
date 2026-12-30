@@ -233,11 +233,22 @@ func (c *client) queue() (out []string) {
 	return out
 }
 
+// writes waits until a text that is being written has come to some words.
+func (c *client) writes(words string) {
+	c.t.Helper()
+	until(c.t, "it writes "+words, func() bool {
+		_, ok := c.find(func(s protocol.AgentStep) bool {
+			return s.Kind == protocol.StepText && s.State == protocol.AgentRunning && s.Text != nil && strings.Contains(s.Text.Text, words)
+		})
+		return ok && c.now().Now != nil && c.now().Now.Doing == protocol.DoingWrite
+	})
+}
+
 func TestInterrupt(t *testing.T) {
 	d := start(t)
 	c := d.open(d.launch(nil))
 	c.send("slow", false)
-	until(t, "it writes", func() bool { return c.now().Now != nil && c.now().Now.Doing == protocol.DoingWrite })
+	c.writes("something slow.")
 	turn := c.now().Now.Turn
 	if perr := c.a.Interrupt(context.Background(), turn); perr != nil {
 		t.Fatal(perr)
@@ -252,7 +263,7 @@ func TestInterrupt(t *testing.T) {
 	}
 	// So does what is said when a message is read at once, and it stays there.
 	c.send("slow 200", false)
-	until(t, "it writes", func() bool { return c.now().Now != nil && c.now().Now.Doing == protocol.DoingWrite })
+	c.writes("something slow.")
 	c.send("now this", true)
 	c.says("You said:\nnow this")
 	c.idle()
