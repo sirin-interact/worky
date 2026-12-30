@@ -267,7 +267,9 @@ class Tour:
             if page.evaluate("document.activeElement.closest('[aria-label=Effort]') !== null"):
                 break
             self.press("ArrowDown")
-        self.press("ArrowRight", "ArrowRight", "Enter")
+        # It starts at the one that Opus uses by itself.
+        expect(options.get_by_role("radio", name="medium", exact=True)).to_be_checked()
+        self.press("ArrowRight", "Enter")
         expect(options.get_by_role("radio", name="high", exact=True)).to_be_checked()
         self.look("win-task-open")
         self.check_tab()

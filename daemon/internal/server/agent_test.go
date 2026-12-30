@@ -124,10 +124,15 @@ func TestAgentView(t *testing.T) {
 func TestHookEndpoint(t *testing.T) {
 	workDir := t.TempDir()
 	opts := testOptions(t, termlog.Options{})
+	// The hub makes them on its own time.
+	var mu sync.Mutex
 	birds := make(map[string]*parrot)
 	opts.Agents = agentview.New(opts.Sessions, "", func(s *session.Session, a *agentview.Agent) agentview.Source {
-		birds[s.Info().ID] = &parrot{a: a}
-		return birds[s.Info().ID]
+		bird := &parrot{a: a}
+		mu.Lock()
+		defer mu.Unlock()
+		birds[s.Info().ID] = bird
+		return bird
 	})
 	t.Cleanup(opts.Agents.Close)
 	handler := New(opts)
@@ -161,6 +166,8 @@ func TestHookEndpoint(t *testing.T) {
 			t.Errorf("%s: %d, want %d", tc.name, w.Code, tc.status)
 		}
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	if bird := birds[mine.Info().ID]; bird == nil || len(bird.heard) != 1 || bird.heard[0] != "mine" {
 		t.Errorf("my session heard %+v", bird)
 	}
