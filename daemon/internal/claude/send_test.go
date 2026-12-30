@@ -86,6 +86,40 @@ func TestQueue(t *testing.T) {
 	c.again()
 }
 
+// Claude Code tells of the text that it was writing after it has told that it was
+// stopped, which is no new turn.
+func TestStopWriting(t *testing.T) {
+	d := start(t)
+	c := d.open(d.launch(nil))
+	for i := range 3 {
+		c.send("slow 60")
+		turn := c.working()
+		c.wait("it writes", func(_ *protocol.AgentStatus, steps []protocol.AgentStep, _ []protocol.AgentTask) bool {
+			return slices.ContainsFunc(steps, func(s protocol.AgentStep) bool {
+				return s.State == protocol.AgentRunning && s.Text != nil && strings.Contains(s.Text.Text, "line 3 ")
+			})
+		})
+		if perr := c.a.Interrupt(context.Background(), turn); perr != nil {
+			t.Fatal(perr)
+		}
+		c.idle()
+		for range 40 {
+			time.Sleep(20 * time.Millisecond)
+			if _, works := c.a.Working(); works {
+				t.Fatal("it works again")
+			}
+		}
+		_, steps, _ := c.now()
+		if got := brief(steps); len(got) != 3*(i+1) || !strings.HasPrefix(got[len(got)-1], "notice stopped") {
+			t.Fatalf("the view has %q", got)
+		}
+	}
+	c.send("hello")
+	c.says("text done You said:|hello")
+	c.idle()
+	c.again()
+}
+
 func TestSendNow(t *testing.T) {
 	d := start(t)
 	c := d.open(d.launch(nil))

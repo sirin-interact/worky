@@ -70,6 +70,7 @@ type standin struct {
 	n          int
 
 	turnID  string
+	cutOff  object             // the hook of a text that was stopped in the middle
 	cancel  context.CancelFunc // of the turn
 	queue   []string
 	nowRead chan struct{} // closed by send-now
@@ -629,6 +630,7 @@ func (s *standin) hook(ctx context.Context, agent, event string, data object) ob
 	body := object{
 		"session_id": s.id, "transcript_path": s.file(""), "cwd": s.cwd, "hook_event_name": event, "permission_mode": s.mode,
 		"model": "claude-opus-5-6", "effort": object{"level": "high"}, "context_window": object{"context_window_size": 1000000},
+		"prompt_id": s.turnID,
 	}
 	if t := s.tasks[agent]; agent != "" && t != nil {
 		body["agent_id"], body["agent_type"] = agent, t.kind

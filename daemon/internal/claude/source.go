@@ -61,6 +61,8 @@ type Source struct {
 	over  chan struct{} // closed at the end of the turn
 	next  bool          // the turn is expected, and nothing says yet that it has begun
 	due   bool          // it should begin with a message, of which that is not known
+	// stopped is the prompt that the user has stopped Claude at.
+	stopped string
 	// queue has what Claude has and has not read, queues counts them, and
 	// limited is how the turn before an expected one ended.
 	queue   []*waiting

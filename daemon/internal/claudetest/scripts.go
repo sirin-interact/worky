@@ -148,6 +148,8 @@ func (s *standin) play(ctx context.Context, cancel context.CancelFunc, text stri
 	cancel()
 	s.mu.Lock()
 	s.cancel, s.working = nil, ""
+	cutOff := s.cutOff
+	s.cutOff = nil
 	if over {
 		s.record("", object{"type": "user", "message": object{"role": "user", "content": []any{object{"type": "text", "text": "[Request interrupted by user]"}}}})
 	}
@@ -162,7 +164,13 @@ func (s *standin) play(ctx context.Context, cancel context.CancelFunc, text stri
 	s.mu.Unlock()
 	switch {
 	case over: // which is the one hook that Claude Code does not wait for
-		go s.hook(context.Background(), "", "Interrupt", object{"source": "user", "reason": "stop"})
+		id := s.turnID
+		go func() {
+			s.hook(context.Background(), "", "Interrupt", object{"source": "user", "reason": "stop", "prompt_id": id})
+			if cutOff != nil { // it comes with the other, and as well after it
+				s.hook(context.Background(), "", "MessageDisplay", cutOff)
+			}
+		}()
 	case limited:
 		s.hook(context.Background(), "", "StopFailure", object{"error": "rate_limit"})
 	default:
@@ -199,7 +207,11 @@ func (s *standin) speak(ctx context.Context, text string) bool {
 	lines := strings.SplitAfter(text, "\n")
 	for i, line := range lines {
 		if !s.wait(ctx, 120*time.Millisecond) {
-			s.answer("", nil, object{"type": "text", "text": strings.Join(lines[:i], "")})
+			half := line[:len(line)/2]
+			s.answer("", nil, object{"type": "text", "text": strings.Join(lines[:i], "") + half})
+			s.mu.Lock()
+			s.cutOff = object{"turn_id": s.turnID, "prompt_id": s.turnID, "message_id": id, "index": i, "final": true, "delta": half}
+			s.mu.Unlock()
 			return false
 		}
 		s.hook(ctx, "", "MessageDisplay", object{"turn_id": s.turnID, "message_id": id, "index": i, "final": i == len(lines)-1, "delta": line})

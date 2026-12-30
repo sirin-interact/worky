@@ -41,6 +41,7 @@ type event struct {
 	Ms         int64
 	Error      string
 	Prompt     string
+	PromptID   string
 	Message    string
 	Final      bool
 	Delta      string
@@ -63,7 +64,7 @@ type background struct {
 var wanted = map[string]bool{
 	"hook_event_name": true, "session_id": true, "agent_id": true, "agent_type": true, "permission_mode": true, "model": true,
 	"effort": true, "context_window": true, "tool_name": true, "tool_use_id": true, "tool_input": true, "tool_response": true,
-	"duration_ms": true, "error": true, "prompt": true, "message_id": true, "final": true, "delta": true,
+	"duration_ms": true, "error": true, "prompt": true, "prompt_id": true, "message_id": true, "final": true, "delta": true,
 	"notification_type": true, "permission_suggestions": true, "background_tasks": true,
 }
 
@@ -81,7 +82,7 @@ func readEvent(body io.Reader) (e event, err error) {
 	for name, to := range map[string]any{
 		"hook_event_name": &e.Event, "session_id": &e.Session, "agent_id": &e.Agent, "agent_type": &e.Kind,
 		"permission_mode": &e.Mode, "effort": &e.Effort, "context_window": &window, "tool_name": &e.Tool,
-		"tool_use_id": &e.ToolUse, "duration_ms": &e.Ms, "error": &e.Error, "prompt": &e.Prompt, "message_id": &e.Message,
+		"tool_use_id": &e.ToolUse, "duration_ms": &e.Ms, "error": &e.Error, "prompt": &e.Prompt, "prompt_id": &e.PromptID, "message_id": &e.Message,
 		"final": &e.Final, "delta": &e.Delta, "notification_type": &e.Notice, "background_tasks": &e.Background,
 	} {
 		if raw := fields[name]; raw != nil {
@@ -153,6 +154,9 @@ func (c *Source) hear(e event) {
 			})
 		}
 	}
+	if (e.Event == "MessageDisplay" || e.Event == "PreToolUse") && main && e.PromptID != "" && e.PromptID == c.stopped {
+		return // sent before Claude was stopped, and the record has what came of it
+	}
 	switch e.Event {
 	case "StatusLine":
 		if e.Percent != nil {
@@ -204,6 +208,7 @@ func (c *Source) hear(e event) {
 		c.ends(e, e.Event == "StopFailure" && e.Error == "rate_limit")
 	case "Interrupt":
 		if main {
+			c.stopped = e.PromptID
 			c.ends(e, false)
 		}
 	case "SessionEnd":
