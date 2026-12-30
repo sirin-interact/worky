@@ -8,6 +8,7 @@ import { docs } from "../lib/docs.ts";
 import { many, t } from "../lib/i18n.ts";
 import { baseName, dirName, isWithin, join } from "../lib/paths.ts";
 import { clientOf, frontTab, gitErrors, gitStatus, openFile, refreshGit, report, reviewFile, reviews, say, supports, type Workspace } from "../lib/store.ts";
+import { markUnsent } from "../lib/unsent.ts";
 import { classes } from "../lib/util.ts";
 import { FileMark, Icon } from "./Icons.tsx";
 import { openMenu } from "./Menu.tsx";
@@ -66,6 +67,7 @@ export function Changes({ ws }: { ws: Workspace }) {
   const setDraft = (text: string) => {
     if (text) drafts.set(ws.key, text);
     else drafts.delete(ws.key);
+    markUnsent("commit:" + ws.key, !!text.trim());
     setMessage(text);
   };
   const act = async (work: () => Promise<unknown>) => {

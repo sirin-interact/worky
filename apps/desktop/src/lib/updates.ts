@@ -6,8 +6,9 @@ import { signal } from "@preact/signals";
 import { confirmSave, unsavedKeys } from "./docs.ts";
 import { t } from "./i18n.ts";
 import { prefs } from "./preferences.ts";
-import { report, say } from "./store.ts";
+import { ask, report, say } from "./store.ts";
 import { nativeWindow, openLink } from "./ui.ts";
+import { anyUnsent } from "./unsent.ts";
 
 export interface Release {
   version: string;
@@ -45,13 +46,15 @@ export async function askForRelease(): Promise<void> {
 
 /**
  * Gets the release first and restarts at the next press. It takes a while to
- * arrive, and whatever is being written then must not go away with the window.
+ * arrive, and what is being written then must not go away with the window.
  */
 export async function update(): Promise<void> {
   const found = release.peek();
   if (!found || arriving.peek() !== null) return;
   if (!found.installed) return openLink("https://github.com/sirin-interact/worky/releases/latest");
   if (found.ready) {
+    if (anyUnsent() && !await ask(t("Restart without sending what you wrote?", "작성 중인 글을 두고 다시 시작할까요?"), t("Restart", "다시 시작"),
+      t("Messages that were not sent and commit messages are lost.", "보내지 않은 메시지와 커밋 메시지는 사라집니다."), true)) return;
     if (!await confirmSave(unsavedKeys(), true)) return;
     await invoke("install_update").catch(() => report(t("The update couldn't be started. Try again.", "업데이트를 시작하지 못했습니다. 다시 시도하세요.")));
     return;

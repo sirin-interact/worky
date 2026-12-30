@@ -160,6 +160,7 @@ jobs:
           if-no-files-found: error
       # An app that can't update itself can't be sent the repair either.
       - name: Try the update
+        timeout-minutes: 15
         run: node apps/desktop/tests/update.mjs
 
   publish:

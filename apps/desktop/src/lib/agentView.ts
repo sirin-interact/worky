@@ -8,6 +8,7 @@ import { MAX_AGENT_MESSAGE, MAX_FILE_CHUNK, type AgentAnswerParams, type AgentCo
 import { t } from "./i18n.ts";
 import { join } from "./paths.ts";
 import { clientOf, hostOf, hosts, report, select, sessions, showTab, supports, type Host, type Workspace } from "./store.ts";
+import { markUnsent } from "./unsent.ts";
 import { toBase64 } from "./util.ts";
 
 /** The thin list over the input: which one it is, the line that is open in it, and whether that has the whole view. */
@@ -57,7 +58,9 @@ export function setDock(id: string, dock: Dock | undefined): void {
   docks.value = { ...docks.peek(), [id]: dock };
 }
 export function setDraft(id: string, change: Partial<Draft>): void {
-  drafts.value = { ...drafts.peek(), [id]: { ...(drafts.peek()[id] ?? EMPTY), ...change } };
+  const draft = { ...(drafts.peek()[id] ?? EMPTY), ...change };
+  drafts.value = { ...drafts.peek(), [id]: draft };
+  markUnsent("agent:" + id, !!draft.text.trim() || draft.files.length > 0);
 }
 
 /** Has the terminal shown in place of the view, or the view again. */
@@ -86,6 +89,7 @@ effect(() => {
   for (const kept of [inTerminal, unfolded, docks, drafts, outgoing]) {
     const list = kept.peek() as Record<string, unknown>;
     if (Object.keys(list).every((id) => alive.has(id))) continue;
+    if (kept === drafts) for (const id in list) if (!alive.has(id)) markUnsent("agent:" + id, false);
     (kept as { value: Record<string, unknown> }).value = Object.fromEntries(Object.entries(list).filter(([id]) => alive.has(id)));
   }
   for (const id of folds.keys()) if (!alive.has(id)) folds.delete(id);

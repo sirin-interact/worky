@@ -81,7 +81,9 @@ SectionEnd
 !macro FreeDaemon UN END_SESSIONS
   StrCpy $R8 0
   Delete "$TEMP\workyd-old-*.exe"
+  Delete "$INSTDIR\workyd-old-*.exe"
   ${IfThen} ${FileExists} "$TEMP\workyd-old-*.exe" ${|} StrCpy $R8 1 ${|}
+  ${IfThen} ${FileExists} "$INSTDIR\workyd-old-*.exe" ${|} StrCpy $R8 1 ${|}
   ${If} ${FileExists} "$INSTDIR\workyd.exe"
     ClearErrors
     FileOpen $0 "$INSTDIR\workyd.exe" a
@@ -101,12 +103,17 @@ SectionEnd
         Pop $0
         Sleep 200
         Delete "$TEMP\workyd-old-*.exe"
+        Delete "$INSTDIR\workyd-old-*.exe"
       ${EndIf}
       ClearErrors
       Delete "$INSTDIR\workyd.exe"
       ${If} ${Errors}
         System::Call "kernel32::GetTickCount() i .r0"
         Rename "$INSTDIR\workyd.exe" "$TEMP\workyd-old-$0.exe"
+        ; To another drive Windows only copies a program that runs.
+        ${If} ${FileExists} "$INSTDIR\workyd.exe"
+          Rename "$INSTDIR\workyd.exe" "$INSTDIR\workyd-old-$0.exe"
+        ${EndIf}
       ${EndIf}
     ${EndIf}
   ${EndIf}

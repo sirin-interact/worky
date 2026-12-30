@@ -3,7 +3,7 @@
 // the interface.
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, State, ipc::Channel};
+use tauri::{AppHandle, Manager, State, ipc::Channel};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 struct Newer {
@@ -96,12 +96,18 @@ pub async fn download_update(
 
 /// Starts the installer and ends the app, which the installer opens again.
 #[tauri::command]
-pub async fn install_update(found: State<'_, Found>) -> Result<(), String> {
+pub async fn install_update(app: AppHandle, found: State<'_, Found>) -> Result<(), String> {
     match &*found.0.lock().unwrap() {
         Some(Newer {
             update,
             installer: Some(installer),
-        }) => update.install(installer).map_err(|e| e.to_string()),
+        }) => update.install(installer).map_err(|e| {
+            // The windows were hidden already, for an end that does not come.
+            for window in app.webview_windows().values() {
+                let _ = window.show();
+            }
+            e.to_string()
+        }),
         _ => Err("there is no update".into()),
     }
 }
