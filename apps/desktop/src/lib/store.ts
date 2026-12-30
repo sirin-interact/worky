@@ -23,7 +23,8 @@ import { DaemonClient, type ConnectionState } from "./daemon.ts";
 import { devices } from "./devices.ts";
 import { found } from "./folders.ts";
 import { t } from "./i18n.ts";
-import { arrange, neighbor, placeTab, type Pane, type PaneLayout } from "./layout.ts";
+import type { Dragged } from "./drag.ts";
+import { arrange, neighbor, placeTab, splitTab, type Pane, type PaneLayout } from "./layout.ts";
 import { baseName, samePath } from "./paths.ts";
 import { load, save } from "./util.ts";
 import { canIntegrateClaude } from "./usage.ts";
@@ -788,6 +789,21 @@ export function moveTab(ws: Workspace, id: string, to: Pane | "dock", before?: s
   batch(() => {
     setLayout(ws, next);
     if (to !== "dock") showTab(ws, id);
+  });
+}
+
+/** Puts what was dragged on one side, or among the tabs there in front of another. */
+export function dropAt(ws: Workspace, { key, tab, path }: Dragged, to: Pane, before?: string | null): void {
+  if (key !== ws.key || ws.key !== current.peek()?.key) return;
+  batch(() => {
+    if (path) openFile(ws, path);
+    const id = tab ?? activeTab.peek()[ws.key];
+    if (!id || !tabs.peek().some((tab) => tab.id === id)) return;
+    if (before !== undefined) moveTab(ws, id, to, before ?? undefined);
+    else {
+      setLayout(ws, splitTab(tabs.peek(), layouts.peek()[ws.key] ?? {}, id, to));
+      showTab(ws, id);
+    }
   });
 }
 

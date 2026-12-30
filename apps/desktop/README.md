@@ -60,8 +60,9 @@ whatever runs in it.
    works, waits for you or is done. A task is named after what its agent does
    until you rename it. Worktrees that other tools made are folded into one line
    under the tasks. One becomes a task when you open it.
-4. Pick files on the right. Drag tabs to order them. **Split to the right** in
-   the tab bar puts one beside the others. Double-click a divider to reset it.
+4. Pick files on the right. Drag tabs to order them. Drag a tab or a file onto
+   what is open to split it there. **Split to the right** in the tab bar puts one
+   beside the others. Double-click a divider to reset it.
 5. Files that are more than their text have a preview: Markdown, SVG, HTML,
    CSV and TSV, JSON, Jupyter notebooks, pictures, PDF, video, sound and
    fonts. The icons under the file switch between preview, source and both

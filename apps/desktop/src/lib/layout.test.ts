@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { arrange, fitPanels, neighbor, placeTab } from "./layout.ts";
+import { arrange, fitPanels, neighbor, placeTab, splitTab } from "./layout.ts";
 
 const tabs = ["s:agent", "f:lib.ts", "f:readme.md", "s:shell"].map((id) => ({ id }));
 const ids = (group: { id: string }[]) => group.map((item) => item.id);
@@ -30,6 +30,20 @@ test("dropping onto an earlier tab reorders and merging removes the empty group"
   assert.deepEqual(ids(arrange(tabs, merged).main), ["f:readme.md", "s:agent", "f:lib.ts", "s:shell"]);
   assert.deepEqual(merged.right, []);
   assert.equal(placeTab(tabs, merged, "s:agent", "main", "s:agent"), merged);
+});
+
+test("a tab that is dropped on a side gets it for itself", () => {
+  const recent = ["f:lib.ts", "s:agent"];
+  const left = arrange(tabs, splitTab(tabs, { recent, dock: "s:shell" }, "f:readme.md", "main"), "f:readme.md");
+  assert.deepEqual([ids(left.main), ids(left.side), ids(left.docks)], [["f:readme.md"], ["s:agent", "f:lib.ts"], ["s:shell"]]);
+  assert.deepEqual([left.front, left.sideTab], [tabs[2], tabs[1]]);
+  const first = arrange(tabs, splitTab(tabs, { recent }, "s:agent", "main"), "s:agent");
+  assert.deepEqual([ids(first.main), ids(first.side)], [["s:agent"], ["f:lib.ts", "f:readme.md", "s:shell"]]);
+  // With two groups it joins the one it is dropped on.
+  const split = splitTab(tabs, { recent }, "f:readme.md", "side");
+  const joined = arrange(tabs, splitTab(tabs, split, "f:readme.md", "main"), "f:readme.md");
+  assert.deepEqual([ids(joined.main).at(-1), ids(joined.side)], ["f:readme.md", []]);
+  assert.deepEqual(ids(arrange(tabs, splitTab(tabs, split, "s:shell", "side"), "s:shell").side), ["f:readme.md", "s:shell"]);
 });
 
 test("a disappearing session or last main tab cannot leave a blank pane", () => {
