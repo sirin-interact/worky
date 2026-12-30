@@ -5,10 +5,10 @@
 import { useSignal, type Signal } from "@preact/signals";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
-import { shellName } from "../lib/agents.ts";
+import { modelName, shellName } from "../lib/agents.ts";
 import { josa, t } from "../lib/i18n.ts";
 import { commandOf, installed, lastStart, lineOf, offered, rememberStart, shortName, startOf, takesRequest, type Start } from "../lib/launch.ts";
-import { abilities, COMMON_EFFORTS, fit, type Options } from "../lib/options.ts";
+import { abilities, COMMON_EFFORTS, fit, inEffect, type Options } from "../lib/options.ts";
 import { report, startLauncher, type Host, type Workspace } from "../lib/store.ts";
 import { classes } from "../lib/util.ts";
 import { AccountPick } from "./Accounts.tsx";
@@ -47,14 +47,17 @@ export function StartOptions({ host, projectId, start, pick }: { host: Host; pro
   const line = useRef<HTMLInputElement>(null);
   const launchers = offered(host);
   const models = host.info?.models;
-  const able = abilities(agent, models, options.model);
+  // What is not picked is as the agent's own settings have it.
+  const real = inEffect(agent, options, host.info);
+  const own = inEffect(agent, {}, host.info).model;
+  const able = abilities(agent, models, real.model);
   const shells = SHELLS.filter((id) => host.info?.programs[id]);
   // As many as the longest of the lists has, so that nothing moves away from under the pointer.
   const rows = useMemo(() => Math.min(ROWS, Math.max(shells.length + 1, ...launchers.filter((l) => l.id !== "shell" && installed(host, l.id)).map((l) => abilities(l.id, models).models.length + 2))), [host.config.id, models]);
 
   const set = (next: Partial<Start>) => { start.value = { ...start.peek(), written: undefined, ...next }; };
   const change = (next: Options) => {
-    const result = fit(next, abilities(agent, models, next.model));
+    const result = fit(next, abilities(agent, models, next.model ?? own));
     set({ options: result.options });
     setLowered(result.lowered);
   };
@@ -66,13 +69,13 @@ export function StartOptions({ host, projectId, start, pick }: { host: Host; pro
   };
   const settle = () => pick ? pick() : closePopover();
   const ready = commandOf(host, start.value)?.length !== 0;
-  const row = (key: string, name: string, on: boolean, choose: () => void) => <button key={key} type="button" data-line data-first={on || undefined} class={classes("row", on && "on")} tabIndex={on ? 0 : -1}
+  const row = (key: string, name: string, on: boolean, choose: () => void, aside?: string) => <button key={key} type="button" data-line data-first={on || undefined} class={classes("row", on && "on")} tabIndex={on ? 0 : -1}
     role="radio" aria-checked={on} onClick={() => { choose(); setTyping(false); }} onDblClick={() => pick?.()}
-    onKeyDown={(e) => { if (e.key === "Enter" && on && pick) { e.preventDefault(); pick(); } }}><span class="cut grow">{name}</span>{on && <Icon name="check" size={14} color="var(--muted)" />}</button>;
+    onKeyDown={(e) => { if (e.key === "Enter" && on && pick) { e.preventDefault(); pick(); } }}><span class="cut grow">{name}</span>{aside && <span class="aside cut">{aside}</span>}{on && <Icon name="check" size={14} color="var(--muted)" />}</button>;
   const known = !options.model || able.models.some((m) => m.id === options.model);
   const naming = typing || !able.models.length || !known;
   const efforts = able.efforts.length ? able.efforts : COMMON_EFFORTS;
-  const effort = options.ultracode ? "xhigh" : options.effort;
+  const effort = options.ultracode ? "xhigh" : real.effort;
   const fixed = agent === "shell" && !commandOf(host, start.value);
 
   return <div class="start-options" onKeyDown={step}>
@@ -87,7 +90,7 @@ export function StartOptions({ host, projectId, start, pick }: { host: Host; pro
         {row("", t("Default shell", "기본 셸"), !shell, () => set({ shell: undefined }))}
         {shells.map((id) => row(id, shellName(id), shell === id, () => set({ shell: id })))}
       </> : <>
-        {row("", t("Default model", "기본 모델"), !options.model, () => change({ ...options, model: undefined }))}
+        {row("", t("Default model", "기본 모델"), !options.model, () => change({ ...options, model: undefined }), own && modelName(own, able.models))}
         {able.models.map((m) => row(m.id, m.name, m.id === options.model, () => change({ ...options, model: m.id })))}
         {naming ? <label class="row naming" data-line><input class="mono" aria-label={t("Model name", "모델 이름")} placeholder={t("Model name", "모델 이름")} value={known && able.models.length ? "" : options.model ?? ""} spellcheck={false} autoComplete="off"
           ref={(el) => { if (el && typing && !el.dataset.met) { el.dataset.met = "1"; el.focus(); } }}
@@ -99,7 +102,7 @@ export function StartOptions({ host, projectId, start, pick }: { host: Host; pro
     <div class="rule" />
     <div class="set" data-line><div class="pick" role="radiogroup" aria-label="Effort">{efforts.map((name, i) => (
       <button key={name} type="button" role="radio" aria-checked={effort === name} aria-label={name} tabIndex={effort ? effort === name ? 0 : -1 : i ? -1 : 0} disabled={!able.efforts.length}
-        onClick={() => change({ ...options, ultracode: undefined, effort: effort === name && !options.ultracode ? undefined : name })}>{name === "medium" ? "med" : name}</button>
+        onClick={() => change({ ...options, ultracode: undefined, effort: options.effort === name && !options.ultracode ? undefined : name })}>{name === "medium" ? "med" : name}</button>
     ))}</div></div>
     <div class="set" data-line>
       <span class={classes("grow", !able.fast && "off")} title={agent === "claude" && able.fast ? t("Uses credits outside your plan", "요금제와 별도로 크레딧을 씁니다") : undefined}>Fast</span>

@@ -380,6 +380,9 @@ type Worktree struct {
 	Main   bool    `json:"main"`
 	// Title says what is being worked on there, or is "".
 	Title string `json:"title"`
+	// Foreign says that it was made without Worky, and that nobody has worked
+	// in it here.
+	Foreign bool `json:"foreign,omitempty"`
 }
 
 type ProjectListResult struct {
@@ -420,6 +423,11 @@ type WorktreeRenameParams struct {
 	ProjectID string `json:"projectId"`
 	Path      string `json:"path"`
 	Title     string `json:"title"`
+}
+
+type WorktreeKeepParams struct {
+	ProjectID string `json:"projectId"`
+	Path      string `json:"path"`
 }
 
 type WorktreeRemoveParams struct {

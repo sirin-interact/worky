@@ -1,7 +1,7 @@
 import { signal } from "@preact/signals";
 
 import { LAUNCHERS, shellName } from "./agents.ts";
-import { abilities, describeOptions, type Options } from "./options.ts";
+import { describeOptions, inEffect, knownModels, type Options } from "./options.ts";
 import { agentCommand, optionsFor, overrides, prefs, rememberOptions, setPref } from "./preferences.ts";
 import { canRequest } from "./requests.ts";
 import type { Host } from "./store.ts";
@@ -23,9 +23,12 @@ export function offered(host?: Host) {
   return LAUNCHERS.filter((l) => l.id !== "gemini" || host && detected(host, l.id));
 }
 
+/** The options that will hold for an agent, in a few words. */
+const described = (host: Host, id: string, options: Options) => describeOptions(inEffect(id, options, host.info), knownModels(id, host.info?.models));
+
 /** What starting an agent here will use: its last options, or the shell's name. */
 export function startsWith(host: Host, id: string): string {
-  if (id !== "shell") return describeOptions(optionsFor(host, id), abilities(id, host.info?.models).models);
+  if (id !== "shell") return described(host, id, optionsFor(host, id));
   const shell = overrides(host.config.id).shell ?? host.info?.shell ?? "";
   return shellName(shell.split(/[\\/]/).at(-1)!.replace(/\.exe$/i, "").toLowerCase());
 }
@@ -67,12 +70,12 @@ export function lineOf(host: Host, start: Start): string {
   return start.written ?? (command ? joinCommand(command) : startsWith(host, "shell"));
 }
 
-/** What is picked, in a few words. */
+/** What will be started, in a few words. */
 export function describeStart(host: Host, start: Start): string {
   if (start.written !== undefined) return start.written;
   const label = LAUNCHERS.find((l) => l.id === start.agent)!.label;
   if (start.agent === "shell") return start.shell ? shellName(start.shell) : label;
-  return describeOptions(start.options, abilities(start.agent, host.info?.models).models) || shortName(label);
+  return [shortName(label), described(host, start.agent, start.options)].filter(Boolean).join(" · ");
 }
 
 /** Whether it can be started with something to do. */

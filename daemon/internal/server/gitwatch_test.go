@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -251,6 +253,45 @@ func TestTitleOutlivesTheSession(t *testing.T) {
 	c.mustCall(protocol.MethodWorktreeRename, protocol.WorktreeRenameParams{ProjectID: added.Project.ID, Path: repo, Title: "Login"}, nil)
 	if got := c.project(added.Project.ID).Worktrees[0].Title; got != "Login" {
 		t.Errorf("after renaming it the title is %q", got)
+	}
+}
+
+// A worktree that another tool made is one of the user's from the first session
+// in it, or from when a client says so.
+func TestForeignWorktreeIsUsed(t *testing.T) {
+	d := startDaemon(t)
+	c := connect(t, d)
+	repo := newRepo(t, d, "app")
+	for _, name := range []string{"one", "two"} {
+		cmd := exec.Command("git", "worktree", "add", "-b", name, filepath.Join(filepath.Dir(repo), "others", name))
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	var added protocol.ProjectResult
+	c.mustCall(protocol.MethodProjectAdd, protocol.ProjectAddParams{Path: repo}, &added)
+	foreign := func(p protocol.Project) (paths []string) {
+		for _, wt := range p.Worktrees {
+			if wt.Foreign {
+				paths = append(paths, wt.Path)
+			}
+		}
+		return paths
+	}
+	paths := foreign(added.Project)
+	if len(paths) != 2 {
+		t.Fatalf("project = %+v", added.Project)
+	}
+	sess := c.createIn(paths[0])
+	c.waitProject(protocol.EventProjectUpdated, func(p protocol.Project) bool { return slices.Equal(foreign(p), paths[1:]) })
+	c.mustCall(protocol.MethodSessionClose, protocol.SessionIDParams{SessionID: sess.ID}, nil)
+	if got := foreign(c.project(added.Project.ID)); !slices.Equal(got, paths[1:]) {
+		t.Errorf("after the session was closed %q are foreign", got)
+	}
+	c.mustCall(protocol.MethodWorktreeKeep, protocol.WorktreeKeepParams{ProjectID: added.Project.ID, Path: paths[1]}, nil)
+	if got := foreign(c.project(added.Project.ID)); len(got) != 0 {
+		t.Errorf("after both were used %q are foreign", got)
 	}
 }
 

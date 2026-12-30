@@ -44,6 +44,7 @@ var methods = map[string][2]any{
 	p.MethodProjectRemove:         {p.ProjectIDParams{}, none{}},
 	p.MethodWorktreeCreate:        {p.WorktreeCreateParams{}, p.WorktreeResult{}},
 	p.MethodWorktreeRename:        {p.WorktreeRenameParams{}, none{}},
+	p.MethodWorktreeKeep:          {p.WorktreeKeepParams{}, none{}},
 	p.MethodWorktreeRemove:        {p.WorktreeRemoveParams{}, none{}},
 	p.MethodFsRoots:               {none{}, p.FsRootsResult{}},
 	p.MethodFsList:                {p.FsPathParams{}, p.FsListResult{}},

@@ -197,6 +197,8 @@ func (c *conn) background(req protocol.Request) work {
 		return do(req, func(p protocol.WorktreeRenameParams) *protocol.Error {
 			return projects.RenameWorktree(p.ProjectID, p.Path, p.Title)
 		})
+	case protocol.MethodWorktreeKeep:
+		return do(req, func(p protocol.WorktreeKeepParams) *protocol.Error { return projects.KeepWorktree(p.ProjectID, p.Path) })
 	case protocol.MethodWorktreeRemove:
 		return do(req, func(p protocol.WorktreeRemoveParams) *protocol.Error {
 			worktree, perr := projects.FindWorktree(p.ProjectID, p.Path)

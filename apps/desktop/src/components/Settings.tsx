@@ -74,7 +74,7 @@ function ProjectSettings() {
       {rows.map(({ host, project }) => <Row key={host.config.id + project.id} icon={<Icon name="folder-git-2" size={18} color="var(--apricot)" />}
         title={renaming.value === nameOf({ host, project }) ? <ProjectName host={host} project={project} />
           : <button type="button" class="plain" disabled={!host.ready} title={project.path} onClick={() => revealProject(host, project)}>{project.name}</button>}
-        detail={[hosts.value.length > 1 && hostName(host), tilde(project.path, host.home, host.os), many(project.worktrees.length, "task", "tasks", "작업 #개"), projectAccounts(host, project)].filter(Boolean).join(" · ")}>
+        detail={[hosts.value.length > 1 && hostName(host), tilde(project.path, host.home, host.os), many(project.worktrees.filter((tree) => !tree.foreign).length, "task", "tasks", "작업 #개"), projectAccounts(host, project)].filter(Boolean).join(" · ")}>
         <ProjectAccount host={host} project={project} />
         <button type="button" class="ib" title={t("Rename", "이름 바꾸기")} aria-label={t(`Rename ${project.name}`, `${project.name} 이름 바꾸기`)} disabled={!host.ready} {...named(nameOf({ host, project }))} onClick={() => (renaming.value = nameOf({ host, project }))}><Icon name="pencil" size={15} /></button>
         <button type="button" class="ib" title={t("Remove from the list", "목록에서 빼기")} aria-label={t(`Remove ${project.name} from the list`, `${project.name} 목록에서 빼기`)} disabled={!host.ready} onClick={() => void forgetProject(host, project)}><Icon name="x" /></button>

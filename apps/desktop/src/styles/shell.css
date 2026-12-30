@@ -66,6 +66,7 @@
 .device { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--muted); font-size: 12.5px; }
 .task.quiet { display: flex; align-items: center; gap: 11px; height: 34px; padding: 0 10px; color: var(--muted); }
 .task.quiet[aria-current] { color: var(--text); }
+.task.others { color: var(--dim); }
 [data-compact] .task { padding-block: 5px; }
 [data-compact] .task.quiet, [data-compact] .project-head { height: 28px; padding-block: 0; }
 [data-compact] .project { gap: 0; margin-bottom: 6px; }

@@ -2,6 +2,7 @@
 // in it.
 
 import type { Team } from "@worky/protocol";
+import { signal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 
 import { agentOf, modelName, type Status } from "../lib/agents.ts";
@@ -14,7 +15,7 @@ import { knownModels } from "../lib/options.ts";
 import { openSettings, prefs } from "../lib/preferences.ts";
 import { stepName, stepOf } from "../lib/questions.ts";
 import {
-  ask, clientOf, closedProjects, connectionDetail, counts, current, dialog, filter, groups, hosts, modelOf, now, query, titleOf,
+  apart, ask, clientOf, closedProjects, connectionDetail, counts, current, dialog, filter, groups, hosts, modelOf, now, query, titleOf,
   reconnectHost, report, select, startSession, supports,
   type Filter, type Host, type ProjectGroup, type Workspace,
 } from "../lib/store.ts";
@@ -193,13 +194,31 @@ export function ProjectName({ host, project }: Member) {
     save={(name) => clientOf(host.config.id).request("project.rename", { projectId: project.id, name })} />;
 }
 
+/** The projects that show the worktrees set apart from their tasks, by name. */
+const unfolded = signal<Record<string, boolean>>({});
+
+/** The worktrees of a project that nobody works in here, as one line. */
+function Others({ name, items }: { name: string; items: Workspace[] }) {
+  const open = !!unfolded.value[name];
+  return <>
+    <button type="button" class="task quiet others" aria-expanded={open} onClick={() => (unfolded.value = { ...unfolded.peek(), [name]: !open })}>
+      <span class="slot"><Icon name={open ? "chevron-down" : "chevron-right"} size={14} /></span>
+      <span class="cut grow">{many(items.length, "other worktree", "other worktrees", "다른 워크트리 #개")}</span>
+    </button>
+    {open && items.map((ws) => <TaskRow key={ws.key} ws={ws} />)}
+  </>;
+}
+
 function ProjectFolder({ group }: { group: ProjectGroup }) {
   const text = query.value.trim().toLowerCase();
   const filtered = !!text || filter.value !== "all";
   const fits = (ws: Workspace) => passes(ws, filter.value) && (!text || group.name.toLowerCase().includes(text) || matches(ws, text));
   const under = (ws: Workspace) => familyOf(ws).workers.flatMap((worker) => worker.ws ?? []);
   // A worker is found through the task it stands under.
-  const items = group.workspaces.filter((ws) => !workerTasks.value.has(ws.key) && (fits(ws) || under(ws).some(fits)));
+  const found = group.workspaces.filter((ws) => !workerTasks.value.has(ws.key) && (fits(ws) || under(ws).some(fits)));
+  // A search looks through all of them.
+  const others = text ? [] : found.filter(apart);
+  const items = found.filter((ws) => !others.includes(ws));
   if (filtered && !items.length) return null;
   const open = filtered || !closedProjects.value[group.name];
   const create = () => (dialog.value = { kind: "workspace", project: group.name });
@@ -236,6 +255,7 @@ function ProjectFolder({ group }: { group: ProjectGroup }) {
       </div>
       {open && !filtered && shared.map((s) => <TeamRow key={s.at.hostId + s.at.teamId} {...s} />)}
       {open && items.map((ws) => <TaskGroup key={ws.key} ws={ws} reveal={filtered && !fits(ws)} />)}
+      {open && !!others.length && <Others name={group.name} items={others} />}
     </section>
   );
 }

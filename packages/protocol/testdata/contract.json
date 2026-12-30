@@ -1371,9 +1371,19 @@
       "params": {},
       "result": {
         "claudeStatusLine?": "string",
+        "defaults?": {
+          "map": {
+            "effort?": "string",
+            "efforts?": {
+              "map": "string"
+            },
+            "model?": "string"
+          }
+        },
         "models?": {
           "map": [
             {
+              "effort?": "string",
               "efforts": [
                 "string"
               ],
@@ -1404,6 +1414,7 @@
               "branch": {
                 "nullable": "string"
               },
+              "foreign?": "boolean",
               "main": "boolean",
               "path": "string",
               "title": "string"
@@ -1427,6 +1438,7 @@
               "branch": {
                 "nullable": "string"
               },
+              "foreign?": "boolean",
               "main": "boolean",
               "path": "string",
               "title": "string"
@@ -1451,6 +1463,7 @@
               "branch": {
                 "nullable": "string"
               },
+              "foreign?": "boolean",
               "main": "boolean",
               "path": "string",
               "title": "string"
@@ -1485,6 +1498,7 @@
                 "branch": {
                   "nullable": "string"
                 },
+                "foreign?": "boolean",
                 "main": "boolean",
                 "path": "string",
                 "title": "string"
@@ -2722,11 +2736,19 @@
           "branch": {
             "nullable": "string"
           },
+          "foreign?": "boolean",
           "main": "boolean",
           "path": "string",
           "title": "string"
         }
       }
+    },
+    "worktree.keep": {
+      "params": {
+        "path": "string",
+        "projectId": "string"
+      },
+      "result": {}
     },
     "worktree.remove": {
       "params": {
@@ -3216,6 +3238,7 @@
             "branch": {
               "nullable": "string"
             },
+            "foreign?": "boolean",
             "main": "boolean",
             "path": "string",
             "title": "string"
@@ -3236,6 +3259,7 @@
             "branch": {
               "nullable": "string"
             },
+            "foreign?": "boolean",
             "main": "boolean",
             "path": "string",
             "title": "string"

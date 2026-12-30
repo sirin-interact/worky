@@ -19,7 +19,7 @@ import type { Pane } from "../lib/layout.ts";
 import { baseName, tilde } from "../lib/paths.ts";
 import { openSettings } from "../lib/preferences.ts";
 import {
-  agentOf, allWorkspaces, ask, blank, clientOf, closeReview, closeSession, current, frontTab, gitStatus, hideDock, mergePanes, moveTab, now, panes,
+  agentOf, allWorkspaces, apart, ask, blank, clientOf, closeReview, closeSession, current, frontTab, gitStatus, hideDock, mergePanes, moveTab, now, panes,
   reconnectHost, report, restartSession, reviewFile, reviews, seen, select, showDock, showTab, startLauncher, startSession, tabs, titleOf,
   type Tab, type Workspace,
 } from "../lib/store.ts";
@@ -242,7 +242,7 @@ function Crumbs({ ws }: { ws: Workspace | null }) {
     <div class="crumbs">
       <button type="button" class="ib" title={t("Show the sidebar (Ctrl+B)", "사이드바 열기 (Ctrl+B)")} aria-label={t("Show the sidebar", "사이드바 열기")} onClick={() => toggleLeft(true)}><Icon name="panel-left" /></button>
       {ws && <button type="button" class="crumb" title={[ws.project.name, ws.title, ws.branch].join("\n")}
-        onClick={(e) => openMenu(e.currentTarget, allWorkspaces.value.filter((w) => w.key === ws.key || !workerTasks.value.has(w.key)).map((w) => ({
+        onClick={(e) => openMenu(e.currentTarget, allWorkspaces.value.filter((w) => w.key === ws.key || !workerTasks.value.has(w.key) && !apart(w)).map((w) => ({
           label: w.title, hint: w.project.name, checked: w.key === ws.key, icon: w.agent ? <AgentMark kind={agentOf(w.agent)} size={15} /> : <Icon name="git-branch" size={15} color="var(--dim)" />, onPick: () => select(w),
         })))}><span class="cut">{ws.project.name}</span><Icon name="chevrons-up-down" size={13} color="var(--dim)" /></button>}
     </div>

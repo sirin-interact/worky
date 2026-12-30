@@ -99,6 +99,8 @@ type title struct {
 	// said it was working on, and counts while Given is empty.
 	Given string `json:"given,omitempty"`
 	Noted string `json:"noted,omitempty"`
+	// Used says that somebody has worked in it here, whoever made it.
+	Used bool `json:"used,omitempty"`
 }
 
 func (t title) String() string {
@@ -253,6 +255,16 @@ func (m *Manager) emitUpdated(p *project) {
 	}
 }
 
+// foreign tells a worktree that was made without Worky and that nobody has
+// worked in here. A repository can have dozens, made by other tools. The caller
+// holds m.mu.
+func (p *project) foreign(wt protocol.Worktree) bool {
+	return !wt.Main && p.titles[wt.Path] == (title{}) && filepath.Dir(wt.Path) != p.ownDir()
+}
+
+// ownDir is where Worky puts the worktrees it makes.
+func (p *project) ownDir() string { return p.path + ".worktrees" }
+
 // infoLocked returns a snapshot of p. The caller holds m.mu.
 func (m *Manager) infoLocked(p *project) protocol.Project {
 	worktrees := slices.Clone(p.worktrees)
@@ -261,6 +273,7 @@ func (m *Manager) infoLocked(p *project) protocol.Project {
 	}
 	for i := range worktrees {
 		worktrees[i].Title = p.titles[worktrees[i].Path].String()
+		worktrees[i].Foreign = p.foreign(worktrees[i])
 	}
 	return protocol.Project{ID: p.id, Name: p.name, Path: p.path, Worktrees: worktrees}
 }
@@ -437,25 +450,47 @@ func (m *Manager) RenameWorktree(projectID, path, name string) *protocol.Error {
 	if perr != nil {
 		return perr
 	}
-	m.setTitle(p, wt.Path, func(t *title) { t.Given = strings.TrimSpace(name) })
+	m.setTitle(p, wt.Path, func(t *title) { t.Given, t.Used = strings.TrimSpace(name), true })
 	return nil
+}
+
+// KeepWorktree has a worktree count as one that is worked in here.
+func (m *Manager) KeepWorktree(projectID, path string) *protocol.Error {
+	wt, perr := m.FindWorktree(projectID, path)
+	if perr != nil {
+		return perr
+	}
+	m.NoteUse(wt.Path)
+	return nil
+}
+
+// NoteUse remembers that somebody works in the worktree at path, spelled as the
+// worktree's entry has it.
+func (m *Manager) NoteUse(path string) {
+	if in := m.projectWith(path, (*project).foreign); in != nil {
+		m.setTitle(in, path, func(t *title) { t.Used = true })
+	}
 }
 
 // NoteTitle remembers what a program in the worktree at path, spelled as the
 // worktree's entry has it, says it is working on.
 func (m *Manager) NoteTitle(path, what string) {
-	m.mu.Lock()
-	var in *project
-	for _, p := range m.projects {
-		if slices.ContainsFunc(p.worktrees, func(wt protocol.Worktree) bool { return wt.Path == path }) {
-			in = p
-			break
-		}
-	}
-	m.mu.Unlock()
-	if in != nil {
+	if in := m.projectWith(path, nil); in != nil {
 		m.setTitle(in, path, func(t *title) { t.Noted = what })
 	}
+}
+
+// projectWith returns the project whose worktree is at path, if that is one that
+// counts.
+func (m *Manager) projectWith(path string, counts func(*project, protocol.Worktree) bool) *project {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, p := range m.projects {
+		if slices.ContainsFunc(p.worktrees, func(wt protocol.Worktree) bool { return wt.Path == path && (counts == nil || counts(p, wt)) }) {
+			return p
+		}
+	}
+	return nil
 }
 
 func (m *Manager) setTitle(p *project, path string, change func(*title)) {
@@ -474,7 +509,7 @@ func (m *Manager) setTitle(p *project, path string, change func(*title)) {
 		m.saveLocked()
 	}
 	m.mu.Unlock()
-	if next.String() != old.String() {
+	if next.String() != old.String() || next.Used != old.Used {
 		m.emitUpdated(p)
 	}
 }
@@ -866,12 +901,12 @@ func (m *Manager) CreateWorktree(params protocol.WorktreeCreateParams) (protocol
 		// Two branches can come out as the same directory name, a/b and a-b
 		// for one. The later one gets a number.
 		name := dirName(branch)
-		target = filepath.Join(p.path+".worktrees", name)
+		target = filepath.Join(p.ownDir(), name)
 		for n := 2; !free(target); n++ {
 			if n > 100 {
 				return fail(protocol.Errorf(protocol.ErrAlreadyExists, "%q is taken", target))
 			}
-			target = filepath.Join(p.path+".worktrees", name+"-"+strconv.Itoa(n))
+			target = filepath.Join(p.ownDir(), name+"-"+strconv.Itoa(n))
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o777); err != nil {
@@ -912,7 +947,7 @@ func (m *Manager) CreateWorktree(params protocol.WorktreeCreateParams) (protocol
 	m.refresh(p)
 	if wt, ok := m.worktreeAt(p, target); ok {
 		// Left over from one whose directory was deleted by hand.
-		m.setTitle(p, wt.Path, func(t *title) { *t = title{} })
+		m.setTitle(p, wt.Path, func(t *title) { *t = title{Used: params.Path != ""} })
 		return wt, nil
 	}
 	return protocol.Worktree{Path: target, Branch: &branch}, nil

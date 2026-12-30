@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
 // Claude runs the status line through a shell, including Git Bash on
@@ -25,6 +27,10 @@ func claudeStatusLine(exe string) string {
 type claudeSettings struct {
 	StatusLine    map[string]any `json:"statusLine"`
 	RemoteControl bool           `json:"remoteControlAtStartup"`
+	Model         string         `json:"model"`
+	Models        map[string]struct {
+		Effort string `json:"effortLevel"`
+	} `json:"modelSettings"`
 }
 
 // readSettings returns what one of Claude's settings files says, if it is
@@ -51,6 +57,24 @@ func userStatusLine(config string) map[string]any {
 		dir = filepath.Join(home, ".claude")
 	}
 	return readSettings(dir, "settings.json").StatusLine
+}
+
+// claudeDefaults returns the model that the user's settings in the directory
+// config name, and the effort they keep for each. Claude no longer reads a single
+// one for all models from there.
+func claudeDefaults(config string) protocol.AgentDefaults {
+	settings := readSettings(config, "settings.json")
+	own := protocol.AgentDefaults{Model: cmp.Or(os.Getenv("ANTHROPIC_MODEL"), settings.Model), Effort: os.Getenv("CLAUDE_CODE_EFFORT_LEVEL")}
+	if own.Model == "default" {
+		own.Model = "" // which one that is depends on the account
+	}
+	for id, model := range settings.Models {
+		if own.Efforts == nil {
+			own.Efforts = make(map[string]string, len(settings.Models))
+		}
+		own.Efforts[id] = model.Effort
+	}
+	return own
 }
 
 // projectStatusLine reports whether the project in cwd brings a status line. Its

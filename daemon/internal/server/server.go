@@ -87,7 +87,11 @@ func New(o Options) http.Handler {
 	}
 	// A session belongs to the worktree it runs in, and is matched again
 	// whenever the worktrees change.
-	o.Sessions.SetWorktreeOf(o.Projects.WorktreeOf)
+	o.Sessions.SetWorktreeOf(func(path string) string {
+		worktree := o.Projects.WorktreeOf(path)
+		o.Projects.NoteUse(worktree)
+		return worktree
+	})
 	o.Projects.OnWorktrees(o.Sessions.Relocate)
 	o.Sessions.Relocate()
 	// What was worked on in a worktree is remembered with the worktree, and

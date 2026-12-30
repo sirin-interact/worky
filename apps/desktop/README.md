@@ -45,12 +45,15 @@ whatever runs in it.
    agent or a shell. An agent can be given a model, an effort and a mode, as far
    as its CLI takes them, and an account where there are several. What is not
    picked is not passed, so the CLI's own settings decide, permissions included.
+   The model and effort that those settings name are shown, as far as the user's
+   own settings of Claude Code and Codex say. A project's settings can differ.
    The last line there is the command that will run, and can be edited. The
    options are kept for the next time. Agents have to be installed and signed in
    on that device.
 3. The list on the left shows what each task is about and whether its agent
    works, waits for you or is done. A task is named after what its agent does
-   until you rename it.
+   until you rename it. Worktrees that other tools made are folded into one line
+   under the tasks. One becomes a task when you open it.
 4. Pick files on the right. Drag tabs to order them. **Split to the right** in
    the tab bar puts one beside the others. Double-click a divider to reset it.
 5. Files that are more than their text have a preview: Markdown, SVG, HTML,

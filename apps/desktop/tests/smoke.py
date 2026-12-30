@@ -299,6 +299,11 @@ def check(page, root, env, heard):
     expect(request).to_have_value("")
     expect(chip("에이전트")).to_contain_text("Claude")
     chip("에이전트").click()
+    # What Codex's own settings say is shown as what it will use.
+    options = agent_list("Codex CLI")
+    expect(chip("에이전트")).to_contain_text("Codex · GPT-7 · low")
+    expect(options.get_by_role("radio", name="기본 모델")).to_contain_text("GPT-7")
+    expect(options.get_by_role("radio", name="low", exact=True)).to_have_attribute("aria-checked", "true")
     agent_list("터미널")
     page.keyboard.press("Escape")
     request.fill("not for a shell")
@@ -355,7 +360,26 @@ def check(page, root, env, heard):
     submit()
     expect(page.locator(".task", has_text="연기 시험")).to_have_count(0)
     assert "feat/smoke" not in git(checkout, "worktree", "list", "--porcelain")
-    page.locator(".project", has=button(f"{checkout.name} 새 작업")).locator(".task").first.click()
+    # Worktrees that another tool made stay folded until they are used.
+    project = page.locator(".project", has=button(f"{checkout.name} 새 작업"))
+    for name in ("one", "two"):
+        git(checkout, "worktree", "add", "-q", "-b", f"tool/{name}", str(root / "others" / name))
+    others = project.get_by_role("button", name="다른 워크트리")
+    expect(others).to_have_text("다른 워크트리 2개")
+    expect(project.locator(".task", has_text="tool/")).to_have_count(0)
+    others.click()
+    expect(project.locator(".task", has_text="tool/")).to_have_count(2)
+    project.locator(".task", has_text="tool/one").click()
+    expect(others).to_have_text("다른 워크트리 1개")
+    others.click()
+    expect(project.locator(".task", has_text="tool/")).to_have_count(1)
+    # The main worktree stands under the tasks.
+    project.locator(".task", has_text="main").click()
+    expect(project.locator(".task", has_text="tool/one")).to_have_count(1)
+    for name in ("one", "two"):
+        git(checkout, "worktree", "remove", str(root / "others" / name))
+    expect(others).to_have_count(0)
+    expect(project.locator(".task", has_text="tool/")).to_have_count(0)
     page.locator(".md-body h1").wait_for()
     print("Initialization, local clone, Markdown and tasks passed")
 
@@ -1004,6 +1028,8 @@ def main():
             shutil.which("google-chrome") or shutil.which("chromium")
         )
         agent_fixtures.install(root, env, binary)
+        (root / ".codex").mkdir(exist_ok=True)
+        (root / ".codex/config.toml").write_text('model = "gpt-7"\nmodel_reasoning_effort = "low"\n', encoding="utf-8")
         with frontend() as origin, daemon(binary, origin, root / "local", env) as local, sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=browser_exe)
             try:

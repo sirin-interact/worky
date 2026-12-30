@@ -2,6 +2,7 @@ package session
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/BurntSushi/toml"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
@@ -36,6 +39,7 @@ func HostInfo() protocol.HostInfo {
 		if models := codexModels(filepath.Join(dir, "models_cache.json")); len(models) > 0 {
 			result.Models = map[string][]protocol.AgentModel{"codex": models}
 		}
+		result.Defaults = map[string]protocol.AgentDefaults{"claude": claudeDefaults(claudeHome(Login{})), "codex": codexDefaults(filepath.Join(dir, "config.toml"))}
 	}
 	return result
 }
@@ -95,6 +99,21 @@ func findPrograms(names ...string) map[string]string {
 	return found
 }
 
+// codexDefaults returns what the user's own settings of Codex say. With a profile
+// that overrides them it says nothing.
+func codexDefaults(path string) protocol.AgentDefaults {
+	var config struct {
+		Model   string `toml:"model"`
+		Effort  string `toml:"model_reasoning_effort"`
+		Profile string `toml:"profile"`
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || toml.Unmarshal(bytes.TrimPrefix(data, []byte("\uFEFF")), &config) != nil || config.Profile != "" {
+		return protocol.AgentDefaults{}
+	}
+	return protocol.AgentDefaults{Model: config.Model, Effort: config.Effort}
+}
+
 // codexModels reads the list Codex keeps of the models it can use. It is
 // Codex's own file and may look different one day, which only costs the list.
 func codexModels(path string) []protocol.AgentModel {
@@ -108,6 +127,7 @@ func codexModels(path string) []protocol.AgentModel {
 			Slug       string `json:"slug"`
 			Name       string `json:"display_name"`
 			Visibility string `json:"visibility"`
+			Effort     string `json:"default_reasoning_level"`
 			Levels     []struct {
 				Effort string `json:"effort"`
 			} `json:"supported_reasoning_levels"`
@@ -122,7 +142,7 @@ func codexModels(path string) []protocol.AgentModel {
 		if m.Slug == "" || m.Visibility != "list" || len(models) == 32 {
 			continue
 		}
-		model := protocol.AgentModel{ID: m.Slug, Name: m.Name, Efforts: []string{}, Fast: len(m.Tiers) > 0}
+		model := protocol.AgentModel{ID: m.Slug, Name: m.Name, Efforts: []string{}, Effort: m.Effort, Fast: len(m.Tiers) > 0}
 		if model.Name == "" {
 			model.Name = m.Slug
 		}

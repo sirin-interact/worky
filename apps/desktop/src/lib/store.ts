@@ -707,6 +707,16 @@ export const current = computed<Workspace | null>(() => {
   );
 });
 
+/** Whether a worktree is set apart from the tasks: other tools made it, and
+ * nobody has worked in it here. */
+export const apart = (ws: Workspace) => !!ws.tree.foreign && !ws.sessions.length && ws.key !== current.value?.key;
+
+// It is a task from when it is opened.
+computed(() => (current.value?.tree.foreign && current.value.host.ready ? current.value.key : "")).subscribe((key) => {
+  const ws = key ? current.peek() : null;
+  if (ws) void clientOf(ws.hostId).request("worktree.keep", { projectId: ws.projectId, path: ws.path }).catch(report);
+});
+
 export interface Tab {
   id: string;
   kind: "session" | "file" | "review";

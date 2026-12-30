@@ -1,7 +1,6 @@
 import { signal } from "@preact/signals";
-import type { AgentModel } from "@worky/protocol";
 
-import { abilities, argumentsFor, fit, type Options } from "./options.ts";
+import { abilities, argumentsFor, fit, type Options, type Told } from "./options.ts";
 import { load, save, splitCommand } from "./util.ts";
 
 export const defaults = {
@@ -64,13 +63,13 @@ launches.subscribe((value) => save("launchOptions", value));
 
 interface Machine {
   config: { id: string };
-  info?: { models?: Record<string, AgentModel[]> };
+  info?: Told;
 }
 
 /** The options to start an agent with: the last ones, as far as they still fit. */
 export function optionsFor(host: Machine, id: string): Options {
   const kept = launches.value[host.config.id]?.[id] ?? {};
-  return fit(kept, abilities(id, host.info?.models, kept.model)).options;
+  return fit(kept, abilities(id, host.info?.models, kept.model ?? host.info?.defaults?.[id]?.model)).options;
 }
 
 export function rememberOptions(hostId: string, id: string, options: Options): void {

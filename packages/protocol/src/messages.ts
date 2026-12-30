@@ -137,6 +137,8 @@ export interface Worktree {
   main: boolean;
   /** What is being worked on there, or "". */
   title: string;
+  /** Made without Worky, and nobody has worked in it here. */
+  foreign?: boolean;
 }
 
 export interface WorktreeCreateParams {
@@ -395,11 +397,25 @@ export interface AgentModel {
   name: string;
   /** The efforts it takes, the least first. */
   efforts: string[];
+  /** The one it uses when none is set. */
+  effort?: string;
   /** Whether it has a faster tier. */
   fast: boolean;
 }
 
+/** What an agent uses for what it is not started with, as far as the settings
+ * that its user keeps for all projects say. */
+export interface AgentDefaults {
+  model?: string;
+  effort?: string;
+  /** By the id of a model, for an agent that keeps one for each. It is "" for a
+   * model that the settings know without one. */
+  efforts?: Record<string, string>;
+}
+
 export interface HostInfo {
+  /** By program name. */
+  defaults?: Record<string, AgentDefaults>;
   /** By program name. Only agents that keep such a list are in it. */
   models?: Record<string, AgentModel[]>;
   claudeStatusLine?: string;
@@ -474,6 +490,7 @@ export interface Methods extends RunCommands, RunQueries, AccountMethods, AgentM
   "project.rename": { params: { projectId: string; name: string }; result: Empty };
   "project.remove": { params: { projectId: string }; result: Empty };
   "worktree.create": { params: WorktreeCreateParams; result: { worktree: Worktree } };
+  "worktree.keep": { params: { projectId: string; path: string }; result: Empty };
   "worktree.rename": { params: { projectId: string; path: string; title: string }; result: Empty };
   "worktree.remove": { params: WorktreeRemoveParams; result: Empty };
   "fs.roots": { params: Empty; result: { roots: string[]; home: string } };

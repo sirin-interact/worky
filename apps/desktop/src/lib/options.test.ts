@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { abilities, argumentsFor, describeOptions, fit } from "./options.ts";
+import { abilities, argumentsFor, describeOptions, fit, inEffect } from "./options.ts";
 import { joinCommand, splitCommand } from "./util.ts";
 
 const known = { codex: [
@@ -28,6 +28,26 @@ test("a model that can do less lowers what was picked", () => {
   assert.deepEqual(lowered, { from: "ultra", to: "high" });
   assert.equal(fit({ effort: "high" }, able).lowered, undefined);
   assert.deepEqual(fit({ effort: "high" }, abilities("gemini")).options, {});
+});
+
+test("what is not picked is as the agent's own settings have it", () => {
+  const saved = (efforts: Record<string, string>, model?: string) => ({ defaults: { claude: { model, efforts } } });
+  assert.deepEqual(inEffect("claude", {}, saved({ "claude-opus-5-6": "xhigh" }, "opus")), { model: "opus", effort: "xhigh" });
+  assert.deepEqual(inEffect("claude", { model: "sonnet" }, saved({ "claude-opus-5-6": "xhigh" }, "opus")), { model: "sonnet", effort: "medium" });
+  assert.deepEqual(inEffect("claude", { effort: "low" }, saved({ "claude-opus-5-6": "xhigh" }, "opus")), { model: "opus", effort: "low" });
+  // The name stands for the newest version, which an older one says nothing of.
+  assert.equal(inEffect("claude", { model: "opus" }, saved({ "claude-opus-5-5": "xhigh" })).effort, "medium");
+  assert.equal(inEffect("claude", { model: "opus" }, saved({ "claude-opus-5-6": "low", "claude-opus-5-10": "max" })).effort, "max");
+  assert.equal(inEffect("claude", { model: "opus" }, saved({ "claude-opus-5-6": "" })).effort, "medium");
+  assert.equal(inEffect("claude", { model: "claude-opus-5-5[1m]" }, saved({ "claude-opus-5-5": "high" })).effort, "high");
+
+  const codex = { models: known, defaults: { codex: { model: "gpt-b", effort: "xhigh" } } };
+  assert.deepEqual(inEffect("codex", {}, codex), { model: "gpt-b", effort: "high" });
+  assert.equal(inEffect("codex", { model: "gpt-a" }, codex).effort, "xhigh");
+  assert.equal(inEffect("codex", { model: "gpt-c" }, { models: { codex: [{ id: "gpt-c", name: "C", efforts: ["low"], effort: "low", fast: false }] } }).effort, "low");
+  // Nothing is made up for what is not known.
+  assert.equal(describeOptions(inEffect("claude", {}, {}), []), "");
+  assert.equal(inEffect("claude", { model: "claude-opus-4-8" }, {}).effort, undefined);
 });
 
 test("a model of Antigravity that names its effort takes no other", () => {

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -786,6 +787,86 @@ func TestWorktreeTitles(t *testing.T) {
 	if perr := m.RenameWorktree(p.ID, filepath.Join(wt.Path, "nowhere"), "x"); perr == nil || perr.Code != protocol.ErrNotFound {
 		t.Errorf("renaming nothing: %v", perr)
 	}
+}
+
+// A repository can hold many worktrees that other tools made. They are told
+// apart until somebody works in them here.
+func TestForeignWorktrees(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "projects.json")
+	repo := newRepo(t, "app")
+	elsewhere := tempDir(t)
+	for _, name := range []string{"one", "two", "three"} {
+		run(t, repo, "worktree", "add", "-b", name, filepath.Join(elsewhere, name))
+	}
+	// One that Worky made before it kept a note of it.
+	run(t, repo, "worktree", "add", "-b", "older", filepath.Join(repo+".worktrees", "older"))
+	m, events := openFile(t, file, false)
+	p, perr := m.Add(repo)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	expect := func(what, want string) {
+		t.Helper()
+		var foreign []string
+		for _, wt := range m.List()[0].Worktrees {
+			if wt.Foreign {
+				foreign = append(foreign, *wt.Branch)
+			}
+		}
+		slices.Sort(foreign)
+		if got := strings.Join(foreign, " "); got != want {
+			t.Errorf("%s: %q are foreign, want %q", what, got, want)
+		}
+	}
+	at := func(branch string) string {
+		t.Helper()
+		for _, wt := range m.List()[0].Worktrees {
+			if wt.Branch != nil && *wt.Branch == branch {
+				return wt.Path
+			}
+		}
+		t.Fatalf("no worktree has %s checked out", branch)
+		return ""
+	}
+	expect("a new project", "one three two")
+
+	before := events.count(protocol.EventProjectUpdated)
+	for range 2 {
+		if perr := m.KeepWorktree(p.ID, at("one")); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+	if n := events.count(protocol.EventProjectUpdated) - before; n != 1 {
+		t.Errorf("%d updates for one change", n)
+	}
+	expect("one was opened", "three two")
+	if perr := m.KeepWorktree(p.ID, filepath.Join(elsewhere, "nowhere")); perr == nil || perr.Code != protocol.ErrNotFound {
+		t.Errorf("keeping nothing: %v", perr)
+	}
+
+	// A name counts as well, and still does when it is taken back.
+	for _, name := range []string{"Second", ""} {
+		if perr := m.RenameWorktree(p.ID, at("two"), name); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+	expect("one was renamed", "three")
+
+	// Those made here are not foreign, wherever they are.
+	for branch, path := range map[string]string{"four": "", "five": filepath.Join(elsewhere, "five")} {
+		wt, perr := m.CreateWorktree(protocol.WorktreeCreateParams{ProjectID: p.ID, Branch: branch, Path: path})
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		if wt.Foreign {
+			t.Errorf("%s was made here", branch)
+		}
+	}
+	expect("two were made", "three")
+
+	m.Close()
+	m, _ = openFile(t, file, false)
+	expect("after a restart", "three")
 }
 
 // Reading the repositories at the start drops the titles of worktrees that

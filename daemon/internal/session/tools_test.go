@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -168,10 +169,10 @@ func TestCodexModels(t *testing.T) {
 		}
 	}
 	write(`{"identity":"private","models":[
-		{"slug":"a","display_name":"A","visibility":"list","supported_reasoning_levels":[{"effort":"low"},{"effort":"ultra"}],"service_tiers":[{"id":"priority"}]},
+		{"slug":"a","display_name":"A","visibility":"list","supported_reasoning_levels":[{"effort":"low"},{"effort":"ultra"}],"default_reasoning_level":"low","service_tiers":[{"id":"priority"}]},
 		{"slug":"hidden","visibility":"hide"},{"slug":"b","visibility":"list"},{"visibility":"list"}]}`)
 	models := codexModels(path)
-	if len(models) != 2 || models[0].Name != "A" || !models[0].Fast || strings.Join(models[0].Efforts, " ") != "low ultra" || models[1].Name != "b" || models[1].Fast || models[1].Efforts == nil {
+	if len(models) != 2 || models[0].Name != "A" || !models[0].Fast || strings.Join(models[0].Efforts, " ") != "low ultra" || models[0].Effort != "low" || models[1].Name != "b" || models[1].Fast || models[1].Efforts == nil {
 		t.Fatalf("%+v", models)
 	}
 	for _, text := range []string{"", "[]", `{"models":3}`} {
@@ -182,6 +183,44 @@ func TestCodexModels(t *testing.T) {
 	if codexModels(path+"x") != nil {
 		t.Fatal("read models from no file")
 	}
+}
+
+func TestAgentDefaults(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ANTHROPIC_MODEL", "")
+	t.Setenv("CLAUDE_CODE_EFFORT_LEVEL", "")
+	write := func(name, text string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	expect := func(what string, got, want protocol.AgentDefaults) {
+		t.Helper()
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v, want %+v", what, got, want)
+		}
+	}
+
+	expect("Claude without settings", claudeDefaults(dir), protocol.AgentDefaults{})
+	// The one for all models does not hold for the newer ones.
+	write("settings.json", `{"model":"opus","effortLevel":"low","modelSettings":{"claude-opus-5-6":{"effortLevel":"xhigh"},"claude-haiku-5-5":{"autoCompactWindow":1000000}}}`)
+	efforts := map[string]string{"claude-opus-5-6": "xhigh", "claude-haiku-5-5": ""}
+	expect("Claude", claudeDefaults(dir), protocol.AgentDefaults{Model: "opus", Efforts: efforts})
+	t.Setenv("ANTHROPIC_MODEL", "sonnet")
+	t.Setenv("CLAUDE_CODE_EFFORT_LEVEL", "high")
+	expect("Claude with an environment", claudeDefaults(dir), protocol.AgentDefaults{Model: "sonnet", Effort: "high", Efforts: efforts})
+	t.Setenv("ANTHROPIC_MODEL", "")
+	t.Setenv("CLAUDE_CODE_EFFORT_LEVEL", "")
+	write("settings.json", `{"model":"default"}`)
+	expect("Claude's default model", claudeDefaults(dir), protocol.AgentDefaults{})
+
+	expect("Codex without settings", codexDefaults(filepath.Join(dir, "none")), protocol.AgentDefaults{})
+	expect("Codex", codexDefaults(write("config.toml", "\uFEFFmodel = \"gpt-a\"\nmodel_reasoning_effort = \"xhigh\"\n[profiles.x]\nmodel = \"b\"\n")), protocol.AgentDefaults{Model: "gpt-a", Effort: "xhigh"})
+	expect("Codex with a profile", codexDefaults(write("config.toml", "model = \"gpt-a\"\nprofile = \"x\"\n")), protocol.AgentDefaults{})
+	expect("Codex with a broken file", codexDefaults(write("config.toml", "model = \n")), protocol.AgentDefaults{})
 }
 
 func TestCodexLimits(t *testing.T) {

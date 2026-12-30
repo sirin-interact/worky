@@ -1,7 +1,9 @@
 // What an agent can be started with, and the arguments that say so. An option
 // that is not set is not passed, so the agent's own settings decide.
 
-import type { AgentModel } from "@worky/protocol";
+import type { AgentDefaults, AgentModel } from "@worky/protocol";
+
+import { modelName } from "./agents.ts";
 
 export interface Options {
   model?: string;
@@ -15,13 +17,18 @@ export interface Options {
 const STEPS = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
 export const COMMON_EFFORTS = STEPS.slice(0, 5);
 
-// The names Claude Code takes for the newest model of each kind.
+// The names Claude Code takes for the newest model of each kind, and the effort
+// that its documentation gives for each.
 const CLAUDE: AgentModel[] = [
-  { id: "fable", name: "Fable", efforts: COMMON_EFFORTS, fast: true },
-  { id: "opus", name: "Opus", efforts: COMMON_EFFORTS, fast: true },
-  { id: "sonnet", name: "Sonnet", efforts: COMMON_EFFORTS, fast: false },
-  { id: "haiku", name: "Haiku", efforts: COMMON_EFFORTS, fast: false },
+  { id: "fable", name: "Fable", efforts: COMMON_EFFORTS, effort: "medium", fast: true },
+  { id: "opus", name: "Opus", efforts: COMMON_EFFORTS, effort: "medium", fast: true },
+  { id: "sonnet", name: "Sonnet", efforts: COMMON_EFFORTS, effort: "medium", fast: false },
+  { id: "haiku", name: "Haiku", efforts: COMMON_EFFORTS, effort: "medium", fast: false },
 ];
+
+// What those names stood for when this was written. Settings that know only older
+// models say nothing of the one that runs.
+const NEWEST = ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"];
 
 export interface Abilities {
   models: AgentModel[];
@@ -47,6 +54,32 @@ export function abilities(agent: string, known: Record<string, AgentModel[]> = {
 
 /** What the ids of an agent's models are called, for a session that names one. */
 export const knownModels = (agent: string, known: Record<string, AgentModel[]> = {}): AgentModel[] => abilities(agent, known).models;
+
+/** What a device tells about its agents. */
+export interface Told {
+  models?: Record<string, AgentModel[]>;
+  defaults?: Record<string, AgentDefaults>;
+}
+
+/** The effort that an agent's settings keep for a model. */
+function savedEffort(model: string | undefined, own: AgentDefaults = {}): string | undefined {
+  const { effort, efforts = {} } = own;
+  if (effort || !model) return effort;
+  const id = model.replace(/\[1m\]$/, "").replace(/-\d{8}$/, "");
+  // A name without a version stands for the newest one of its kind.
+  const versions = [...NEWEST, ...Object.keys(efforts)].filter((key) => key.startsWith(`claude-${id}-`));
+  const newest = versions.sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1);
+  return efforts[id] || newest && efforts[newest] || undefined;
+}
+
+/** The options that hold for an agent: the picked ones, and for the others what
+ * it uses by itself, as far as the device has told. */
+export function inEffect(agent: string, picked: Options, told: Told = {}): Options {
+  const own = told.defaults?.[agent];
+  const model = picked.model ?? own?.model;
+  const able = abilities(agent, told.models, model);
+  return fit({ ...picked, model, effort: picked.effort ?? savedEffort(model, own) ?? able.models.find((m) => m.id === model)?.effort }, able).options;
+}
 
 /** Takes back what the picked model cannot do. A step too high becomes its highest. */
 export function fit(options: Options, able: Abilities): { options: Options; lowered?: { from: string; to: string } } {
@@ -84,6 +117,5 @@ export function argumentsFor(agent: string, o: Options): string[] {
 
 /** The options in a few words, for a menu. */
 export function describeOptions(o: Options, models: AgentModel[]): string {
-  const name = models.find((m) => m.id === o.model)?.name ?? o.model;
-  return [name, o.ultracode ? "ultracode" : o.effort, o.fast && "fast"].filter(Boolean).join(" · ");
+  return [o.model && modelName(o.model, models), o.ultracode ? "ultracode" : o.effort, o.fast && "fast"].filter(Boolean).join(" · ");
 }

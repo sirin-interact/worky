@@ -717,6 +717,12 @@ session is closed. Sessions that run the default shell do not count, and
 neither does a title that only names the program. The title
 goes with the worktree when that is removed.
 
+`foreign` is `true` for a worktree that was made without Worky and that nobody
+has worked in here, and is left out otherwise. A repository can have dozens of
+them from other tools, so a client can set them apart. A worktree stops being
+foreign for good when a session runs in it, when it is given a title, or with
+`worktree.keep`.
+
 | Method | Params | Result |
 |---|---|---|
 | `project.list` | none | `{ projects }` |
@@ -725,6 +731,7 @@ goes with the worktree when that is removed.
 | `project.remove` | `{ projectId }` | `{}` |
 | `worktree.create` | `{ projectId, branch, base?, path? }` | `{ worktree }` |
 | `worktree.rename` | `{ projectId, path, title }` | `{}` |
+| `worktree.keep` | `{ projectId, path }` | `{}` |
 | `worktree.remove` | `{ projectId, path, force? }` | `{}` |
 
 - `project.add` takes any directory inside a repository. Adding a repository
@@ -740,6 +747,8 @@ goes with the worktree when that is removed.
   with `.worktrees` added, then a directory named after the branch.
 - `worktree.rename` sets the worktree's title. Neither its directory nor its
   branch changes. An empty `title` goes back to what the sessions say.
+- `worktree.keep` says that the user works in a `foreign` worktree. It does
+  nothing for another one.
 - `worktree.remove` deletes the worktree's directory and git's record of it.
   The branch stays. It fails with `in_use` while a session's `worktree` is
   this one. Without `force` it fails when the worktree holds changes that are
@@ -1554,7 +1563,7 @@ authenticated connection and paths on that host.
 
 | Method | Input | Result |
 | --- | --- | --- |
-| `host.info` | Empty object | `programs` maps detected CLI names to paths. `shell` is the default shell. Optional `claudeStatusLine` gives the local command for session-only Claude usage. `sleepAfter` is what `session.sleepAfter` sets. Discovery does not run the programs. |
+| `host.info` | Empty object | `programs` maps detected CLI names to paths. `shell` is the default shell. Optional `claudeStatusLine` gives the local command for session-only Claude usage. `sleepAfter` is what `session.sleepAfter` sets. Optional `models` lists by CLI name what it can use, each with an optional default `effort`. Optional `defaults` gives by CLI name the `model` and `effort` that the user's own settings name, and `efforts` by model where the CLI keeps one for each. Discovery does not run the programs. |
 | `project.inspect` | `path` | `root`, `worktree`, nullable `branch` and worktree `count`. Does not register the project. |
 | `project.init` | `path`, `branch`, `existing` | Registered project. An existing folder requires an explicit opt-in. |
 | `project.clone` | `source`, `path` | Registered project in a new folder. HTTPS, SSH or an absolute local path. Git on the host handles credentials. |
