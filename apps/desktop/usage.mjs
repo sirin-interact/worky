@@ -36,7 +36,7 @@ async function codex() {
   proc.stdin.on("error", () => lines.close());
   const send = (request) => proc.stdin.write(JSON.stringify(request) + "\n");
   try {
-    send({ id: 1, method: "initialize", params: { clientInfo: { name: "worky", version: "0.2.0" } } });
+    send({ id: 1, method: "initialize", params: { clientInfo: { name: "worky", version: "0.2.1" } } });
     for await (const line of lines) {
       const response = JSON.parse(line);
       if (response.error) throw Error("Codex could not report rate limits. Check the CLI login.");
