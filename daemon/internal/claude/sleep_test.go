@@ -8,17 +8,12 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/session"
 )
 
-// doze puts to sleep what can be, once the terminal of a session is quiet.
-func (d *daemon) doze(s *session.Session) {
-	d.t.Helper()
-	until(d.t, "the terminal is quiet", func() bool { return s.Info().Activity == protocol.ActivityIdle })
-	d.sessions.DozeOff(time.Nanosecond)
-}
-
+// awake tries to put a session to sleep that is quiet, and must not be.
 func (d *daemon) awake(s *session.Session, why string) {
 	d.t.Helper()
-	if d.doze(s); s.Info().Status != protocol.StatusRunning {
-		d.t.Fatalf("%s: put to sleep", why)
+	until(d.t, "the terminal is quiet", func() bool { return s.Info().Activity == protocol.ActivityIdle })
+	if d.sessions.DozeOff(time.Nanosecond); s.Info().Status != protocol.StatusRunning {
+		d.t.Fatalf("it was put to sleep, although %s", why)
 	}
 }
 
@@ -40,12 +35,16 @@ func TestSleep(t *testing.T) {
 
 	c = d.open(s)
 	c.send("stop pnpm dev")
-	c.wait("it has stopped", func(st *protocol.AgentStatus, _ []protocol.AgentStep, tasks []protocol.AgentTask) bool {
-		return st.Now == nil && len(tasks) == 1 && tasks[0].State == protocol.AgentStopped
+	c.wait("it has stopped", func(_ *protocol.AgentStatus, _ []protocol.AgentStep, tasks []protocol.AgentTask) bool {
+		return len(tasks) == 1 && tasks[0].State == protocol.AgentStopped
 	})
 	c.idle()
+	d.awake(s, "somebody looks at its conversation again")
 	c.v.Close()
-	until(t, "it sleeps", func() bool { d.doze(s); return s.Info().Asleep })
+	until(t, "it sleeps", func() bool {
+		d.sessions.DozeOff(time.Nanosecond)
+		return s.Info().Asleep
+	})
 
 	// Its conversation can be read meanwhile, and goes on afterwards.
 	c = d.open(s)

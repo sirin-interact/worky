@@ -59,6 +59,7 @@ type standin struct {
 	mode       string
 	shown      []string // the conversation on the screen
 	working    string
+	drawn      string // what the screen has, and its size
 	box        string
 	images     int
 	shell      bool
@@ -317,7 +318,11 @@ func (s *standin) draw() {
 	if cursorX >= 0 {
 		fmt.Fprintf(&out, "\x1b[%d;%dH\x1b[?25h", len(lines)+cursorY+1-gone, cursorX+1)
 	}
-	_, _ = os.Stdout.WriteString(out.String())
+	// While it has nothing to do it puts nothing out, as Claude Code does.
+	if now := fmt.Sprint(s.cols, " ", s.rows, " ", out.String()); s.cancel != nil || s.working != "" || now != s.drawn {
+		s.drawn = now
+		_, _ = os.Stdout.WriteString(out.String())
+	}
 }
 
 func places(text string) (n int) {
