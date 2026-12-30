@@ -54,7 +54,7 @@ func TestSleep(t *testing.T) {
 	const moment = time.Nanosecond
 	awake := func(why string, after time.Duration) {
 		t.Helper()
-		if m.doze(after); s.Info().Status != protocol.StatusRunning || s.dozing {
+		if m.DozeOff(after); s.Info().Status != protocol.StatusRunning || s.dozing {
 			t.Fatalf("%s: put to sleep", why)
 		}
 	}
@@ -70,7 +70,7 @@ func TestSleep(t *testing.T) {
 			no := false
 			report(protocol.Report{Limited: &no})
 		}},
-		{"somebody looks at it", func() { s.Look(1); s.Look(1); s.Look(-1) }, func() { s.Look(-1) }},
+		{"somebody looks at it", func() { s.Shown(1); s.Shown(1); s.Shown(-1) }, func() { s.Shown(-1) }},
 		{"there is text that was not sent", func() { s.Typed([]byte("a")) }, func() { s.Typed([]byte("\r")) }},
 		{"it can be used from a phone", func() { write("settings.json", `{"remoteControlAtStartup":true}`) }, func() { write("settings.json", "{}") }},
 		{"it is being moved", s.restartMu.Lock, s.restartMu.Unlock},
@@ -82,13 +82,13 @@ func TestSleep(t *testing.T) {
 	awake("it has not rested for long", time.Hour)
 
 	before := s.Info()
-	m.doze(moment)
+	m.DozeOff(moment)
 	got := waitStatus(t, s, protocol.StatusExited)
 	if !got.Asleep || got.ExitCode != nil || got.State == nil || *got.State != done || *got.StateAt != *before.StateAt ||
 		got.ActivityAt != before.ActivityAt || got.Conversation != talk || accounts.using() != 0 {
 		t.Errorf("asleep it is %+v, %d accounts in use", got, accounts.using())
 	}
-	m.doze(moment) // which leaves it alone
+	m.DozeOff(moment) // which leaves it alone
 
 	// It sleeps through the end of the daemon.
 	if perr := m.SetSleepAfter(0); perr != nil {

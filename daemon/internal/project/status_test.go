@@ -200,6 +200,25 @@ func TestListFiles(t *testing.T) {
 	}
 }
 
+// A file called like the commit is not taken for it.
+func TestStatusCountsBesideAFileCalledHead(t *testing.T) {
+	identity(t)
+	repo := newRepo(t, "app")
+	put(t, repo, "a.txt", "one\n")
+	run(t, repo, "add", ".")
+	run(t, repo, "commit", "-m", "second")
+	put(t, repo, "a.txt", "one\ntwo\n")
+	put(t, repo, "HEAD", "not the commit\n")
+
+	st, perr := Status(repo)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if f := changed(st.Files, "a.txt"); f == nil || f.Added != 1 || f.Removed != 0 {
+		t.Errorf("a.txt: %+v", f)
+	}
+}
+
 // What git said about a directory holds only while the .git in it is the same.
 func TestRootIsAskedAgain(t *testing.T) {
 	outer := newRepo(t, "app")

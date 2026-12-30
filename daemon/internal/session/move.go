@@ -141,13 +141,26 @@ func (m *Manager) hookCommand(program string, managed bool) string {
 	return quoted + " report -hook"
 }
 
-// addHooks has Claude run a command at the events that say what it does, beside
-// the hooks that are there. See report.go in cmd/workyd for what becomes of it.
-func addHooks(settings map[string]any, command string) {
+// addHooks has Claude tell what it does at the events that say so, beside the
+// hooks that are there. See hooked in cmd/workyd for what becomes of the
+// command, and package claude for the calls.
+func addHooks(settings map[string]any, h claudeHooks) {
 	hooks, _ := settings["hooks"].(map[string]any)
 	if hooks == nil {
 		hooks = make(map[string]any)
 		settings["hooks"] = hooks
+	}
+	calls := map[string]map[string]any{}
+	if h.url != "" {
+		calls = h.calls()
+	}
+	add := func(event, matcher string, hook map[string]any) {
+		group := map[string]any{"hooks": []any{hook}}
+		if matcher != "" {
+			group["matcher"] = matcher
+		}
+		there, _ := hooks[event].([]any)
+		hooks[event] = append(there, group)
 	}
 	for _, at := range []struct {
 		event, matcher string
@@ -159,14 +172,16 @@ func addHooks(settings map[string]any, command string) {
 		{event: "Notification", matcher: "permission_prompt|elicitation_dialog|elicitation_url_dialog"},
 		{event: "Stop", wait: true}, {event: "StopFailure", wait: true},
 	} {
-		group := map[string]any{"hooks": []any{map[string]any{
-			"type": "command", "command": command, "timeout": 5, "async": !at.wait,
-		}}}
-		if at.matcher != "" {
-			group["matcher"] = at.matcher
+		if call := calls[at.event]; call != nil {
+			add(at.event, at.matcher, call)
+			delete(calls, at.event)
+			continue
 		}
-		there, _ := hooks[at.event].([]any)
-		hooks[at.event] = append(there, group)
+		// SessionStart can only run a command.
+		add(at.event, at.matcher, map[string]any{"type": "command", "command": h.command, "timeout": 5, "async": !at.wait})
+	}
+	for event, call := range calls {
+		add(event, "", call)
 	}
 }
 
@@ -199,7 +214,9 @@ func (s *Session) Typed(p []byte) {
 	if s.info.State != nil && isClaude(s.info.Command[0]) {
 		was = *s.info.State
 	}
+	unsent := s.typing.unsent
 	now := s.typing.add(string(p), was)
+	flipped := unsent != s.typing.unsent
 	if now != was {
 		s.reported = time.Now()
 		at := s.reported.UTC().Format(time.RFC3339Nano)
@@ -210,9 +227,18 @@ func (s *Session) Typed(p []byte) {
 			s.quiet.Reset(lapseAfter)
 		}
 	}
+	id := s.info.ID
 	s.mu.Unlock()
 	if now != was {
 		s.mgr.emitUpdated(s)
+	}
+	if flipped {
+		s.mgr.mu.Lock()
+		fn := s.mgr.onTyped
+		s.mgr.mu.Unlock()
+		if fn != nil {
+			fn(id)
+		}
 	}
 }
 

@@ -67,6 +67,9 @@ func TestWorker(t *testing.T) {
 		time.Sleep(2 * time.Minute)
 	case "fail":
 		os.Exit(7)
+	case "limit":
+		fmt.Println("You've hit your 5-hour limit · resets 3:50am (Asia/Seoul)")
+		os.Exit(1)
 	case "ok":
 	default:
 		t.Fatal("unknown test action")

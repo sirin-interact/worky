@@ -1,6 +1,6 @@
 // Small helpers with no state of their own.
 
-import { t } from "./i18n.ts";
+import { lang, t } from "./i18n.ts";
 
 export function toBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -83,6 +83,14 @@ export function ago(iso: string, now: number): string {
   if (days === 1) return t("Yesterday", "어제");
   if (days < 7) return t(`${days}d`, `${days}일 전`);
   return t(`${Math.floor(days / 7)}w`, `${Math.floor(days / 7)}주 전`);
+}
+
+/** The same for longer ago: after a week the day it was says more. */
+export function day(iso: string, now: number): string {
+  const then = new Date(iso);
+  if (!(now - then.getTime() >= 7 * 24 * 3600000)) return ago(iso, now);
+  const year = then.getFullYear() === new Date(now).getFullYear() ? undefined : "numeric";
+  return then.toLocaleDateString(lang.value === "ko" ? "ko-KR" : "en-US", { month: lang.value === "ko" ? "long" : "short", day: "numeric", year });
 }
 
 /** How long something has lasted, for one that goes on. */

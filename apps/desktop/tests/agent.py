@@ -1,0 +1,766 @@
+"""Go through the agent view with a stand-in for Claude Code, and for Codex if
+the daemon knows it.
+
+The stand-ins are in the daemon's source and do what the real programs do when
+they are sent certain words. No account is used, and nothing leaves the machine.
+Needs what smoke.py needs, and Go. WORKY_TEST_DAEMON can be a daemon that was
+built before, and WORKY_TEST_SOURCE the directory `daemon` that it was built from.
+With names of parts, such as asks, only these are gone through.
+"""
+import atexit
+import functools
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+import agent_fixtures
+from smoke import REPO, frontend
+from team import Daemon, shot, weigh
+from windows import LOOK
+
+SOURCE = Path(os.environ.get("WORKY_TEST_SOURCE") or REPO / "daemon")
+EXE = ".exe" if os.name == "nt" else ""
+THEMES = ("charcoal", "black", "paper", "ink")
+
+# A connection of the test's own, from a page that the daemon allows.
+CALL = """async ([url, token, method, params]) => {
+  const ws = new WebSocket(url), ask = (id, method, params) => ws.send(JSON.stringify({ id, method, params }));
+  try {
+    await new Promise((done, failed) => { ws.onopen = done; ws.onerror = failed; });
+    return await new Promise((done, failed) => {
+      ws.onmessage = ({ data }) => {
+        const got = typeof data === "string" ? JSON.parse(data) : {};
+        if (got.error) failed(new Error(got.error.code + ": " + got.error.message));
+        else if (got.id === 1) ask(2, method, params);
+        else if (got.id === 2) done(got.result);
+      };
+      ws.onclose = () => failed(new Error("closed"));
+      ask(1, "hello", { protocol: { min: 1, max: 1 }, token, client: { name: "test", version: "0" } });
+    });
+  } finally { ws.close(); }
+}"""
+
+
+def build(folder, package):
+    subprocess.run(["go", "build", "-p", "2", "-o", str(folder), package], cwd=SOURCE, env={**os.environ, "GOMAXPROCS": "2"}, check=True)
+
+
+@functools.cache
+def programs():
+    """Builds, once for all, what every world gets a copy of."""
+    folder = Path(tempfile.mkdtemp(prefix="worky-agent-bin-"))
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    packages = {name: f"./internal/{name}test/{name}" for name in ("claude", "codex") if (SOURCE / f"internal/{name}test/{name}").is_dir()}
+    if not os.environ.get("WORKY_TEST_DAEMON"):
+        packages["workyd"] = "./cmd/workyd"
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda name: build(folder / (name + EXE), packages[name]), packages))
+    return folder
+
+
+class World:
+    """A daemon with the stand-ins, and a repository with a session in it."""
+
+    def __init__(self, root, origin, speed=2):
+        self.root, self.origin = root, origin
+        made = root / "bin"
+        made.mkdir()
+        binary = os.environ.get("WORKY_TEST_DAEMON") or programs() / ("workyd" + EXE)
+        for name in ("claude" + EXE, "codex" + EXE):
+            if (programs() / name).exists():
+                shutil.copy(programs() / name, made)
+        config = root / ".gitconfig"
+        config.write_text("[user]\n name = Test\n email = test@example.invalid\n[core]\n autocrlf = false\n", encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("GIT_", "CLAUDE", "ANTHROPIC", "CODEX", "OPENAI", "AI_AGENT", "ORCA", "OTEL"))}
+        env.update(HOME=str(root), USERPROFILE=str(root), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(config))
+        # The daemon also asks other programs, for limits and accounts. It must find none of the real ones.
+        agent_fixtures.install(root, env, Path(binary))
+        homes = {"CLAUDE_CONFIG_DIR": "claude-home", "CLAUDE_CODE_TMPDIR": "tmp", "CODEX_HOME": "codex-home"}
+        for name, folder in homes.items():
+            (root / folder).mkdir()
+            env[name] = str(root / folder)
+        env.update(PATH=str(made) + os.pathsep + env["PATH"], WORKY_STANDIN_SPEED=str(speed))
+        for name in ("claude", "codex", "agy", "gemini"):
+            assert Path(shutil.which(name, path=env["PATH"])).is_relative_to(root), name + " is a real one"
+        self.env = env
+        self.repo = root / "shop"
+        self.repo.mkdir()
+        (self.repo / "README.md").write_text("# shop\n", encoding="utf-8")
+        for args in (("init", "-q", "-b", "main"), ("add", "."), ("commit", "-qm", "Start")):
+            subprocess.run(["git", "-C", self.repo, *args], env=env, check=True)
+        self.daemon = Daemon(binary, origin, root / "config", env)
+
+    def call(self, page, method, **params):
+        token = (self.daemon.config / "token").read_text().strip()
+        return page.evaluate(CALL, [f"ws://{self.daemon.addr}/v1/ws", token, method, params])
+
+    def session(self, page, agent="claude", folder=None):
+        more = {"claudeStatusLine": True} if agent == "claude" else {}
+        id = self.call(page, "session.create", cwd=str(folder or self.repo), cols=120, rows=36, command=[agent], **more)["session"]["id"]
+        for _ in range(100):
+            if next(s for s in self.call(page, "session.list")["sessions"] if s["id"] == id).get("readable"):
+                return id
+            time.sleep(0.1)
+        raise AssertionError("the conversation of the stand-in is not known")
+
+    def trust(self, folder):
+        """Has the stand-in for Codex know a folder, so that it does not ask about it."""
+        (self.root / "codex-home/standin.json").write_text(json.dumps({"projects": {str(folder): {"trust_level": "trusted"}}}), encoding="utf-8")
+
+    def close(self):
+        if self.daemon.proc.poll() is None:
+            self.daemon.kill()
+
+
+class Tour:
+    def __init__(self, page, world, language):
+        self.page, self.world, self.ko = page, world, language == "ko"
+        self.line = page.get_by_label(self.t("Message", "메시지"), exact=True)
+        self.flow = page.get_by_role("region", name=self.t("Conversation", "대화"), exact=True)
+        self.lines = self.flow.locator(".cli-line")
+        self.work = page.locator(".cli-work")
+        self.ask = page.locator(".cli-pick")
+        self.picks = self.ask.locator(".row")
+        self.dock = page.locator(".cli-dock")
+
+    def t(self, en, ko):
+        return ko if self.ko else en
+
+    def press(self, *keys):
+        for key in keys:
+            self.page.keyboard.press(key)
+
+    def tool(self, name):
+        """The last line of a tool."""
+        return self.lines.filter(has=self.page.locator(".cli-head b", has_text=re.compile(f"^{name}$"))).last
+
+    def button(self, en, ko):
+        return self.page.locator(".group.main").get_by_role("button", name=self.t(en, ko), exact=True)
+
+    def seen(self, text):
+        """Waits for something that may not stay for long."""
+        self.page.wait_for_function("text => document.querySelector('.cli-lines').textContent.includes(text)", arg=text)
+
+    def send(self, text):
+        self.line.fill(text)
+        self.line.press("Enter")
+        expect(self.line).to_have_value("")
+
+    def idle(self):
+        """Waits until the turn is over."""
+        expect(self.work).to_have_count(0)
+
+    def look(self, name):
+        """Has a picture taken, and checks how the view is drawn in each theme."""
+        shot(self.page, f"agent-{name}-{'ko' if self.ko else 'en'}")
+        for theme in THEMES:
+            self.page.evaluate("theme => { document.documentElement.dataset.theme = theme }", theme)
+            self.page.wait_for_timeout(150)  # until the colours have changed
+            wrong = self.page.evaluate(LOOK, ".group.main .sheet")
+            assert not wrong, (name, theme, wrong)
+            if theme == "paper":
+                shot(self.page, f"agent-{name}-paper-{'ko' if self.ko else 'en'}")
+
+    def at_end(self):
+        return self.flow.evaluate("e => e.scrollHeight - e.scrollTop - e.clientHeight < 3")
+
+    # ---- The conversation
+
+    def works(self):
+        t = self.t
+        expect(self.line).to_be_focused()
+        self.send("work")
+        expect(self.lines.first).to_contain_text("work")
+        expect(self.work).to_be_visible()
+        expect(self.button("Stop", "멈추기")).to_be_visible()
+        # What a command puts out is there while it runs.
+        self.seen("refund.test.ts")
+        expect(self.tool("Update").locator(".cli-diff .in")).to_have_count(3)
+        self.look("work")
+        self.idle()
+        expect(self.button("Stop", "멈추기")).to_have_count(0)
+        assert self.at_end()
+        # The two reads share a line. Of an edit there is what it changed.
+        expect(self.tool("Read")).to_contain_text(t("2 files", "파일 2개"))
+        # What changed was open until the agent said something about it.
+        update = self.tool("Update")
+        expect(update.locator(".cli-diff")).to_have_count(0)
+        update.locator("button.cli-head").click()
+        expect(update.locator(".cli-diff .in")).to_have_count(3)
+        expect(update.locator(".cli-diff .out")).to_have_count(1)
+        update.locator("button.cli-head").click()
+        expect(self.tool("Update Todos").locator(".cli-tick.did")).to_have_count(2)
+        # Done, the command is folded. What was said is laid out.
+        bash = self.tool("Bash").locator("button.cli-head")
+        expect(bash).to_have_attribute("aria-expanded", "false")
+        expect(self.lines.last.locator(".talk li")).to_have_count(2)
+        expect(self.lines.last.locator(".talk b")).to_have_text("amount")
+        bash.focus()
+        self.press("Enter")
+        expect(self.tool("Bash")).to_contain_text("Tests  13 passed")
+        expect(self.tool("Bash").locator(".g").first).to_have_text("✓")
+        self.press("Enter")
+        # Everything, with times, and as it was.
+        self.line.focus()
+        self.press("Control+o")
+        expect(self.button("Open everything", "전부 펼치기")).to_have_attribute("aria-pressed", "true")
+        expect(self.lines.locator(".cli-head b", has_text=re.compile("^Read$"))).to_have_count(2)
+        expect(self.tool("Read")).to_contain_text(re.compile(r"\d\d:\d\d:\d\d"))
+        expect(self.page.locator(".dialog")).to_have_count(0)
+        self.look("everything")
+        self.press("Control+o")
+        expect(self.tool("Read")).to_contain_text(t("2 files", "파일 2개"))
+        # Elsewhere the same keys add a project.
+        self.page.locator(".side .task").first.focus()
+        self.press("Control+o")
+        expect(self.page.locator(".dialog")).to_have_count(1)
+        self.press("Escape")
+        self.line.focus()
+
+    def fails(self):
+        self.send("fail")
+        expect(self.tool("Bash")).to_contain_text(self.t("exit code 2", "종료 코드 2"))
+        # It is open by itself, with the first lines and what brings the others.
+        more = self.tool("Bash").get_by_role("button", name=re.compile(self.t("more lines", "줄 더 보기")))
+        expect(more).to_be_visible()
+        expect(self.tool("Bash").locator(".r")).to_have_count(1)
+        self.idle()
+        self.look("failed")
+        more.click()
+        expect(self.tool("Bash")).to_contain_text("at line 38")
+        self.send("tools")
+        self.idle()
+        expect(self.tool("sentry")).to_contain_text("MCP")
+        expect(self.tool("BrandNewTool")).to_be_visible()
+        # A text that was cut comes whole.
+        self.send("long 9")
+        self.idle()
+        self.lines.last.get_by_role("button", name=self.t("More", "더 보기"), exact=True).click()
+        expect(self.lines.last).to_contain_text("Line 9.")
+
+    # ---- What it asks
+
+    def asks(self):
+        page, t = self.page, self.t
+        # Who has just sent a message types no more, and can answer soon.
+        self.send("ask")
+        expect(self.ask).to_be_visible()
+        page.wait_for_timeout(600)
+        self.press("1")
+        expect(self.ask).to_have_count(0, timeout=3000)
+        self.idle()
+        # Typed when the ask comes: it goes on into the message, and Enter gives no answer.
+        self.send("ask")
+        self.line.press_sequentially("and then ", delay=20)
+        expect(self.ask).to_be_visible()
+        # Only from here on it is sure that the keys meet the ask.
+        self.press("1", "Enter", "y", "Enter")
+        page.wait_for_timeout(300)
+        expect(self.ask).to_be_visible()
+        expect(self.ask).to_contain_text(t("Run this Bash command?", "Bash 명령을 실행할까요?"))
+        expect(self.picks).to_have_count(4)
+        expect(self.picks.nth(1)).to_contain_text("pnpm test")
+        # After a moment the ask has the keys.
+        expect(self.picks.first).to_be_focused()
+        self.look("ask")
+        self.press("ArrowDown", "ArrowDown")
+        expect(self.picks.nth(2)).to_be_focused()
+        self.press("Escape")
+        own = self.ask.locator("textarea")
+        expect(own).to_be_focused()
+        own.fill("run all of them")
+        self.press("Enter")
+        expect(self.ask).to_have_count(0)
+        self.idle()
+        expect(self.tool("Bash")).to_contain_text(t("Declined", "거절함"))
+        # What was typed is still there, with the keys that did not answer.
+        expect(self.line).to_be_focused()
+        assert self.line.input_value().startswith("and then "), self.line.input_value()
+        self.line.fill("")
+
+        # A yes with a number, and it holds for the command it was shown for.
+        self.send("ask")
+        expect(self.picks.first).to_be_focused()
+        page.wait_for_timeout(600)
+        self.press("1")
+        expect(self.ask).to_have_count(0)
+        self.idle()
+        expect(self.lines.last).to_contain_text("Done.")
+
+    def questions(self):
+        page, t = self.page, self.t
+        self.send("question")
+        expect(self.ask).to_contain_text("When should a refund count?")
+        expect(self.ask.get_by_role("tab")).to_have_count(2)
+        expect(self.picks).to_have_count(3)
+        expect(self.picks.first).to_be_focused()
+        self.look("question")
+        page.wait_for_timeout(600)
+        self.press("2")
+        # The other one takes several, and is sent when all have an answer.
+        expect(self.ask).to_contain_text("Who gets a mail?")
+        send = self.ask.locator("[data-send]")
+        expect(send).to_be_disabled()
+        self.press("1", "2")
+        expect(self.ask.locator(".cli-tick.did")).to_have_count(2)
+        self.look("question-many")
+        expect(send).to_be_enabled()
+        send.focus()
+        self.press("Enter")
+        expect(self.ask).to_have_count(0)
+        self.idle()
+        expect(self.tool("AskUserQuestion")).to_contain_text("On the day of the order")
+        expect(self.tool("AskUserQuestion")).to_contain_text("The shop")
+        # In the user's own words.
+        self.send("question")
+        expect(self.picks.first).to_be_focused()
+        page.wait_for_timeout(600)
+        self.press("3")
+        self.ask.locator("textarea").fill("At the end of the year")
+        self.press("Enter")
+        expect(self.ask).to_contain_text("Who gets a mail?")
+        self.press("1")
+        send.focus()
+        self.press("Enter")
+        expect(self.ask).to_have_count(0)
+        self.idle()
+        expect(self.tool("AskUserQuestion")).to_contain_text("At the end of the year")
+
+        self.send("plan")
+        expect(self.ask).to_contain_text("Take an amount")
+        expect(self.ask.locator("li")).to_have_count(2)
+        expect(self.picks.first).to_be_focused()
+        self.look("plan")
+        page.wait_for_timeout(600)
+        self.press("Enter")
+        expect(self.ask).to_have_count(0)
+        self.idle()
+
+        # Only the terminal knows how. The way there is one key.
+        self.send("mute")
+        expect(self.ask).to_contain_text(t("Answer in the terminal", "터미널에서 답하기"))
+        expect(self.picks.first).to_be_focused()
+        self.look("mute")
+        page.wait_for_timeout(600)
+        self.press("Enter")
+        expect(page.locator(".xterm-screen")).to_be_visible()
+        page.wait_for_timeout(500)
+        self.press("Enter")
+        page.wait_for_timeout(500)
+        self.button("Show the terminal", "터미널로 보기").click()
+        self.idle()
+        expect(self.lines.last).to_contain_text("Then I will do it that way.")
+
+    # ---- What runs beside it
+
+    def agents(self):
+        page, t = self.page, self.t
+        self.send("agents")
+        fold = page.locator(".kids-fold")
+        expect(fold).to_contain_text("2")
+        expect(page.locator(".kid")).to_have_count(0)
+        # One of them asks, by its name.
+        expect(self.ask).to_contain_text("git log --oneline -3")
+        expect(self.ask.locator(".id")).to_have_text(re.compile("^explore-[0-9a-f]{4}$"))
+        fold.focus()
+        self.press("Enter")
+        kids = page.locator(".kid")
+        expect(kids).to_have_count(2)
+        expect(kids.filter(has_text=t("Needs input", "답변 대기"))).to_have_count(1)
+        self.look("agents-ask")
+        # The ask does not take the focus from the list.
+        expect(fold).to_be_focused()
+        self.picks.first.click()
+        expect(self.ask).to_have_count(0)
+        expect(kids.filter(has_text=t("Needs input", "답변 대기"))).to_have_count(0)
+        # The turn is over, and they go on: there is nothing to interrupt.
+        expect(self.lines.last).to_contain_text("Both are on their way.")
+        expect(self.button("Stop", "멈추기")).to_have_count(0)
+        expect(self.tool("Explore")).to_contain_text(t("2 agents", "에이전트 2개"))
+        # From the list on the left to what one does.
+        kids.first.click()
+        expect(self.dock.locator(".row")).to_have_count(2)
+        expect(self.dock.locator(".cli-peek")).to_contain_text("Read src/orders/part")
+        self.look("agents")
+        self.dock.get_by_role("button", name=t("Show all of it", "전체 보기")).click()
+        whole = page.get_by_role("region", name=re.compile("^explore-"))
+        expect(whole).to_contain_text("Find every place that calls refund().")
+        self.look("agent-whole")
+        self.line.focus()
+        self.press("Escape")
+        expect(whole).to_have_count(0)
+        expect(self.flow).to_be_visible()
+        # The button under the input closes the list, and the keyboard goes through it.
+        lists = page.locator(".cli-status").get_by_role("button", name=t("2 agents", "에이전트 2"))
+        lists.focus()
+        self.press("Enter")
+        expect(self.dock).to_have_count(0)
+        self.press("Enter")
+        expect(self.dock.locator(".row")).to_have_count(2)
+        self.dock.locator(".row").first.focus()
+        self.press("ArrowDown", "Enter")
+        expect(self.dock.locator(".row").nth(1)).to_have_attribute("aria-expanded", "true")
+        self.press("Escape")
+        expect(self.dock).to_have_count(0)
+        expect(self.line).to_be_focused()
+        # It is remembered which task has it open.
+        page.reload()
+        expect(kids).to_have_count(2)
+        for name in kids.locator(".cut").all_inner_texts():
+            self.send("stop " + name)
+            self.idle_turn()
+        expect(kids).to_have_count(0)
+        expect(fold).to_have_count(0)
+
+    def idle_turn(self):
+        """Waits until nothing can be interrupted. Subagents may still run."""
+        expect(self.lines.last).to_contain_text(re.compile("I have stopped it|One of them is done"))
+        expect(self.button("Stop", "멈추기")).to_have_count(0)
+
+    def background(self):
+        page, t = self.page, self.t
+        self.send("background")
+        expect(self.lines.last).to_contain_text("The server runs.")
+        expect(self.tool("Bash")).to_contain_text(t("running for", "실행 중"))
+        lists = page.locator(".cli-status").get_by_role("button", name=t("1 in the background", "백그라운드 1"))
+        lists.click()
+        self.dock.locator(".row", has_text="pnpm dev").click()
+        peek = self.dock.locator(".cli-peek")
+        expect(peek).to_contain_text(re.compile(r"part[4-9]\.ts"))
+        expect(peek.locator(".raw")).to_have_count(4)
+        self.look("background")
+        # The commands do not stand in the list on the left.
+        expect(page.locator(".kids-fold")).to_have_count(0)
+        self.dock.get_by_role("button", name=t("Show all of it", "전체 보기")).click()
+        whole = page.get_by_role("region", name="pnpm dev")
+        expect(whole).to_contain_text("Local: http://localhost:5173/")
+        self.look("background-whole")
+        page.get_by_role("button", name=t("Back to the conversation", "대화로 돌아가기")).click()
+        expect(self.dock.locator(".cli-peek")).to_be_visible()
+        lists.click()
+        self.send("stop pnpm dev")
+        expect(self.lines.last).to_contain_text("I have stopped it.")
+        expect(lists).to_have_count(0)
+
+    # ---- What is sent to it
+
+    def queue(self):
+        page, t = self.page, self.t
+        self.send("run 200")
+        self.seen("part 3")
+        self.send("one")
+        self.send("two")
+        waiting = page.locator(".cli-queue")
+        expect(waiting).to_have_count(2)
+        expect(waiting.first).to_contain_text(t("Next", "다음 차례"))
+        self.look("queue")
+        # One is taken back, in front of what stands in the input.
+        self.line.fill("and three")
+        waiting.nth(1).get_by_role("button", name=t("Don't send", "보내지 않기")).click()
+        expect(self.line).to_have_value("two\nand three")
+        expect(waiting).to_have_count(1)
+        expect(self.line).to_be_focused()
+        # Read right away it cannot be taken back.
+        self.line.fill("four")
+        self.press("Control+Enter")
+        expect(waiting).to_have_count(2)
+        expect(waiting.filter(has_text="four").locator("button")).to_have_count(0)
+        # Escape ends the turn, and the ones that wait are read.
+        self.press("Escape")
+        expect(self.tool("Bash")).to_contain_text(t("Stopped", "멈춤"))
+        expect(waiting).to_have_count(0)
+        expect(self.lines.last).to_contain_text("You said:")
+        self.idle()
+        # Then Escape does nothing.
+        self.press("Escape")
+        # Shift and Enter begin another line.
+        self.press("a", "Shift+Enter", "b")
+        expect(self.line).to_have_value("a\nb")
+        self.line.fill("")
+
+    def commands(self):
+        page, t = self.page, self.t
+        rows = page.locator(".cli-list .row")
+        self.line.press_sequentially("/com")
+        expect(rows.first).to_contain_text("/compact")
+        self.look("commands")
+        self.press("Escape")
+        expect(rows).to_have_count(0)
+        self.press("Backspace")
+        expect(rows.first).to_contain_text("/co")
+        self.press("Tab")
+        assert self.line.input_value().startswith("/co")
+        self.line.fill("/compact")
+        expect(rows.first).to_have_attribute("aria-selected", "true")
+        self.press("Enter")
+        expect(self.lines.filter(has_text=t("148k → 21k tokens", "148k → 21k 토큰")).last).to_be_visible()
+        self.idle()
+        self.send("/context")
+        expect(self.lines.last).to_contain_text("Context usage")
+
+    def terminal(self):
+        page, t = self.page, self.t
+        show = self.button("Show the terminal", "터미널로 보기")
+        show.click()
+        screen = page.locator(".xterm-screen")
+        expect(screen).to_be_visible()
+        expect(page.locator(".cli")).to_have_count(0)
+        expect(show).to_have_attribute("aria-pressed", "true")
+        expect(self.button("Open everything", "전부 펼치기")).to_have_count(0)
+        # What is typed there and not sent would become part of a message.
+        page.locator(".xterm-helper-textarea").focus()
+        page.wait_for_timeout(300)
+        page.keyboard.type("left over", delay=30)
+        page.wait_for_timeout(500)
+        show.click()
+        expect(self.line).to_be_focused()
+        self.line.fill("hello")
+        self.press("Enter")
+        clear = page.get_by_role("button", name=t("Clear it and send", "지우고 보내기"))
+        expect(clear).to_be_visible()
+        # The message is not lost meanwhile.
+        expect(self.line).to_have_value("hello")
+        self.look("conflict")
+        clear.click()
+        expect(self.lines.last).to_contain_text("You said:")
+        expect(self.lines.last).to_contain_text("hello")
+        self.idle()
+        # A menu there takes no message either. It is closed where it is.
+        self.line.fill("/menu")
+        self.press("Escape", "Enter")  # the first closes the list of commands
+        expect(self.line).to_have_value("")
+        page.wait_for_timeout(1500)
+        self.line.fill("after the menu")
+        self.press("Enter")
+        strip = page.get_by_role("alert").filter(has_text=t("The terminal waits for something", "터미널이 입력을 기다리고 있습니다"))
+        expect(strip).to_be_visible()
+        expect(self.line).to_have_value("after the menu")
+        strip.get_by_role("button").click()
+        expect(screen).to_be_visible()
+        page.locator(".xterm-helper-textarea").focus()
+        page.wait_for_timeout(300)
+        self.press("Escape")
+        page.wait_for_timeout(500)
+        show.click()
+        expect(self.line).to_have_value("after the menu")
+        self.press("Enter")
+        expect(self.lines.last).to_contain_text("after the menu")
+        self.idle()
+        # The choice holds for the session while the app runs.
+        show.click()
+        page.get_by_role("button", name=t("New tab", "새 탭"), exact=True).click()
+        page.get_by_role("menuitem", name=re.compile("^" + t("Terminal ?[A-Z]", "터미널"))).first.click()
+        expect(show).to_have_count(0)
+        page.locator(".group.main .tab").first.locator(".tab-main").click()
+        expect(show).to_have_attribute("aria-pressed", "true")
+        show.click()
+        expect(self.line).to_be_focused()
+
+    def files(self):
+        page, t = self.page, self.t
+        # A picture from the clipboard goes to the agent's device first.
+        page.evaluate("""() => {
+          const data = new DataTransfer();
+          data.items.add(new File([new Uint8Array(700000)], "screen shot.png", { type: "image/png" }));
+          document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+        }""")
+        row = page.locator(".cli-queue", has_text="screen shot.png")
+        expect(row).to_be_visible()
+        expect(row.get_by_role("status")).to_have_count(0)
+        self.look("file")
+        self.line.fill("look at this")
+        self.press("Enter")
+        expect(self.lines.last).to_contain_text("You said:")
+        expect(self.lines.filter(has_text="look at this").first).to_contain_text(t("1 picture", "사진 1장"))
+        expect(row).to_have_count(0)
+        self.idle()
+
+    # ---- A long one
+
+    def history(self):
+        page, t = self.page, self.t
+        self.send("history 1000")
+        expect(self.lines.last).to_contain_text("That was long ago.", timeout=60000)  # a busy computer takes long to write it
+        assert self.at_end()
+        assert self.lines.count() < 90, self.lines.count()
+        # Up to the top, reading as it goes. What is on the screen stays where it is.
+        self.flow.hover()
+        for _ in range(400):
+            page.mouse.wheel(0, -2500)
+            page.wait_for_timeout(25)
+            if self.lines.filter(has_text="history 1000").count():
+                break
+        assert self.lines.count() < 120, self.lines.count()
+        expect(self.lines.filter(has_text=re.compile("Question 1$"))).to_have_count(1)
+        self.line.fill("slow 60")
+        self.line.press("Enter")
+        # Sending goes to the end. From there up again, while it writes.
+        self.seen("This is line 5 ")
+        assert self.at_end()
+        self.flow.hover()
+        page.mouse.wheel(0, -700)
+        page.wait_for_timeout(300)
+        first = page.evaluate("""() => { const box = document.querySelector(".cli-flow"), top = box.getBoundingClientRect().top;
+          const line = [...box.querySelectorAll(".cli-line")].find((e) => e.getBoundingClientRect().top >= top); window.kept = line; return line.getBoundingClientRect().top; }""")
+        moved = page.evaluate("""async (first) => { let most = 0; const until = performance.now() + 2500;
+          while (performance.now() < until) { await new Promise(requestAnimationFrame); most = Math.max(most, Math.abs(window.kept.getBoundingClientRect().top - first)); } return most; }""", first)
+        assert moved < 1.5, f"what is read moved by {moved}"
+        assert not self.at_end()
+        self.flow.focus()
+        self.press("End")
+        page.wait_for_timeout(200)
+        assert self.at_end()
+        self.line.focus()
+        self.press("Escape")
+        self.idle()
+        # A command folds when it is done, but not while the user is further up and may be reading it.
+        for reads in (False, True):
+            self.send("run 16")
+            self.seen("part 5")
+            if reads:
+                self.flow.hover()
+                page.mouse.wheel(0, -120)
+            expect(self.lines.last).to_contain_text("It is made.")
+            expect(self.tool("Bash").locator("button.cli-head")).to_have_attribute("aria-expanded", "true" if reads else "false")
+        self.idle()
+
+    # ---- Codex, where that is different
+
+    def codex(self):
+        page, t = self.page, self.t
+        # It asks before it starts, and nothing can be sent until then.
+        expect(self.ask).to_contain_text(t("May the agent start in this folder?", "이 폴더에서 에이전트를 시작할까요?"))
+        expect(self.picks).to_have_count(3)
+        expect(page.locator(".cli-type")).to_have_class(re.compile("away"))
+        self.look("codex-trust")
+        # The third one ends the session. Escape must not come near it.
+        page.wait_for_timeout(700)
+        self.press("Escape")
+        expect(self.picks).to_have_count(3)
+        self.press("1")
+        expect(self.ask).to_have_count(0)
+        # Codex starts only now, and takes nothing before that.
+        expect(self.button("Send", "보내기")).to_be_enabled()
+        self.send("work")
+        expect(self.lines.last).to_contain_text("Refunds take an amount and a reason now.")
+        self.idle()
+        expect(self.lines.filter(has_text="Looking at refunds")).not_to_contain_text("**")
+        # What Codex could change here is only shown.
+        status = page.locator(".cli-status")
+        expect(status).to_contain_text("%")
+        expect(status.locator("button, select, input")).to_have_count(0)
+        self.look("codex-work")
+        # One step changes two files.
+        self.send("edit")
+        expect(self.ask).to_contain_text("reasons.ts")
+        self.look("codex-edit")
+        page.wait_for_timeout(700)
+        self.press("1")
+        expect(self.lines.last).to_contain_text("Done.")
+        self.tool("Edit").locator("button.cli-head").click()
+        expect(self.tool("Edit").get_by_text("export const reasons = [];")).to_be_visible()
+        self.idle()
+        # An ask that nobody waits for leaves the input alone.
+        self.send("async")
+        expect(self.ask).to_contain_text("Which color?")
+        expect(self.lines.last).to_contain_text("I asked and go on.")
+        expect(self.line).to_be_focused()
+        self.look("codex-optional")
+        self.idle()
+        # It outlives the turn, and is there as well when the conversation is opened again.
+        page.reload()
+        expect(self.ask).to_contain_text("Which color?")
+        page.wait_for_timeout(700)
+        self.picks.filter(has_text="Blue").click()
+        expect(self.ask).to_contain_text("Any other wish?")
+        # This one has nothing to choose from, only an answer of one's own.
+        self.press("Enter")
+        self.ask.locator("textarea").fill("No")
+        self.press("Enter")
+        expect(self.ask.get_by_role("button", name=t("Send", "보내기"), exact=True)).to_be_focused()
+        self.press("Enter")
+        expect(self.ask).to_have_count(0)
+        self.idle()
+        # An ask is in the terminal as well. Answered there, it goes from here.
+        other = page.context.new_page()
+        other.goto(self.world.daemon.url(self.world.origin))
+        other.locator(".side .task").first.click()
+        other.get_by_role("button", name=t("Show the terminal", "터미널로 보기"), exact=True).click()
+        expect(other.locator(".xterm-screen")).to_be_visible()
+        page.bring_to_front()
+        self.line.fill("ask")
+        self.press("Enter")
+        self.press(*"next")
+        expect(self.ask).to_contain_text("pnpm test auth")
+        other.bring_to_front()
+        other.locator(".xterm-helper-textarea").focus()
+        other.wait_for_timeout(500)
+        other.keyboard.press("Enter")
+        page.bring_to_front()
+        expect(self.ask).to_have_count(0)
+        expect(self.lines.last).to_contain_text("Done.")
+        expect(self.line).to_have_value("next")
+        other.close()
+
+
+PARTS = ("works", "fails", "asks", "questions", "agents", "background", "queue", "commands", "terminal", "files")
+
+
+def go_through(language, size, agent, parts):
+    with tempfile.TemporaryDirectory(prefix="worky-agent-", ignore_cleanup_errors=True) as tmp, frontend() as origin, sync_playwright() as pw:
+        world = World(Path(tmp).resolve(), origin)
+        browser = pw.chromium.launch(executable_path=os.environ.get("WORKY_BROWSER"))
+        errors = []
+        try:
+            page = browser.new_context(locale=language, reduced_motion="reduce", viewport=dict(zip(("width", "height"), size))).new_page()
+            page.set_default_timeout(15000)
+            page.on("pageerror", lambda e: errors.append(e.stack))
+            # A page of the same address that is not the app, which would look for a daemon.
+            page.goto(origin + "/nothing-here")
+            world.call(page, "project.add", path=str(world.repo))
+            world.session(page, agent)
+            page.goto(world.daemon.url(origin))
+            page.locator(".side .task").first.click()
+            tour = Tour(page, world, language)
+            try:
+                for part in parts:
+                    getattr(tour, part)()
+                    print(language, part, "passed", flush=True)
+                assert not errors, errors
+            except Exception:
+                shot(page, "agent-failure")
+                print("Page errors:", errors)
+                raise
+        finally:
+            browser.close()
+            world.close()
+
+
+def main():
+    expect.set_options(timeout=15000)
+    asked = sys.argv[1:] or [*PARTS, "history", "codex"]
+    has_codex = (SOURCE / "internal/codextest/codex").is_dir()
+    for language, size in (("ko", (1280, 800)), ("en", (900, 620))):
+        if parts := [part for part in PARTS if part in asked]:
+            go_through(language, size, "claude", parts)
+        # In a conversation of its own, so that it begins at the top.
+        if "history" in asked:
+            go_through(language, size, "claude", ["history"])
+        if "codex" in asked and has_codex:
+            go_through(language, size, "codex", ["codex"])
+    if "codex" in asked and not has_codex:
+        print("codex skipped: this daemon has no source for the conversations of Codex")
+    print("agent: ok")
+
+
+if __name__ == "__main__":
+    main()

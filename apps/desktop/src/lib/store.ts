@@ -6,7 +6,6 @@ import { batch, computed, signal } from "@preact/signals";
 import type {
   Account,
   DeviceList,
-  DeviceSide,
   EventMessage,
   GitStatus,
   HostOS,
@@ -17,10 +16,12 @@ import type {
 } from "@worky/protocol";
 
 import { accountsChanged, loadAccounts } from "./accounts.ts";
+import { agentChanged, agentOutput, agentsLost } from "./agentFeed.ts";
 import { checkTeams, forgetTeams, loadTeams, openTeam, teamChanged, teamRemoved } from "./teams.ts";
 import { agentOf, isShell, modelOf, statusOf, titleOf, worst, type Status } from "./agents.ts";
 import { DaemonClient, type ConnectionState } from "./daemon.ts";
 import { devices } from "./devices.ts";
+import { found } from "./folders.ts";
 import { t } from "./i18n.ts";
 import { arrange, neighbor, placeTab, type Pane, type PaneLayout } from "./layout.ts";
 import { baseName, samePath } from "./paths.ts";
@@ -28,7 +29,7 @@ import { load, save } from "./util.ts";
 import { canIntegrateClaude } from "./usage.ts";
 import { agentCommand, forgetProfile, launcherCommand, optionsFor, overrides, prefs, settings, showsUsage } from "./preferences.ts";
 import { parallelPlan, splitRequest, type Edit } from "./planning.ts";
-import { runChanged, submitPlan, watchRuns } from "./runs.ts";
+import { rememberOrigin, runChanged, submitPlan, watchRuns } from "./runs.ts";
 import { canRequest, recordLaunch } from "./requests.ts";
 import { messageFor } from "./validation.ts";
 import { changed, reconnected, watchDir, type Listener } from "./watch.ts";
@@ -165,29 +166,24 @@ export const now = signal(Date.now());
 export const notice = signal<{ text: string; failed: boolean; code?: string } | null>(null);
 
 export type Dialog =
-  | { kind: "decisions" }
+  | { kind: "run-add"; hostId: string; runId: string }
   | { kind: "workspace"; project?: string }
-  | { kind: "project"; mode?: "open" | "new" | "clone" }
+  | { kind: "project"; mode?: "open" | "clone" }
   | { kind: "host"; hostId?: string }
   | { kind: "device-link" }
-  | { kind: "device-rename"; deviceId: string; side: DeviceSide; name: string }
-  | { kind: "rename"; hostId: string; projectId?: string; sessionId?: string; accountId?: string; name: string }
   | { kind: "sign-in"; hostId: string; account: Account; fresh: boolean }
-  | { kind: "title"; workspace: WorkspaceRef; name: string }
-  | { kind: "file-rename"; workspace: WorkspaceRef; path: string }
-  | { kind: "sync"; workspace: WorkspaceRef }
-  | { kind: "launch"; workspace: WorkspaceRef }
+  | { kind: "remote"; workspace: WorkspaceRef }
   | { kind: "team-join"; hostId: string }
   | { kind: "team-members"; hostId: string; teamId: string }
   | { kind: "team-item"; hostId: string; teamId: string; itemId?: string }
   | { kind: "save-changes"; keys: string[]; quit: boolean; resolve: (ok: boolean) => void }
-  | { kind: "confirm"; message: string; detail: string; action: string; resolve: (ok: boolean) => void };
+  | { kind: "confirm"; message: string; detail: string; action: string; final: boolean; resolve: (ok: boolean) => void };
 export const dialog = signal<Dialog | null>(null);
 
-/** Asks the user to confirm something that cannot be undone. */
-export function ask(message: string, action: string, detail = ""): Promise<boolean> {
+/** Asks the user before something happens. `final` is for what cannot be undone, and for nothing else. */
+export function ask(message: string, action: string, detail = "", final = false): Promise<boolean> {
   return new Promise((resolve) => {
-    dialog.value = { kind: "confirm", message, detail, action, resolve };
+    dialog.value = { kind: "confirm", message, detail, action, final, resolve };
   });
 }
 
@@ -277,6 +273,8 @@ async function loadHost(hostId: string): Promise<void> {
   patchHost(hostId, { os: hello.host.os, hostname: hello.host.hostname, clientId: hello.clientId,
     version: hello.daemon.version, capabilities: hello.capabilities ?? [], taskAgents: hello.taskAgents, runSlots: hello.runSlots });
   watchRuns(hostId, client, report);
+  // From now on this window can show what an agent asks, also a subagent.
+  if (hello.capabilities?.includes("agent.subscribe")) void client.request("agent.subscribe").catch(() => {});
   const changes = new Map<string, Project | null>();
   projectChanges.set(hostId, changes);
   void readPrograms(hostId).catch(() => {});
@@ -320,6 +318,8 @@ function onEvent(hostId: string, message: EventMessage): void {
   const list = sessions.value[hostId] ?? [];
   switch (message.event) {
     case "run.changed": runChanged(hostId, message.data); break;
+    case "agent.changed": agentChanged(clientOf(hostId), message.data); break;
+    case "agent.output": agentOutput(clientOf(hostId), message.data); break;
     case "session.created":
     case "session.updated": {
       const next = message.data.session;
@@ -339,6 +339,7 @@ function onEvent(hostId: string, message: EventMessage): void {
       if (dialog.peek()?.kind === "device-link") dialog.value = null;
       say(t(`${message.data.device.name} is connected`, `${message.data.device.name} 기기를 연결했습니다`));
       break;
+    case "folder.found": found.value = { hostId, ...message.data }; break;
     case "session.closed":
       closedWhileLoading.get(hostId)?.add(message.data.sessionId);
       sessions.value = {
@@ -393,7 +394,10 @@ function connect(config: HostConfig): void {
         save("lastOpen", lastOpen);
       }
       patchHost(config.id, { state, detail, ready: false, lastOpen: lastOpen[config.id] });
-      if (state !== "open") watchRuns(config.id);
+      if (state !== "open") {
+        watchRuns(config.id);
+        agentsLost(client);
+      }
       if (state === "open") {
         // What was known before the connection dropped may be out of date.
         sessions.value = { ...sessions.value, [config.id]: [] };
@@ -724,7 +728,10 @@ export const panes = computed(() => {
   return arrange(tabs.value, layouts.value[key] ?? {}, activeTab.value[key]);
 });
 
-export const frontTab = computed(() => panes.value.front ?? null);
+/** The task whose empty line is shown over its tabs, by key. */
+export const blank = signal("");
+
+export const frontTab = computed(() => (current.value && blank.value === current.value.key ? null : panes.value.front ?? null));
 
 export const counts = computed(() => {
   const all = allWorkspaces.value;
@@ -741,10 +748,12 @@ export { agentOf, modelOf, titleOf };
 
 export function select(ws: WorkspaceRef | null): void {
   if (ws) settings.value = openTeam.value = null;
+  blank.value = "";
   selected.value = ws ? { hostId: ws.hostId, projectId: ws.projectId, path: ws.path } : null;
 }
 
 export function showTab(ws: Workspace, tabId: string): void {
+  blank.value = "";
   if (activeTab.peek()[ws.key] === tabId) return;
   const layout = layouts.peek()[ws.key] ?? {};
   batch(() => {
@@ -880,6 +889,7 @@ async function startParallel(ws: Workspace, command: string[], request: string, 
     }
     const plan = parallelPlan(ws.projectId, status.head, edits, command, hello.runSlots!, hello.capabilities?.includes("worker.inbox"));
     const receipt = await submitPlan(client, plan);
+    rememberOrigin(receipt.runId, ws.key);
     runChanged(ws.hostId, receipt);
     recordLaunch(start);
     say(t("Started in separate branches", "별도 브랜치에서 작업을 시작했습니다"));

@@ -117,6 +117,8 @@ def main():
         question = None
         if name == "edit-1" and "언어 선택" in sys.argv[-1]:
             question = worker("ask", "--async", "문서에 쓸 언어를 골라 주세요.")
+        elif name == "edit-1" and "choose the language" in sys.argv[-1]:
+            question = worker("ask", "--async", "Which language should the documents be in?")
         if name == "edit-2":
             assert "edit-1" in [p["id"] for p in inbox["peers"]]
             assert int(worker("share", "edit-1", "interface", "GET /v2/example")) > 0
@@ -126,7 +128,7 @@ def main():
             out.write("\nVerified " + name + "\n")
         if question:
             answer = worker("wait", question)
-            assert answer == "한국어"
+            assert answer == ("한국어" if "언어 선택" in sys.argv[-1] else "English"), answer
             update, = json.loads(worker("inbox"))["updates"]
             assert (update["from"], update["topic"], update["state"]) == ("edit-2", "interface", "fetched")
             with open(path, "a", encoding="utf-8", newline="\n") as out:
@@ -139,15 +141,15 @@ def main():
                         "-c", "commit.gpgsign=false", "commit", "-m", name], check=True)
         return
     folder = Path(os.environ["WORKY_FIXTURES"])
-    if sys.argv[-1].endswith("내보내기 요청 & %PATH%"):
+    if sys.argv[-1].endswith(("내보내기 요청 & %PATH%", "the export & %PATH%")):
         request = sys.argv[-1]
-        assert request.startswith("요청 범위만")
+        assert request.startswith(("요청 범위만", "Do only what is asked"))
         ctl = os.environ["WORKYD"]
 
         def call(*args):
             return subprocess.check_output([ctl, *args], encoding="utf-8").strip()
 
-        question = call("ask", "--async", "파일 형식을 선택해 주세요.")
+        question = call("ask", "--async", "파일 형식을 선택해 주세요." if "요청" in request else "Which format should the files have?")
         assert json.loads(call("check", question)) == {"pending": True}
         # The same process does useful work while the decision is still open.
         (folder / "continued").write_text(json.dumps(sys.argv[2:-1]), encoding="utf-8")
@@ -175,7 +177,12 @@ def main():
             login.unlink(missing_ok=True)
             return
         print("Opening browser to sign in…")
-        who = input("Paste code here if prompted > ").strip()
+        if (Path(os.environ["WORKY_FIXTURES"]) / "says-little").exists():
+            who = input("? ").strip()
+        else:
+            print("If the browser didn't open, visit: https://claude.example/oauth/authorize?code=true&client_id=" + "0123456789abcdef" * 8 + "&state=fixture")
+            while (who := input("Paste code here if prompted > ").strip()) == "wrong":
+                print("Invalid code. Please make sure the full code was copied.")
         if not who:
             sys.exit(1)
         login.write_text(who, encoding="utf-8")

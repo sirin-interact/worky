@@ -73,7 +73,9 @@ func Status(path string) (protocol.GitStatusResult, *protocol.Error) {
 	tracked := func(f protocol.GitFile) bool { return f.Index != "?" }
 	if !slices.ContainsFunc(res.Files, tracked) {
 		// Nothing for git to compare.
-	} else if out, err := git(queryLimit, res.Root, "diff", "--numstat", "-z", "HEAD"); err == nil {
+		// The dashes say that HEAD is the commit, also where a file is called
+		// head.
+	} else if out, err := git(queryLimit, res.Root, "diff", "--numstat", "-z", "HEAD", "--"); err == nil {
 		counts := parseNumstat(out)
 		for i := range res.Files {
 			if n, ok := counts[res.Files[i].Path]; ok {

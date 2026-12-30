@@ -92,7 +92,7 @@ export async function deleteEntry(ws: Workspace, path: string, folder: boolean) 
   try {
     checkEntry(ws, path);
     if (!await ask(t(`Delete ${baseName(path)}?`, josa(baseName(path), "을", "를") + " 삭제할까요?"), t("Delete", "삭제"),
-      folder ? t("Everything in it goes too. You can't undo this.", "안에 있는 파일도 모두 삭제되며 복구할 수 없습니다.") : t("You can't undo this.", "삭제하면 복구할 수 없습니다."))) return;
+      folder ? t("Everything in it goes too. You can't undo this.", "안에 있는 파일도 모두 삭제되며 복구할 수 없습니다.") : t("You can't undo this.", "삭제하면 복구할 수 없습니다."), true)) return;
     checkEntry(ws, path);
     await clientOf(ws.hostId).request("fs.remove", { path, ...(folder ? { recursive: true } : {}) });
     retarget(ws, path);

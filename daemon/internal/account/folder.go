@@ -116,15 +116,20 @@ func unshared(agent protocol.Agent, home string) (only []string) {
 // removeFolder removes the directory of an account. The links go first, and
 // one by one: what they lead to is the user's.
 func removeFolder(dir string) error {
+	// What is gone already, the directory itself or something in it that a
+	// program still deletes, is no reason to leave the rest.
+	gone := func(err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
 	err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
 		if err != nil || !isLink(path) {
-			return err
+			return gone(err)
 		}
-		return os.Remove(path)
+		return gone(os.Remove(path))
 	})
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
 	if err != nil {
 		return err
 	}
@@ -287,5 +292,10 @@ func followText(theirs []byte, home, name string) error {
 	if same && bytes.Equal(before, theirs) || !same && !untouched {
 		return nil
 	}
-	return errors.Join(statefile.Replace(path, theirs), statefile.Replace(base, theirs))
+	// The copy says what the account was given. Were it written without the
+	// file, the file would count as the account's own from then on.
+	if err := statefile.Replace(path, theirs); err != nil {
+		return err
+	}
+	return statefile.Replace(base, theirs)
 }

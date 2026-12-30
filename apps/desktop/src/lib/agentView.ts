@@ -1,0 +1,190 @@
+// What the user has set for the agent of a session, and what they do with it.
+// It lasts as long as the window: how a session is shown, what is typed for its
+// agent and not sent yet, and the messages that are on their way.
+
+import { effect, signal } from "@preact/signals";
+import { MAX_AGENT_MESSAGE, MAX_FILE_CHUNK, type AgentAnswerParams, type AgentCommand, type Session } from "@worky/protocol";
+
+import { t } from "./i18n.ts";
+import { join } from "./paths.ts";
+import { clientOf, hostOf, hosts, report, select, sessions, showTab, supports, type Host, type Workspace } from "./store.ts";
+import { toBase64 } from "./util.ts";
+
+/** The thin list over the input: which one it is, the line that is open in it, and whether that has the whole view. */
+export interface Dock {
+  list: "agents" | "commands";
+  open?: string;
+  whole?: boolean;
+}
+export interface Attached {
+  name: string;
+  /** On the agent's device, once it is there. */
+  path?: string;
+}
+export interface Outgoing {
+  id: string;
+  text: string;
+  files: string[];
+}
+export interface Draft {
+  text: string;
+  files: Attached[];
+}
+
+const EMPTY: Draft = { text: "", files: [] };
+const inTerminal = signal<Record<string, boolean>>({});
+const unfolded = signal<Record<string, boolean>>({});
+const docks = signal<Record<string, Dock | undefined>>({});
+const drafts = signal<Record<string, Draft>>({});
+const outgoing = signal<Record<string, Outgoing[]>>({});
+/** Whether a line was opened or folded by the user, by session and then by step. */
+const folds = new Map<string, Map<string, boolean>>();
+
+/** Whether the app can draw what the agent of a session does. */
+export const isReadable = (host: Host, session: Session): boolean => !!session.readable && supports(host, "agent.open");
+export const showsView = (host: Host, session: Session): boolean => isReadable(host, session) && !inTerminal.value[session.id];
+export const isUnfolded = (id: string): boolean => !!unfolded.value[id];
+export const dockOf = (id: string): Dock | undefined => docks.value[id];
+export const draftOf = (id: string): Draft => drafts.value[id] ?? EMPTY;
+export const outgoingOf = (id: string): Outgoing[] => outgoing.value[id] ?? [];
+export const foldsOf = (id: string): Map<string, boolean> => folds.get(id) ?? folds.set(id, new Map()).get(id)!;
+
+export function unfoldAll(id: string, all = !unfolded.peek()[id]): void {
+  unfolded.value = { ...unfolded.peek(), [id]: all };
+  folds.delete(id);
+}
+export function setDock(id: string, dock: Dock | undefined): void {
+  docks.value = { ...docks.peek(), [id]: dock };
+}
+export function setDraft(id: string, change: Partial<Draft>): void {
+  drafts.value = { ...drafts.peek(), [id]: { ...(drafts.peek()[id] ?? EMPTY), ...change } };
+}
+
+/** Has the terminal shown in place of the view, or the view again. */
+export function showTerminal(host: Host, session: Session, on = true): void {
+  inTerminal.value = { ...inTerminal.peek(), [session.id]: on };
+  if (on) handBack(host, session);
+}
+
+/** Leaves to the terminal what the agent asks, for who looks at that. */
+export function handBack(host: Host, session: Session): void {
+  if (supports(host, "agent.handBack")) clientOf(host.config.id).request("agent.handBack", { sessionId: session.id }).catch(() => {});
+}
+
+/** Goes to a session, and has one of its subagents open over the input. */
+export function showAgent(ws: Workspace, session: Session, agentId: string): void {
+  select(ws);
+  showTab(ws, "s:" + session.id);
+  inTerminal.value = { ...inTerminal.peek(), [session.id]: false };
+  setDock(session.id, { list: "agents", open: agentId });
+}
+
+// A session that is gone leaves nothing behind.
+effect(() => {
+  if (!hosts.value.length || hosts.value.some((host) => !host.ready)) return;
+  const alive = new Set(Object.values(sessions.value).flat().map((session) => session.id));
+  for (const kept of [inTerminal, unfolded, docks, drafts, outgoing]) {
+    const list = kept.peek() as Record<string, unknown>;
+    if (Object.keys(list).every((id) => alive.has(id))) continue;
+    (kept as { value: Record<string, unknown> }).value = Object.fromEntries(Object.entries(list).filter(([id]) => alive.has(id)));
+  }
+  for (const id of folds.keys()) if (!alive.has(id)) folds.delete(id);
+});
+
+/** Resolves once a device is connected again, or gives up after a minute. */
+function connected(hostId: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let stop = () => {};
+    let done = false;
+    const end = (ok: boolean) => {
+      done = true;
+      window.clearTimeout(timer);
+      stop();
+      resolve(ok);
+    };
+    const timer = window.setTimeout(() => end(false), 60_000);
+    stop = hosts.subscribe(() => { if (!done && hostOf(hostId)?.ready) queueMicrotask(() => end(true)); });
+    if (done) stop();
+  });
+}
+
+/**
+ * Sends a message. It is on its way until the agent has it or says no. When the
+ * answer got lost it is sent again: with the same id it counts once.
+ */
+export async function sendMessage(hostId: string, sessionId: string, text: string, files: string[], how: { now?: boolean; clear?: boolean } = {}): Promise<{ queued: boolean }> {
+  if (new TextEncoder().encode(text).length > MAX_AGENT_MESSAGE) throw new Error(t("This message is too long. Send it as a file.", "메시지가 너무 깁니다. 파일로 보내세요."));
+  const message: Outgoing = { id: crypto.randomUUID(), text, files };
+  const change = (list: (now: Outgoing[]) => Outgoing[]) => { outgoing.value = { ...outgoing.peek(), [sessionId]: list(outgoing.peek()[sessionId] ?? []) }; };
+  change((now) => [...now, message]);
+  try {
+    for (let left = 3; ; left--) {
+      try {
+        return await clientOf(hostId).request("agent.send", { sessionId, id: message.id, text, ...(files.length ? { files } : {}), ...how });
+      } catch (error) {
+        const { code } = error as { code?: string };
+        if (!left || code !== "disconnected" && code !== "timeout" || !await connected(hostId)) throw error;
+      }
+    }
+  } finally {
+    change((now) => now.filter((other) => other.id !== message.id));
+  }
+}
+
+/** Puts a message that waits back into the input, in front of what is there. */
+export async function takeBack(hostId: string, sessionId: string, id: string): Promise<void> {
+  try {
+    const { text, files } = await clientOf(hostId).request("agent.takeBack", { sessionId, id });
+    const draft = drafts.peek()[sessionId] ?? EMPTY;
+    setDraft(sessionId, {
+      text: [text, draft.text].filter(Boolean).join("\n"),
+      files: [...files.map((path) => ({ name: path.split(/[\\/]/).at(-1)!, path })), ...draft.files],
+    });
+  } catch (error) {
+    // The agent has just read it.
+    if (!["conflict", "not_found"].includes((error as { code?: string }).code ?? "")) report(error);
+  }
+}
+
+export async function answerAsk(hostId: string, params: AgentAnswerParams): Promise<void> {
+  await clientOf(hostId).request("agent.answer", params);
+}
+
+export async function interrupt(hostId: string, sessionId: string, turn: string): Promise<void> {
+  try {
+    await clientOf(hostId).request("agent.interrupt", { sessionId, turn });
+  } catch (error) {
+    // The turn was over already.
+    if ((error as { code?: string }).code !== "conflict") report(error);
+  }
+}
+
+const MOST_UPLOAD = 8 * 1024 * 1024;
+/** Brings a file from this computer to the agent's device. */
+export async function upload(host: Host, folder: string, file: File): Promise<string> {
+  if (file.size > MOST_UPLOAD) throw new Error(t(`${file.name} is over 8 MB.`, `${file.name} 파일이 8MB를 넘습니다.`));
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const client = clientOf(host.config.id);
+  const name = file.name.replace(/[^\p{L}\p{N}._ -]+/gu, "_").replace(/^\.+|[. ]+$/g, "").slice(-80) || "file";
+  const path = join(folder, Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + "-" + name, host.os);
+  const id = crypto.randomUUID();
+  if (!bytes.length) await client.request("fs.write", { path, data: "", exclusive: true });
+  for (let offset = 0; offset < bytes.length; offset += MAX_FILE_CHUNK) {
+    await client.request("fs.save", { path, upload: id, data: toBase64(bytes.subarray(offset, offset + MAX_FILE_CHUNK)), offset, size: bytes.length, exclusive: true });
+  }
+  return path;
+}
+
+const known = new Map<string, Promise<AgentCommand[]>>();
+/** What a message to the agent can begin with. Asked for once while the view is there. */
+export function commandsOf(hostId: string, sessionId: string): Promise<AgentCommand[]> {
+  const kept = known.get(sessionId);
+  if (kept) return kept;
+  const asked = clientOf(hostId).request("agent.commands", { sessionId }).then((result) => result.commands).catch(() => {
+    known.delete(sessionId);
+    return [];
+  });
+  known.set(sessionId, asked);
+  return asked;
+}
+export const forgetCommands = (sessionId: string): void => void known.delete(sessionId);

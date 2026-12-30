@@ -2,6 +2,8 @@
 // The Go side lives in daemon/internal/protocol. Change both together.
 import type { AccountList, AccountMethods } from "./accounts.ts";
 import type { DeviceEvents, DeviceMethods } from "./devices.ts";
+import type { AgentChanged, AgentMethods, AgentOutput, SessionAgent } from "./agent.ts";
+import type { FolderEvents, FolderMethods } from "./folders.ts";
 import type { ManagedSession, RunCommands, RunQueries, RunReceipt } from "./runs.ts";
 import type { Team, TeamMethods } from "./team.ts";
 
@@ -96,6 +98,10 @@ export interface Session {
   conversation?: string;
   /** The agent's last turn ended because its account had reached a limit. */
   limited?: boolean;
+  /** `agent.open` can show the conversation of the agent. */
+  readable?: boolean;
+  /** The subagents that run now. */
+  agents?: SessionAgent[];
   /** The daemon ended the agent because it had nothing to do. The session is
    * exited, and goes on with `session.restart` and `resume`. */
   asleep?: boolean;
@@ -444,7 +450,7 @@ export interface RateWindow {
 }
 
 /** Every method, with its params and result. */
-export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMethods, DeviceMethods {
+export interface Methods extends RunCommands, RunQueries, AccountMethods, AgentMethods, TeamMethods, DeviceMethods, FolderMethods {
   "host.info": { params: Empty; result: HostInfo };
   "project.inspect": { params: { path: string }; result: Repository };
   "project.init": { params: { path: string; branch: string; existing: boolean }; result: { project: Project } };
@@ -505,9 +511,11 @@ export interface Methods extends RunCommands, RunQueries, AccountMethods, TeamMe
 export type Method = keyof Methods;
 
 /** Every event, with its data. */
-export interface Events extends DeviceEvents {
+export interface Events extends DeviceEvents, FolderEvents {
   "run.changed": RunReceipt;
   "account.changed": AccountList;
+  "agent.changed": AgentChanged;
+  "agent.output": AgentOutput;
   "team.changed": { team: Team };
   "team.removed": { teamId: string };
   "session.created": { session: Session };

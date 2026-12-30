@@ -3,16 +3,18 @@
 
 import { agentOf, type Status } from "../lib/agents.ts";
 import { many, t } from "../lib/i18n.ts";
-import { installed, offered, startsWith } from "../lib/launch.ts";
+import { installed, offered, startOf, startsWith, takesRequest } from "../lib/launch.ts";
 import { openSettings } from "../lib/preferences.ts";
 import {
   allWorkspaces, connectionDetail, counts, dialog, hosts, now, reconnectHost, select, showTab, startLauncher, type Workspace,
 } from "../lib/store.ts";
 import { ago } from "../lib/util.ts";
 import { QuickTask } from "./QuickTask.tsx";
+import { openLaunch } from "./Options.tsx";
+import { Asked, isAsked } from "./Questions.tsx";
 import { AgentMark, Face, Icon, StateMark, type IconName } from "./Icons.tsx";
 
-function Action({ icon, color, label, hint, disabled, onClick }: { icon: IconName; color: string; label: string; hint?: string; disabled?: boolean; onClick: () => void }) {
+function Action({ icon, color, label, hint, disabled, onClick }: { icon: IconName; color: string; label: string; hint?: string; disabled?: boolean; onClick: (event: MouseEvent & { currentTarget: HTMLButtonElement }) => void }) {
   return (
     <button type="button" class="home-row" disabled={disabled} onClick={onClick}>
       <span class="slot"><Icon name={icon} size={17} color={`var(--${color})`} /></span><span class="cut grow">{label}</span>{hint && <span class="aside">{hint}</span>}
@@ -65,14 +67,18 @@ export function Home() {
   );
 }
 
-/** An open task in which nothing runs yet. */
+/** An open task in which nothing runs yet, or one that is asked for something new. */
 export function TaskStart({ ws }: { ws: Workspace }) {
+  // Without an agent that takes requests there is only what can be opened.
+  const asks = offered(ws.host).some((l) => installed(ws.host, l.id) && takesRequest(ws.host, startOf(ws.host, l.id)));
+  // The folder of a worker says how it does, and has nothing else started in it.
+  if (isAsked(ws)) return <section class="sheet"><div class="body" /><Asked ws={ws} /></section>;
+  if (asks) return <section class="sheet"><div class="body" /><QuickTask key={ws.key} ws={ws} /></section>;
   return (
     <div class="home scroll"><div class="home-body">
       <h1 class="cut">{ws.title}</h1>
       <p class="home-rest cut">{ws.project.name}{ws.branch !== ws.title && " · " + ws.branch}</p>
       <section>
-        <QuickTask key={ws.key} ws={ws} />
         <h2>{t("Start", "시작하기")}</h2>
         {offered(ws.host).map((l) => {
           const ok = installed(ws.host, l.id);
@@ -84,7 +90,7 @@ export function TaskStart({ ws }: { ws: Workspace }) {
             </button>
           );
         })}
-        <Action icon="sliders-horizontal" color="muted" label={t("Open with options…", "옵션 바꿔서 열기…")} disabled={!ws.host.ready} onClick={() => (dialog.value = { kind: "launch", workspace: ws })} />
+        <Action icon="sliders-horizontal" color="muted" label={t("Open with options…", "옵션 바꿔서 열기…")} disabled={!ws.host.ready} onClick={(e) => openLaunch(ws, e.currentTarget)} />
       </section>
     </div></div>
   );

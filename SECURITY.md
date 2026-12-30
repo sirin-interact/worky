@@ -46,6 +46,12 @@ draws:
   for a device that was let in as well: with a program it starts here it can read
   the token and the daemon's key. Remove a device you have lost, and when someone
   may have used it, make a new token and a new key as well.
+- **Looking for folders.** To offer projects, the daemon reads the names of the
+  folders that Claude Code and Codex note to have worked in, and nothing else of
+  what they keep. Looking for a folder by name goes over the disks of this machine,
+  or with `-search home` over the user's home only. It follows no link, asks no
+  other computer and runs nothing, also when a folder or a `.git` file points
+  somewhere else.
 - **What is on disk** in the config directory: the token, the projects, and the
   sessions with their commands and the variables they were created with, the
   devices with their names, keys and addresses, and the lists of teams with the

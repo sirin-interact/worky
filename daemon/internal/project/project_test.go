@@ -875,3 +875,68 @@ func TestRemoveWhileReading(t *testing.T) {
 		t.Error("something that hangs was waited for")
 	}
 }
+
+// A worktree whose directory is missing may be on a drive that is away. Making
+// a worktree for another branch leaves it on git's books, and it is listed
+// again once it is back.
+func TestWorktreeThatIsAwayAndBack(t *testing.T) {
+	checkOften(t)
+	m, events := open(t, false)
+	p, perr := m.Add(newRepo(t, "app"))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	away, perr := m.CreateWorktree(protocol.WorktreeCreateParams{ProjectID: p.ID, Branch: "away"})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	fix, perr := m.CreateWorktree(protocol.WorktreeCreateParams{ProjectID: p.ID, Branch: "fix"})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	listed := func(what string) bool {
+		return strings.Contains(describe(events.project(p.ID).Worktrees), what)
+	}
+
+	held := away.Path + ".held"
+	if err := os.Rename(away.Path, held); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(fix.Path); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "both worktrees to be dropped from the project", func() bool {
+		return !listed("away=") && !listed("fix=")
+	})
+	if _, perr := m.CreateWorktree(protocol.WorktreeCreateParams{ProjectID: p.ID, Branch: "fix"}); perr != nil {
+		t.Fatalf("a worktree for the branch again: %v", perr)
+	}
+
+	if err := os.Rename(held, away.Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(t, away.Path, "rev-parse", "--abbrev-ref", "HEAD"); got != "away" {
+		t.Errorf("the worktree that was away has %q checked out", got)
+	}
+	eventually(t, "the worktree that is back to be listed", func() bool { return listed("away=away") })
+}
+
+// A repository made with --separate-git-dir has its own directory anywhere,
+// and git then lists that directory as the main worktree.
+func TestRepositoryWithItsDirectoryElsewhere(t *testing.T) {
+	dir := tempDir(t)
+	tree, store := filepath.Join(dir, "app"), filepath.Join(dir, "store.git")
+	run(t, dir, "init", "--separate-git-dir", store, tree)
+	commit(t, tree, "a", "first")
+
+	l, err := listWorktrees(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameFile(l.main, tree) || len(l.worktrees) != 1 || !sameFile(l.worktrees[0].Path, tree) || !l.worktrees[0].Main {
+		t.Errorf("listing = %+v, want the main worktree at %s", l, tree)
+	}
+	if len(l.known) != 1 || l.known[0] != l.main {
+		t.Errorf("known = %v, want %s", l.known, l.main)
+	}
+}

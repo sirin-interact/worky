@@ -25,6 +25,18 @@ export function syncBlock(remote: GitRemote, action: SyncAction, unsaved: boolea
   return "";
 }
 
+/** What there is to do between a branch and a remote. Only one of these is the main button. */
+export type SyncStep = SyncAction | "merge";
+export function syncStep(remote: GitRemote): SyncStep {
+  const { branch, head, known, ahead, behind } = remote;
+  if (!branch || !head) return "fetch";
+  // Where commits go elsewhere than they come from, what is here says nothing of what is there.
+  if (remote.pushUrl !== remote.fetchUrl) return known && behind > 0 && !ahead ? "pull" : "push";
+  if (!known) return remote.tracking ? "fetch" : "push";
+  if (behind > 0) return ahead > 0 ? "merge" : "pull";
+  return ahead > 0 ? "push" : "fetch";
+}
+
 export function remoteNameValid(value: string) {
   return /^[a-z0-9_][a-z0-9_.-]{0,99}$/i.test(value) &&
     !value.includes("..") && !value.endsWith(".") && !value.endsWith(".lock");

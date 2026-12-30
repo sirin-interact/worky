@@ -68,6 +68,9 @@ func (m *Manager) Report(key string, r protocol.Report) *protocol.Error {
 		if talk != "" && r.State != nil && *r.State == protocol.StateWorking {
 			s.typing.sent()
 		}
+		if talk != "" && !s.run.heard {
+			s.run.heard, changed = true, true
+		}
 		limited := s.info.Limited
 		if r.Limited != nil {
 			limited = *r.Limited

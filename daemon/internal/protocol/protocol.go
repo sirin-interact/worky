@@ -224,6 +224,10 @@ type Session struct {
 	// Limited is set when the agent's last turn ended because its account had
 	// reached a limit.
 	Limited bool `json:"limited,omitempty"`
+	// Readable says that agent.open can show the conversation of the agent.
+	Readable bool `json:"readable,omitempty"`
+	// Agents are the subagents that run now.
+	Agents []SessionAgent `json:"agents,omitempty"`
 	// Asleep is set when the daemon ended the agent because it had nothing to
 	// do. Its session is exited, and goes on with session.restart and resume.
 	Asleep bool `json:"asleep,omitempty"`

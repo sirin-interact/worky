@@ -100,7 +100,12 @@ type Manager struct {
 	env        Environment
 	accounts   Accounts
 	hold       time.Duration
-	sleepAfter int // in minutes, see SetSleepAfter
+	// See agent.go.
+	hookURL    string
+	hooksWork  func(program string) bool
+	onTyped    func(session string)
+	codex      func(CodexStart) CodexServer // see codex.go
+	sleepAfter int                          // in minutes, see SetSleepAfter
 }
 
 // Environment sees to the environment that programs inherit from this
@@ -586,18 +591,45 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 			return nil, nil, protocolError(protocol.ErrInvalidRequest, "%v", err)
 		}
 	}
-	args, remove, err := claudeArguments(name, args, sp.cwd, login.Env[envClaudeConfig], sp.statusLine, m.hookCommand(name, managed))
+	// A conversation that goes on may have begun as a direct task, and been
+	// told that it can ask its user.
+	direct := task != nil || sp.resume
+	var env []string
+	if managed {
+		env = buildEnv(login.environ(managedEnv()), login.vars(sp.env), login.Env)
+	} else {
+		extra := m.reportEnv(sp.key)
+		if direct && extra != nil {
+			extra["WORKY_WORKER_URL"] = strings.TrimSuffix(extra[envReport], "/v1/report/"+sp.key) + "/v1/worker"
+			extra["WORKY_WORKER_TOKEN"] = "direct:" + sp.key
+		}
+		env = buildEnv(login.environ(os.Environ()), login.vars(sp.env), login.Env, extra)
+	}
+	hooks := m.claudeHooks(name, append([]string{path}, program[1:]...), managed, claudeHome(login), sp.cwd, sp.key, args, env)
+	args, remove, err := claudeArguments(name, args, sp.cwd, login.Env[envClaudeConfig], sp.statusLine, &hooks)
 	if err != nil {
 		login.Done()
 		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
 	}
 	// The process has the files it was given until it is done.
-	cleanup := func() { remove(); login.Done() }
+	var server CodexServer
+	cleanup := func() {
+		if server != nil {
+			server.Close()
+		}
+		remove()
+		login.Done()
+	}
 	defer func() {
 		if run == nil {
 			cleanup()
 		}
 	}()
+	if !managed {
+		if server = m.codexServer(name, sp.key, sp.cwd, append([]string{path}, program[1:]...), args, env); server != nil {
+			args, env = append(server.Arguments(), args...), buildEnv(env, server.Env())
+		}
+	}
 	if path, args, err = launchCommand(path, append(program[1:len(program):len(program)], args...)); err != nil {
 		return nil, nil, protocolError(protocol.ErrSpawnFailed, "%v", err)
 	}
@@ -607,24 +639,13 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 		return nil, nil, protocolError(protocol.ErrInternal, "open pty: %v", err)
 	}
 
-	// A conversation that goes on may have begun as a direct task, and been
-	// told that it can ask its user.
-	direct := task != nil || sp.resume
 	cmd := exec.Command(path, args...)
-	cmd.Dir = sp.cwd
-	if managed {
-		cmd.Env = buildEnv(login.environ(managedEnv()), login.vars(sp.env), login.Env)
-	} else {
-		extra := m.reportEnv(sp.key)
-		if direct && extra != nil {
-			extra["WORKY_WORKER_URL"] = strings.TrimSuffix(extra[envReport], "/v1/report/"+sp.key) + "/v1/worker"
-			extra["WORKY_WORKER_TOKEN"] = "direct:" + sp.key
-		}
-		cmd.Env = buildEnv(login.environ(os.Environ()), login.vars(sp.env), login.Env, extra)
-	}
+	cmd.Dir, cmd.Env = sp.cwd, env
 	cmd.SysProcAttr = sysProcAttr()
 	run = &process{
 		direct: direct,
+		hooked: hooks.url != "",
+		home:   claudeHome(login),
 		pty:    pty,
 		output: make(chan []byte, 32),
 		over:   make(chan struct{}),
@@ -643,6 +664,10 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 	go run.read(reading)
 	<-reading
 	run.cleanup, run.account = cleanup, login.Account
+	if server != nil && server.Gate() != nil {
+		run.gate, run.enter = server.Gate(), server.Enter
+		return run, argv, nil
+	}
 	if err := pty.Start(cmd); err != nil {
 		run.cancel()
 		close(run.over)
@@ -769,6 +794,9 @@ func (r *process) wroteAt() time.Time { return begun.Add(time.Duration(r.lastRea
 // process is one run of a session's command, in a PTY of its own.
 type process struct {
 	direct   bool
+	hooked   bool      // it is a Claude that calls the daemon
+	heard    bool      // it has said which conversation it is in, protected by Session.mu
+	home     string    // the directory of a Claude
 	question *question // protected by Session.mu
 	pty      xpty.Pty
 	output   chan []byte   // what was read from the PTY, closed at its end
@@ -784,6 +812,14 @@ type process struct {
 	done     chan struct{} // closed when its output is logged as well
 	told     chan struct{} // closed when the session says so too
 	endOnce  sync.Once     // cancellation can race daemon shutdown
+
+	// gate is what the program waits for before it starts, or nil, and enter
+	// says whether it does with the answer. startMu guards cmd.Process and
+	// ending as long as it has not started.
+	gate    *Gate
+	enter   func(choice int) bool
+	startMu sync.Mutex
+	ending  bool
 
 	// held is set when the terminal was still in use after the process was
 	// gone. It is not to be read before done.
@@ -859,6 +895,7 @@ func (s *Session) begin(run *process, argv []string) {
 	s.run = run
 	s.info.Command, s.info.Account = argv, run.account
 	s.info.Question = nil
+	s.info.Readable, s.info.Agents = false, nil
 	s.info.Conversation, s.info.Limited = s.spec.conversation, false
 	s.typing = typing{}
 	s.info.Status, s.info.ExitCode = protocol.StatusRunning, nil
@@ -893,6 +930,51 @@ func (s *Session) follow(run *process) {
 	go s.waitLoop(run, readDone)
 }
 
+// show puts something into the terminal while its program has not started.
+func (s *Session) show(text string) {
+	s.mu.Lock()
+	e := s.take([]byte(text))
+	s.mu.Unlock()
+	s.apply(e)
+}
+
+// pass waits at the gate, if there is one, and starts the program. It reports
+// whether that runs.
+func (s *Session) pass(run *process) bool {
+	if run.gate == nil {
+		return true
+	}
+	s.show(run.gate.text)
+	<-run.gate.Done()
+	defer run.gate.pass()
+	if choice := run.gate.Choice(); choice < 0 || !run.enter(choice) {
+		return false
+	}
+	s.show("\x1b[H\x1b[2J\x1b[3J")
+	if err := run.start(); err != nil {
+		s.show("workyd: " + err.Error() + "\r\n")
+		return false
+	}
+	return true
+}
+
+// start starts a program that has waited, unless its session has ended.
+func (r *process) start() error {
+	r.startMu.Lock()
+	defer r.startMu.Unlock()
+	if r.ending {
+		return os.ErrClosed
+	}
+	return r.pty.Start(r.cmd)
+}
+
+// program returns the process, or nil when it has not started.
+func (r *process) program() *os.Process {
+	r.startMu.Lock()
+	defer r.startMu.Unlock()
+	return r.cmd.Process
+}
+
 // Info returns a snapshot of the session.
 func (s *Session) Info() protocol.Session {
 	s.mu.Lock()
@@ -924,7 +1006,9 @@ func (s *Session) Done() <-chan struct{} {
 
 func (s *Session) PID() int {
 	if r := s.process(); r != nil {
-		return r.cmd.Process.Pid
+		if p := r.program(); p != nil {
+			return p.Pid
+		}
 	}
 	return 0
 }
@@ -1118,13 +1202,22 @@ func (r *process) end() {
 }
 
 func (r *process) terminate() {
-	over := false
+	if r.gate != nil {
+		r.startMu.Lock()
+		r.ending = true
+		r.startMu.Unlock()
+		r.gate.Answer(noAnswer)
+	}
+	program := r.program()
+	over := program == nil
 	select {
 	case <-r.exited:
 		// Its id may be another process's by now.
 		over = true
 	default:
-		hangup(r.cmd.Process)
+		if !over {
+			hangup(program)
+		}
 	}
 	// Beside the wait, because on Windows this can last until the process is
 	// gone.
@@ -1134,11 +1227,11 @@ func (r *process) terminate() {
 	case <-r.done:
 		if r.held && !over {
 			<-limit
-			kill(r.cmd.Process)
+			kill(program)
 		}
 	case <-limit:
 		if !over {
-			kill(r.cmd.Process)
+			kill(program)
 		}
 	}
 	r.cancel()
@@ -1147,14 +1240,19 @@ func (r *process) terminate() {
 // abandon ends a process that nothing follows yet.
 func (r *process) abandon() {
 	r.cancel()
-	_ = r.cmd.Process.Kill()
+	program := r.program()
+	if program != nil {
+		_ = program.Kill()
+	}
 	// Closing a console on Windows can wait for its output to be read.
 	go func() {
 		for range r.output {
 		}
 	}()
 	r.closePty()
-	_ = xpty.WaitProcess(context.Background(), r.cmd)
+	if program != nil {
+		_ = xpty.WaitProcess(context.Background(), r.cmd)
+	}
 	r.cleanup()
 }
 
@@ -1192,7 +1290,9 @@ func (r *process) closePty() {
 
 func (s *Session) waitLoop(run *process, readDone <-chan struct{}) {
 	defer close(run.told)
-	_ = xpty.WaitProcess(run.ctx, run.cmd)
+	if s.pass(run) {
+		_ = xpty.WaitProcess(run.ctx, run.cmd)
+	}
 	close(run.exited)
 	// The process had its own copy of the slave end. Without ours, reading
 	// ends when the last one that uses the terminal is gone.
@@ -1304,6 +1404,14 @@ func (s *Session) Input(p []byte) {
 	if !live {
 		return
 	}
+	if run.gate != nil {
+		if show, ok := run.gate.typed(string(p)); ok {
+			if show != "" {
+				s.show(show)
+			}
+			return
+		}
+	}
 	select {
 	case run.input <- append([]byte(nil), p...):
 	default:
@@ -1387,10 +1495,16 @@ func (s *Session) shape(more int) bool {
 	s.sizeMu.Lock()
 	defer s.sizeMu.Unlock()
 	s.mu.Lock()
-	live := !s.closed && s.info.Status == protocol.StatusRunning
+	closed, live := s.closed, !s.closed && s.info.Status == protocol.StatusRunning
 	id, run, cols, rows := s.info.ID, s.run, s.info.Cols, s.info.Rows+more
 	s.mu.Unlock()
 	if !live || rows < 1 {
+		if more == 0 && !closed {
+			// The program ended while its size was another for a moment. The
+			// log goes back to the session's size, or the next program in it
+			// would be laid out a row short.
+			s.Log.Resize(uint16(cols), uint16(rows))
+		}
 		return false
 	}
 	s.Log.Resize(uint16(cols), uint16(rows))

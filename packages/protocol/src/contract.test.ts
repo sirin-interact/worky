@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import ts from "typescript";
 
+import * as agent from "./agent.ts";
 import * as frames from "./frames.ts";
 import * as messages from "./messages.ts";
 
@@ -94,7 +95,7 @@ test("both sides agree on the other messages", () => {
 });
 
 test("both sides have the same limits and versions", () => {
-  const ours: Record<string, unknown> = { ...messages, ...frames };
+  const ours: Record<string, unknown> = { ...messages, ...frames, ...agent };
   for (const [name, theirs] of Object.entries(contract.numbers)) {
     assert.equal(ours[name], theirs, name);
   }

@@ -425,7 +425,7 @@ func TestClaudeTellsWhatItDoes(t *testing.T) {
 	matchers := map[string]string{}
 	hooks := func(args ...string) []string {
 		t.Helper()
-		out, remove, err := claudeArguments("claude", args, t.TempDir(), "", false, "workyd report -hook")
+		out, remove, err := claudeArguments("claude", args, t.TempDir(), "", false, &claudeHooks{command: "workyd report -hook"})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -123,6 +123,9 @@ The daemon runs up to two workers or verifiers at once by default.
 While it waits, independent tasks can use its slot. An answer received
 while the slot is busy is saved. Once capacity is available, the original
 worker continues. Only tasks that depend on that worker wait for its result.
+If the command is cut off before the answer, as by an agent's time limit for
+a tool, the worker runs it again with the same question. It takes up the
+question that stands, or reads the answer that came meanwhile.
 With `ask --async` the worker keeps its slot until it calls `wait` with an
 unanswered ID. It can consume an early answer without a scheduling round trip.
 
@@ -188,6 +191,11 @@ fresh checkout. For the built-in whitespace check on scoped edits and
 merges it compares the pinned commits directly. A task with `approval: true`
 also requires a decision with the verified commit as `artifactId` and
 `approve` or `reject` as the choice.
+
+When a worker runs into the usage limit of Claude Code or Codex, the daemon
+starts no more workers of that agent in the run. The reason of the failed task
+says what the agent printed, which may tell when the limit resets. Then use
+`task.retry` on it. The tasks that were held go on as well.
 
 After a crash, an interrupted attempt is marked `unknown`. Confirm its
 process has stopped before using `attempt.resolveUnknown` and `task.retry`.

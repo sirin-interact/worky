@@ -89,7 +89,7 @@ export async function discard(ws: Workspace, file: GitFile): Promise<boolean> {
   const name = baseName(file.path);
   const fresh = file.index === "?";
   if (!(await ask(fresh ? t(`Delete ${name}?`, `${name} 파일을 삭제할까요?`) : t(`Discard the changes in ${name}?`, `${name}의 변경 사항을 버릴까요?`),
-    fresh ? t("Delete", "삭제") : t("Discard changes", "변경 사항 버리기"), t("You can't undo this.", "버린 내용은 복구할 수 없습니다.")))) return false;
+    fresh ? t("Delete", "삭제") : t("Discard changes", "변경 사항 버리기"), t("You can't undo this.", "버린 내용은 복구할 수 없습니다."), true))) return false;
   try {
     await clientOf(ws.hostId).request("git.discard", { path: status.root, files: [file.path] });
     const key = docKey(ws.hostId, join(status.root, file.path, ws.host.os));

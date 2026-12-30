@@ -53,12 +53,13 @@ func (m *Manager) Doze(ctx context.Context) {
 		after := time.Duration(m.sleepAfter) * time.Minute
 		m.mu.Unlock()
 		if after > 0 {
-			m.doze(after)
+			m.DozeOff(after)
 		}
 	}
 }
 
-func (m *Manager) doze(after time.Duration) {
+// DozeOff puts the agents to sleep that have rested for that long.
+func (m *Manager) DozeOff(after time.Duration) {
 	for _, s := range m.all() {
 		s.mu.Lock()
 		rests := s.rests(after)
@@ -120,12 +121,32 @@ func (s *Session) rests(after time.Duration) bool {
 	return time.Since(s.reported) >= after && time.Since(s.left) >= after && time.Since(s.run.wroteAt()) >= min(after, quietFor)
 }
 
-// Look notes that a client begins to show the session, or stops with -1.
-func (s *Session) Look(by int) {
+// Shown notes that a client begins to show the session, be it the terminal or
+// the conversation, or stops with -1.
+func (s *Session) Shown(by int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.viewers += by
 	s.left = time.Now()
+}
+
+// Settle notes whether the agent has said that nothing goes on by itself. It
+// goes with the state that was reported last, for an agent that is heard in
+// another way than by a Report of its own.
+func (s *Session) Settle(yes bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settled = yes
+}
+
+// Submits notes a text that the daemon is about to send for the user. It can be
+// a command as well as one that was typed.
+func (s *Session) Submits(text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.typing.line = ""
+	s.typing.typed(text)
+	s.typing.enter()
 }
 
 // remoteControlled reports whether a Claude can be used from its user's phone,

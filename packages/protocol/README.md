@@ -2,8 +2,7 @@
 
 Protocol version 1. It covers the connection, sessions, the terminal stream,
 projects, worktrees, files, search, git and optional
-[orchestration](#orchestrationv1), [accounts](#accounts), [teams](#teams) and
-[devices](#devices).
+[devices](#devices) and an [agent view](#agent-view).
 
 The TypeScript types are in `src/`. The Go types are in
 `daemon/internal/protocol`. They are written by hand, so change both together.
@@ -124,6 +123,12 @@ The WebSocket request ID is only local to a connection.
   to the interactive program.
   `attempt.resolveUnknown` requires a `message` documenting termination.
   `task.retry` queues a failed task for a new, isolated attempt.
+- The `reason` of a worker that exits with an error ends with the last line it
+  printed. When that says that Claude Code or Codex ran into a usage limit,
+  the run lists the agent in `limited` and is in `attention`. Its other `ready`
+  tasks are held, across restarts too. Tasks of other agents and running ones
+  go on. Retrying a task of that agent removes it from `limited` and releases
+  the tasks held for it. The daemon never does that by itself.
 - `decision.resolve` adds `decisionId` and `choice`. Questions take free text.
   If no slot is available, the stored answer puts the task in `resume_ready`
   until both limits permit it to resume. A `resumed` event records the return
@@ -236,7 +241,7 @@ Error codes:
 | `unsupported_protocol` | The client and the daemon share no protocol version |
 | `invalid_request` | Malformed message or bad parameters |
 | `unknown_method` | The method does not exist |
-| `not_found` | The session, channel, project, worktree, watch, device, file or directory does not exist |
+| `not_found` | The session, channel, project, worktree, watch, view, task, device, file or directory does not exist |
 | `spawn_failed` | The session's command could not be started |
 | `already_exists` | Something is already at that path |
 | `not_empty` | The directory is not empty |
@@ -383,15 +388,21 @@ provider would not take more. As a rule its account has reached a limit, which
 `account.usage` tells. It goes away when the next turn starts, and when the
 agent is started again.
 
+`readable` is `true` when `agent.open` can show the conversation of the session's
+agent. `agents` are the subagents that run in it, each with `id`, `name`, `title`,
+`startedAt` and, while it needs an answer, `waiting`. Both are left out otherwise.
+See Agent view.
+
 `asleep` is `true` when the daemon has put the session's agent to sleep. That
 is a Claude which has had nothing to do for a while, 30 minutes unless
 `session.sleepAfter` says otherwise. Its process has ended to give its memory
 back, and `status` is `exited`, while `state` and `stateAt` are what they were.
 `session.restart` with `resume` wakes it, which a client does when its user
 looks at the session. A Claude is left alone while something goes on in the
-background or is scheduled, a client is attached to it, a text was typed and
-not sent, its account has reached a limit, it can be used by remote control, or
-its user has changed something in it that it would not know after a restart.
+background or is scheduled, a client shows its terminal or its conversation, a
+text was typed and not sent, a message waits for it, its account has reached a
+limit, it can be used by remote control, or its user has changed something in it
+that it would not know after a restart.
 
 `worktree` is the `path` of the worktree that `cwd` is in, character for
 character as that worktree's entry in its project has it. It is `null` when
@@ -456,10 +467,10 @@ to.
 | `session.closed` | `{ sessionId }` |
 
 `session.updated` carries the whole session and is sent when its name, status,
-size, size owner, worktree, title, activity, state or model changes. A title
-that changes many times a second is reported at most once a second. An event
-can arrive before the response to `session.list`, so a client should apply both
-by session id.
+size, size owner, worktree, title, activity, state, model or subagents change. A
+title that changes many times a second is reported at most once a second. An
+event can arrive before the response to `session.list`, so a client should apply
+both by session id.
 
 ### Reports
 
@@ -870,6 +881,51 @@ relative to `root` and use forward slashes on every system. `line` counts from
 units, which is how a JavaScript string counts.
 
 A search stops when the connection that asked for it closes.
+
+### Finding folders
+
+An optional extension, for adding a project without knowing its path. Its
+methods are among the `capabilities` in `hello`.
+
+| Method | Params | Result |
+|---|---|---|
+| `folder.recent` | `{ also? }` | `{ folders, truncated }` |
+| `folder.find` | `{ find, query }` | `{ folders, truncated }` |
+| `folder.scan` | `{ path }` | `{ folders, truncated }` |
+| `folder.stop` | none | `{}` |
+
+A folder is `{ path, repo, branch, at? }`. `repo` is true for a checkout of Git,
+and `branch` is the one that is checked out, or `""` when there is none or it is
+not known.
+
+- `folder.recent` returns the folders that were worked in, the latest first.
+  Agents remember them: the daemon reads the names of these folders in Claude's
+  `.claude.json` and Codex's `config.toml`, and nothing else of what they keep.
+  `also` has up to 64 paths that the client remembers itself. A folder in a
+  repository counts as the repository, and so does a linked worktree. What is
+  gone, temporary or in a project already is left out. `at` is about when
+  something last happened in the folder.
+- `folder.find` looks for folders by name, in the user's home first and then on
+  the other disks of the machine. Every word of `query` has to be in the name.
+  Case does not count. `find` is a number of the client's own. While the search
+  goes on, `folder.found` events with that number and `folders` say what the best
+  ones are so far. Each takes the place of the one before, and the result that of
+  the last. There are up to 60.
+- `folder.scan` returns the repositories below `path`, up to 200, sorted by path.
+- `folder.stop` ends the search that goes on, if any.
+
+A client has one search at a time. Another `folder.find` or `folder.scan` ends
+the one before, which then returns what it has, and so does the end of the
+connection. A search takes up to 10 seconds, a scan 5, and they go 10 and 5
+levels deep. `truncated` is true when they were ended, ran out of time or found
+more than they return.
+
+None of this leaves the machine. Links and junctions are not followed, and
+drives and mounts of other computers are left out, as are folders a cloud service
+has not fetched yet. Where the `.git` of a folder is a file that points to such a
+place, it is not followed, and `branch` is `""`. Hidden folders, those of the
+system and those of package managers are not gone into, and neither are
+repositories.
 
 ## Git
 
@@ -1291,6 +1347,204 @@ above, and the connection ends. A client tries again after `unavailable`. The
 others do not change by themselves. A connection that is lost later ends with
 the close code `1001`.
 
+## Agent view
+
+An app can draw what an agent does itself, answer what it asks and send it
+messages. The agent still runs as its own program in the session's terminal, and
+the terminal shows everything that this does not. A daemon that offers it has the
+methods below in the `capabilities` of `hello`.
+
+Nothing here is about one agent. A session has `readable` when the daemon
+understands its agent and knows the conversation, which can take a moment after
+the start and does not happen while the agent asks whether to trust a folder.
+Without it a client shows the terminal. `status.can` says what works in a session.
+A client offers nothing else, and is refused with `invalid_request` when it asks.
+Methods that no agent of the daemon has are missing in `capabilities`.
+
+Codex is understood from version 0.180.0 on. The daemon then starts it in two
+parts: a server, `codex app-server`, and the terminal that shows it. When the
+server does not start, lacks something or gets options that it does not take, Codex
+runs as one program and the session has its terminal only. `readable` goes away when
+Codex ends, since its server has the conversation.
+
+Claude Code is understood from version 2.1.340 on. It is not when it cannot call the
+daemon by itself: with `allowedHttpHookUrls` or a sandbox in its settings, or with a
+proxy that `NO_PROXY` does not keep the daemon's address from.
+
+| Method | Params | Result |
+|---|---|---|
+| `agent.subscribe` | none | `{}` |
+| `agent.open` | `{ sessionId, agentId?, limit? }` | `{ view, status?, steps, tasks?, before?, files? }` |
+| `agent.more` | `{ view, before, limit? }` | `{ steps, before? }` |
+| `agent.close` | `{ view }` | `{}` |
+| `agent.read` | `{ sessionId, ref }` | `{ text, next? }` |
+| `agent.follow` | `{ view, id }` | output |
+| `agent.unfollow` | `{ view, id }` | `{}` |
+| `agent.answer` | `{ sessionId, askId, choice?, text?, answers? }` | `{}` |
+| `agent.handBack` | `{ sessionId, askId? }` | `{}` |
+| `agent.send` | `{ sessionId, id, text, files?, now?, clear? }` | `{ queued }` |
+| `agent.takeBack` | `{ sessionId, id }` | `{ text, files }` |
+| `agent.interrupt` | `{ sessionId, turn }` | `{}` |
+| `agent.setMode` | `{ sessionId, mode }` | `{}` |
+| `agent.setModel` | `{ sessionId, model, effort? }` | `{}` |
+| `agent.commands` | `{ sessionId }` | `{ commands }` |
+
+| Event | Data |
+|---|---|
+| `agent.changed` | `{ view, reset?, status?, steps?, append?, tasks?, gone?, before? }` |
+| `agent.output` | output |
+
+See [TypeScript](src/agent.ts) and
+[Go](../../daemon/internal/protocol/agent.go) for the complete shapes. New values
+can come within this version for the `kind` of a step and of an ask, the `type`
+of a tool and of a task, `doing` and `can`. A client shows a step or a tool that
+it does not know by its title, its texts and its `what`, and an ask as one that
+only the terminal can answer.
+
+### Following a conversation
+
+`agent.open` gives the last steps of a conversation, and `agent.changed` what
+becomes of them. Only the connection that asked receives it, never before the
+response, and at most ten times a second for a view. A view ends with
+`agent.close`, with the connection and with the session. A connection has at most
+16. The daemon reads nothing for a conversation without a view, so a client closes
+the ones it does not show.
+
+```json
+{ "event": "agent.changed", "data": {
+  "view": 3,
+  "steps": [
+    { "id": "toolu_01A", "pos": 8120.5, "kind": "tool", "state": "done", "at": "2026-12-30T15:41:05Z", "ms": 300,
+      "tool": { "name": "Bash", "type": "command", "what": "git log --oneline -3", "exitCode": 0,
+        "input": { "text": "git log --oneline -3", "lines": 1 },
+        "output": { "text": "8e1f0c2 …", "lines": 3 } } }
+  ],
+  "append": [{ "id": "m_5b2a", "text": "Two places call it.\n" }]
+} }
+```
+
+- Steps are shown by their `pos`. In an event a step is new, or takes the place of
+  the one with the same `id`, and so do tasks. `append` comes after `steps` and
+  adds to the `text` of a step. Text that is being written comes in pieces of
+  whole lines, or smaller ones where the agent gives them.
+- `gone` has ids of steps and tasks that are no more. With `reset` the event is
+  everything, as from `agent.open`: the agent began or went back to another
+  conversation. After a lost connection a client opens the view again.
+- `limit` is 60 steps when it is left out and at most 200. There are fewer when
+  they would make a message of more than 256 KiB. `before` leads to older steps, also
+  to those from before the conversation was compacted. It is opaque.
+- A text has the start of what there is: the first 16 KiB, for what the agent
+  says 64 KiB, for `input` and `output` 4 KiB, and for `patch` 32 KiB. While it is
+  being written it stops there, and is whole again once the step is done.
+  `lines` counts all of it. `more` is there
+  when something was cut, and `agent.read` gives the whole in parts of up to
+  256 KiB: call it with `more` and then with each `next`. It is `not_found` when
+  the conversation is gone.
+- When one step changes several files, each part of its `patch` begins with the lines
+  `---` and `+++` that name the file, and there is no `path`.
+- A step with `quiet` is there for a client that shows everything, such as a hook
+  that had nothing to say.
+- `thinking` often has no text, since agents keep it to themselves. `ms` is there.
+
+With `agentId`, the id of a task of the type `agent`, the view is of that
+subagent's own conversation and has steps alone.
+
+`tasks` are the subagents and the commands in the background: those that run and
+the last 20 that ended. `agents` in a session has the subagents that run, for
+clients that show no conversation. It changes when one starts, ends, asks or has
+its answer, and comes with `session.updated`. `name` is made of the subagent's
+kind and the first four characters of its id, or more of them where two would be
+the same, and stays as it is.
+
+`agent.follow` gives the output of a command: of a step while it runs, or of a task
+of the type `command`, also when that has ended. The result has the last 4 KiB, and
+`more` for `agent.read` to give all of it. `agent.output` has what comes after. With
+`skipped` something in front was left out, because there was too much of it. A step
+says nothing until the daemon has found where its output goes, and nothing at all
+when two commands began at the same moment and cannot be told apart. When it is
+done, it has its output itself.
+
+### Questions
+
+`status.asks` is what the agent and its subagents wait for, the oldest first.
+Several can be open at a time, and be answered in any order.
+
+```json
+{ "id": "q_91c2", "kind": "permission", "at": "2026-12-30T15:42:10Z", "here": true, "stepId": "toolu_01B",
+  "tool": { "name": "Bash", "type": "command", "what": "pnpm test auth", "input": { "text": "pnpm test auth", "lines": 1 } },
+  "choices": [
+    { "id": "1", "decision": "allow" },
+    { "id": "2", "decision": "allow", "rule": "pnpm test *", "scope": "project" },
+    { "id": "3", "decision": "deny", "reply": true }
+  ] }
+```
+
+- `agent.answer` names the ask. The daemon ties the id to the one request that the
+  agent's program made, so an answer cannot reach another. It is a `conflict` when
+  the ask is not open any more, for example because it was answered in the
+  terminal. The same answer again succeeds. Neither the daemon nor a client answers
+  by itself.
+- A `permission` and a `plan` take the `id` of a choice, and a `text` when the
+  choice has `reply`. A `question` takes `answers` for all of `questions`, each with
+  the ids of the chosen options, or a `text` where `other` is set.
+- An ask without `here` can only be answered in the terminal.
+- A `trust` comes before the agent's program starts, in a directory that its user has
+  not decided about, which is the `text`. It takes the `id` of a choice. The one with a
+  `rule` has the agent remember that the directory is trusted. The other one with `allow`
+  starts the agent without that, so that it leaves out what the directory brings along
+  to run. With `deny` the program does not start, and the session ends. Until there is an
+  answer the session is `running`, `readable` and `waiting`, `status.can` is empty, and
+  the terminal shows the same question and takes an answer too. Only Codex has this.
+  Claude Code asks in the terminal by itself.
+- With `optional` the agent goes on without an answer, and messages can be sent
+  meanwhile.
+- With some agents, an ask that was answered here can stay open in the terminal. An
+  answer there has no effect then.
+- An ask can appear while its user types. A client takes no key for an answer that
+  was pressed for something else, such as the Enter of a message.
+
+An agent's program can wait for the answer from here before it shows anything in
+the terminal. So the daemon keeps asks open only while a client is connected that
+can answer: one that has called `agent.subscribe`. When the last of them is gone it
+leaves the asks to the terminal, and they lose `here`. `agent.handBack` does so for
+one ask, or all of a session. A client calls it when its user goes to the terminal.
+Codex asks in both places at the same time, so there nothing is handed back and `here`
+stays.
+
+### Messages
+
+`agent.send` sends a message as if it was typed in the terminal. The client makes
+the `id`, of 8 to 64 letters, digits, `-` and `_`. Sending a message again under the
+same id is safe, and is what to do when an answer was lost. The messages of a client
+to a session keep their order. `text` is at most 64 KiB.
+
+- While the agent works, the message waits in `status.queue` until the turn is
+  over, and `agent.takeBack` takes it out again. With `now` the agent gets it at once and
+  reads it at its next step. It is then `fixed`, like one that was typed in the
+  terminal: `agent.takeBack` answers `conflict`. It stays in the queue until it is in
+  the conversation. If the turn ends before that, `now` goes on with the turn that
+  begins with it, also while the agent has said nothing yet.
+- It is `busy` while the agent waits for an answer, or the terminal shows something
+  else that takes keys, such as a menu. A subagent that waits for one does not hold a
+  message up. It is a `conflict` while text is in the terminal that was not sent,
+  since it would become part of the message. `clear` throws that text away.
+  `status.draft` tells of it from the keys that were typed, so it can be mistaken.
+- `files` are paths on the daemon's machine. A picture is shown to the agent. To
+  send one from elsewhere, write it with `fs.save` into the directory `files` from
+  `agent.open` first.
+- A message can start with a command, such as `/compact`. `agent.commands` lists
+  them. After one with `terminal`, a client shows the terminal.
+
+`agent.interrupt` ends the turn in `status.now`. The messages that wait follow then.
+It is a `conflict` when that turn is over, and `busy` while the terminal waits for an
+answer. Nothing ends one subagent or one command alone: the user tells the agent to,
+by the `name` or the title of the task. A message waits for a turn and not for tasks.
+
+`agent.setMode` takes one of `status.modes`, and `agent.setModel` a name that the
+agent's program knows. The status says when it has happened. An agent may keep a
+model for its next sessions as well. Codex can do both from here, and keeps neither.
+With Claude Code they are done in the terminal, so `can` has neither.
+
 ## Optional desktop methods
 
 The v1 hello result may contain a `capabilities` array of method names. Missing
@@ -1304,7 +1558,7 @@ authenticated connection and paths on that host.
 | `project.inspect` | `path` | `root`, `worktree`, nullable `branch` and worktree `count`. Does not register the project. |
 | `project.init` | `path`, `branch`, `existing` | Registered project. An existing folder requires an explicit opt-in. |
 | `project.clone` | `source`, `path` | Registered project in a new folder. HTTPS, SSH or an absolute local path. Git on the host handles credentials. |
-| `git.remote` | `path`, optional `remote` | Local branch, head, available remotes, resolved fetch/push addresses, target, tracking state, counts and up to four commit subjects in each direction. |
+| `git.remote` | `path`, optional `remote` | Local branch, head, available remotes, resolved fetch/push addresses, target, tracking state, counts and up to four commit subjects in each direction. For a branch the remote does not have, `ahead` counts the commits it lacks. |
 | `git.remoteAdd` | `path`, `remote`, `address` | Empty object. Adds one new remote to local Git configuration. |
 | `git.sync` | `path`, `remote`, `action`, `address`, `branch`, `target`, `head` | `changed` after a fast-forward and `trackingFailed` when a first push succeeded but upstream setup failed. |
 | `usage.codex` | Empty object | Optional `primary` and `secondary` windows with `usedPercent`, optional `windowDurationMins` and `resetsAt`. No detailed account payload. |

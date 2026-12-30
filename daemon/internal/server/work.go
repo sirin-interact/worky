@@ -114,12 +114,27 @@ func (c *conn) background(req protocol.Request) work {
 	if work := c.deviceWork(req); work != nil {
 		return work
 	}
+	if work := c.folderWork(req); work != nil {
+		return work
+	}
+	if work := c.agentWork(req); work != nil {
+		return work
+	}
 
 	switch req.Method {
 	case protocol.MethodDaemonStop:
 		return func() (any, func(), *protocol.Error) {
 			slog.Info("a client stops the daemon", "remote", c.remote)
-			return empty{}, c.srv.Stop, nil
+			stop := c.srv.Stop
+			if stop != nil {
+				// The daemon stops once the answer is out. A client that is
+				// gone before it has the answer asked all the same.
+				go func() {
+					<-c.ctx.Done()
+					stop()
+				}()
+			}
+			return empty{}, stop, nil
 		}
 
 	case protocol.MethodSessionClose:

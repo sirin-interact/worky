@@ -47,6 +47,7 @@ type outgoing struct {
 // conn is one client connection.
 type conn struct {
 	uploads files.Uploads
+	agents  agentConn // see agent.go
 	srv     *server
 	ws      *websocket.Conn
 	ctx     context.Context
@@ -71,6 +72,9 @@ type conn struct {
 	watches     map[uint32]*dirWatch  // nil once the connection is over
 	trees       map[uint32]*treeWatch // nil once the connection is over
 	nextWatch   uint32
+
+	// lastLook is the last search for folders. Only the read loop has it.
+	lastLook *looking
 
 	// slots holds one entry for each request running beside the read loop,
 	// and waiting counts those together with the ones that wait for a slot.
@@ -143,6 +147,7 @@ func (c *conn) serve() {
 	}
 	defer c.detachAll()
 	defer c.unwatchAll()
+	defer c.closeAgents()
 
 	go c.writeLoop()
 	go c.pingLoop()
@@ -212,8 +217,12 @@ func (c *conn) handshake() bool {
 		Capabilities: append(slices.Clone(protocol.DesktopMethods), protocol.TaskOptionsV1, protocol.MethodSessionAnswer),
 		TaskAgents:   session.TaskAgents(),
 	}
+	result.Capabilities = append(result.Capabilities, protocol.FolderMethods...)
 	if c.srv.Accounts != nil {
 		result.Capabilities = append(result.Capabilities, protocol.AccountMethods...)
+	}
+	if c.srv.Agents != nil {
+		result.Capabilities = append(result.Capabilities, protocol.AgentMethods...)
 	}
 	if c.srv.Teams != nil {
 		result.Capabilities = append(result.Capabilities, protocol.TeamMethods...)
@@ -416,7 +425,7 @@ func (c *conn) dispatch(req protocol.Request) (result any, then func(), perr *pr
 		ch, head := newChannel(id, s, s.Log, params.FromOffset, params.Backlog)
 		c.channels[id] = ch
 		c.mu.Unlock()
-		s.Look(1)
+		s.Shown(1)
 		// The client learns the channel id from the response, so no frame
 		// for the channel may be sent before it.
 		return protocol.TerminalAttachResult{Channel: id, Head: head}, func() { c.activate(ch) }, nil
@@ -493,7 +502,7 @@ func (c *conn) detach(id uint32) bool {
 // removeLocked forgets a channel. The caller holds c.mu.
 func (c *conn) removeLocked(ch *channel) {
 	delete(c.channels, ch.id)
-	ch.sess.Look(-1)
+	ch.sess.Shown(-1)
 	if !ch.active {
 		return
 	}
