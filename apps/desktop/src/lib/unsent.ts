@@ -1,11 +1,20 @@
 // Text that was written and not sent yet. It is only kept in the window, so
 // whatever is about to end that asks first.
 
-const places = new Set<string>();
+import { useEffect } from "preact/hooks";
 
-export function markUnsent(place: string, unsent: boolean): void {
-  if (unsent) places.add(place);
-  else places.delete(place);
+const holders = new Set<() => boolean>();
+
+/** Names a place that may have such text, and how to find out. */
+export function holdsUnsent(holder: () => boolean): () => void {
+  holders.add(holder);
+  return () => { holders.delete(holder); };
 }
 
-export const anyUnsent = (): boolean => places.size > 0;
+/** The same for text that only a component has. */
+export function useUnsent(text: string): void {
+  const unsent = !!text.trim();
+  useEffect(() => unsent ? holdsUnsent(() => true) : undefined, [unsent]);
+}
+
+export const anyUnsent = (): boolean => [...holders].some((holder) => holder());

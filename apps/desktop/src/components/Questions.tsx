@@ -9,6 +9,7 @@ import { t } from "../lib/i18n.ts";
 import { actOn, addsWith, answer, asked, extension, finished, questions, runs, stepName, stepOf, type Question } from "../lib/questions.ts";
 import { allWorkspaces, ask, dialog, hosts, select, showTab, type Host, type Workspace } from "../lib/store.ts";
 import { activeRuns } from "../lib/runs.ts";
+import { useUnsent } from "../lib/unsent.ts";
 import { classes } from "../lib/util.ts";
 import { messageFor } from "../lib/validation.ts";
 import { close, Frame, hostName, Line } from "./Form.tsx";
@@ -55,6 +56,7 @@ export function QuestionRows() {
 /** One question, and the place for its answer. */
 function Answer({ question }: { question: Question }) {
   const [text, setText] = useState("");
+  useUnsent(text);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
@@ -197,6 +199,7 @@ function Runs() {
 /** One more edit for a run that goes on: another file, from the same commit and with the same agent. */
 export function AddEdit({ hostId, runId }: { hostId: string; runId: string }) {
   const [text, setText] = useState("");
+  useUnsent(text);
   const [busy, setBusy] = useState(false);
   const host = hosts.value.find((h) => h.config.id === hostId);
   const run = activeRuns.value[hostId]?.find((run) => run.id === runId);

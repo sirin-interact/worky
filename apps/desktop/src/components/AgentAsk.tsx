@@ -9,6 +9,7 @@ import { aboutAsk, answersHere, answersOf, askerOf, askTitle, choiceWords, isAns
 import type { Guard } from "../lib/agentKeys.ts";
 import { empty } from "../lib/agentRows.ts";
 import { t } from "../lib/i18n.ts";
+import { useUnsent } from "../lib/unsent.ts";
 import { classes } from "../lib/util.ts";
 import { messageFor } from "../lib/validation.ts";
 import { Diff, Output, useWhole } from "./AgentRows.tsx";
@@ -79,6 +80,7 @@ export function AskPanel({ ask, tasks, guard, answer, toTerminal }: Props) {
   const [on, setOn] = useState(0);
   const [writing, setWriting] = useState(false);
   const [text, setText] = useState("");
+  useUnsent(text);
   const [picks, setPicks] = useState<Picks>({});
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(false);
