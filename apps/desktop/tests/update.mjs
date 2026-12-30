@@ -24,7 +24,10 @@ const site = join(work, "site"), certificate = join(work, "site.pfx"), key = joi
 const address = "https://localhost:17500";
 const node = (...args) => execFileSync(process.execPath, args, { cwd: desktop, stdio: "inherit" });
 const tauri = (...args) => node(join(desktop, "node_modules/@tauri-apps/cli/tauri.js"), ...args);
-const shell = (command) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8" }).trim();
+// PowerShell 7, which starts this in CI, would have the older one look for its
+// modules in the wrong place.
+const { PSModulePath: _, ...env } = process.env;
+const shell = (command) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8", env }).trim();
 
 async function until(what, seconds, check) {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(500)) {
@@ -60,7 +63,11 @@ const status = () => execFileSync(join(folder, "workyd.exe"), ["status"], { enco
 const installed = () => shell(`(Get-Item -LiteralPath '${exe}').VersionInfo.ProductVersion`);
 if (!installed().startsWith("0.0.1")) throw Error("the old version is not installed: " + installed());
 
-shell(`$c = New-SelfSignedCertificate -DnsName localhost -CertStoreLocation Cert:\\CurrentUser\\My; Export-PfxCertificate -Cert $c -FilePath '${certificate}' -Password (ConvertTo-SecureString worky -AsPlainText -Force) -CryptoAlgorithmOption AES256_SHA256`);
+// Made without the certificate store of the computer.
+shell(`$rsa = [Security.Cryptography.RSA]::Create(2048)
+$request = New-Object Security.Cryptography.X509Certificates.CertificateRequest 'CN=localhost', $rsa, ([Security.Cryptography.HashAlgorithmName]::SHA256), ([Security.Cryptography.RSASignaturePadding]::Pkcs1)
+$made = $request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddDays(2))
+[IO.File]::WriteAllBytes('${certificate}', $made.Export('Pfx', 'worky'))`);
 const server = createServer({ pfx: readFileSync(certificate), passphrase: "worky" }, (request, response) => {
   console.log("asked for", request.url);
   try { response.end(readFileSync(join(site, basename(request.url)))); }
