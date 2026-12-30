@@ -553,6 +553,7 @@ func (p *player) script(text string) (failure object) {
 	case "review":
 		_ = p.done(object{"type": "enteredReviewMode", "review": "current changes"}) && p.wait(300*time.Millisecond) && p.done(object{"type": "exitedReviewMode", "review": "There is nothing wrong with it."})
 	case "crash":
+		p.wait(200 * time.Millisecond) // the answer to the message gets out first
 		exit()
 	case "/compact":
 		p.s.mu.Lock()
