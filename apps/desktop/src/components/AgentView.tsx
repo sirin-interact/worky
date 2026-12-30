@@ -121,7 +121,7 @@ function Work({ now, all }: { now: AgentNow; all: boolean }) {
   const time = useNow(true) - Date.parse(now.startedAt);
   const used = [all && now.tokensIn > 0 && `↑ ${tokens(now.tokensIn)}`, now.tokensOut > 0 && `↓ ${tokens(now.tokensOut)}`].filter(Boolean).join(" ");
   const text = now.text ? now.text.replace(/(?:\.{3}|…)?$/, "…") : (DOING[now.doing] ?? (() => t("Working…", "작업하는 중…")))();
-  return <div class="cli-work"><span class="mono" aria-hidden="true">✻</span><span class="cut" role="status">{text}</span>
+  return <div class="cli-work"><Icon name="asterisk" size={20} /><span class="cut" role="status">{text}</span>
     <span class="d num">{[span(Math.max(0, time)), used && t(`${used} tokens`, `${used} 토큰`)].filter(Boolean).join(" · ")}</span></div>;
 }
 

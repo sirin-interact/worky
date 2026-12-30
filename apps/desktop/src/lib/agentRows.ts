@@ -66,6 +66,13 @@ export function rowsOf(items: readonly (AgentStep | Gap)[], all = false): Row[] 
   return rows;
 }
 
+/** What a line is, for the room it has around it: words of the user, words of the agent, or something it did. */
+export function lineOf(row: Row): "mine" | "says" | "does" | undefined {
+  if (row.kind === "gap") return undefined;
+  const { kind } = row.steps[0]!;
+  return kind === "prompt" || kind === "command" ? "mine" : kind === "text" ? "says" : kind === "tool" ? "does" : undefined;
+}
+
 /** Whether two rows look the same. Steps are never changed in place. */
 export const sameRow = (a: Row, b: Row): boolean => a.kind === b.kind && a.key === b.key && a.steps.length === b.steps.length
   && a.steps.every((step, i) => step === b.steps[i]) && (a.kind !== "step" || b.kind !== "step" || a.latest === b.latest)

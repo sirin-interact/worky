@@ -6,10 +6,10 @@ import type { AgentStep } from "@worky/protocol";
 import type { RefObject } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 
-import { rowsOf, type Row } from "../lib/agentRows.ts";
+import { lineOf, rowsOf, type Row } from "../lib/agentRows.ts";
 import { drawn, lineAt, placesOf, short, type Anchor, type Drawn } from "../lib/agentWindow.ts";
 import { MOST } from "../lib/agentPages.ts";
-import { debounce } from "../lib/util.ts";
+import { classes, debounce } from "../lib/util.ts";
 import { RowView, StageContext, type Stage } from "./AgentRows.tsx";
 
 /** What a line is taken to be high until it was drawn. */
@@ -199,7 +199,7 @@ export function AgentFlow({ stage: given, label, control, onType }: { stage: Sta
           else if (e.target === e.currentTarget) onType(e);
         }}>
         <div class="cli-lines" ref={inner}>
-          {rows.slice(range.from, range.to).map((row) => <div class="cli-line" key={row.key} data-line={row.key} style={row.kind === "gap" ? { height: row.gap.height } : undefined}><RowView row={row} /></div>)}
+          {rows.slice(range.from, range.to).map((row) => <div class={classes("cli-line", lineOf(row))} key={row.key} data-line={row.key} style={row.kind === "gap" ? { height: row.gap.height } : undefined}><RowView row={row} /></div>)}
         </div>
       </div>
     </StageContext.Provider>

@@ -108,7 +108,7 @@ function Blocks({ text }: { text: string }) {
     const lines = sgrLines(text.replace(/\n$/, ""));
     return Array.from({ length: Math.ceil(lines.length / BLOCK) }, (_, i) => lines.slice(i * BLOCK, (i + 1) * BLOCK));
   }, [text]);
-  return <>{blocks.map((lines, i) => <pre key={i} style={{ containIntrinsicSize: `auto ${lines.length * 20}px` }}>{lines.map((line, j) => <div key={j}><Spans spans={line} /></div>)}</pre>)}</>;
+  return <>{blocks.map((lines, i) => <pre key={i} style={{ containIntrinsicSize: `auto ${lines.length * 21}px` }}>{lines.map((line, j) => <div key={j}><Spans spans={line} /></div>)}</pre>)}</>;
 }
 
 /** The output of a command: its end as it goes on, or read from the start. */

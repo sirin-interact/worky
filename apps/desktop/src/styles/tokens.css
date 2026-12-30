@@ -7,9 +7,6 @@
 /* Once for each weight: a face for both would not join the Latin ones. */
 @font-face { font-family: "Worky Mono"; src: url("../fonts/worky-mono-ko.woff2") format("woff2"); font-weight: 400; unicode-range: U+3000-FFFF; }
 @font-face { font-family: "Worky Mono"; src: url("../fonts/worky-mono-ko.woff2") format("woff2"); font-weight: 500; unicode-range: U+3000-FFFF; }
-/* What an agent says: the same Latin letters, and Korean from the font of the app. */
-@font-face { font-family: "Worky Talk"; src: url("../fonts/worky-mono.woff2") format("woff2"); font-weight: 400; unicode-range: U+21-2FFF; }
-@font-face { font-family: "Worky Talk"; src: url("../fonts/worky-mono-medium.woff2") format("woff2"); font-weight: 500; unicode-range: U+21-2FFF; }
 
 :root,
 [data-theme] {
@@ -64,6 +61,5 @@
   --r3: 10px;
   --sans: "Worky Sans", "Pretendard", system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
   --mono: "Worky Mono", ui-monospace, Menlo, Consolas, monospace;
-  --talk: "Worky Talk", var(--sans);
   --ease: cubic-bezier(0.2, 0, 0, 1);
 }

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import type { AgentStep, AgentTask, AgentTool } from "@worky/protocol";
 
-import { agentsWords, asideOf, headOf, rowsOf, sameRow, taskWords } from "./agentRows.ts";
+import { agentsWords, asideOf, headOf, lineOf, rowsOf, sameRow, taskWords } from "./agentRows.ts";
 import { setLang } from "./i18n.ts";
 
 const start = Date.UTC(2026, 0, 1);
@@ -24,6 +24,14 @@ test("reads in a row are one line, and so are subagents", () => {
   assert.deepEqual(shape([read(), tool("read", {}, { state: "running" })]), ["reads2"]);
   // With everything shown each has its own line, and the quiet ones are there.
   assert.deepEqual(shape([read(), tool("hook", {}, { quiet: true }), read()], true), ["read", "hook", "read"]);
+});
+
+test("a line is told apart by who speaks and by what is done", () => {
+  const lines = (items: Parameters<typeof rowsOf>[0]) => rowsOf(items).map(lineOf);
+  assert.deepEqual(lines([step({ kind: "prompt" }), step({ kind: "command" }), step({}), tool("command")]), ["mine", "mine", "says", "does"]);
+  // Several in one line are something it did as well.
+  assert.deepEqual(lines([tool("read"), tool("read"), tool("agent"), tool("agent")]), ["does", "does"]);
+  assert.deepEqual(lines([{ gap: "g", height: 40 }, step({ kind: "error" }), step({ kind: "compaction" })]), [undefined, undefined, undefined]);
 });
 
 test("a line keeps its name while more joins it, and is drawn again only then", () => {
