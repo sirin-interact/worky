@@ -13,6 +13,14 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/termlog"
 )
 
+// tick waits until the clock has gone on. On Windows it does so in steps of up
+// to 16 ms, and what was a moment ago can have been at the same time.
+func tick() {
+	for now := time.Now(); time.Since(now) <= 0; {
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestSleep(t *testing.T) {
 	argv, env := asClaude(t, ptytest.PrintLogin)
 	file := filepath.Join(t.TempDir(), "sessions.json")
@@ -82,6 +90,7 @@ func TestSleep(t *testing.T) {
 	awake("it has not rested for long", time.Hour)
 
 	before := s.Info()
+	tick()
 	m.DozeOff(moment)
 	got := waitStatus(t, s, protocol.StatusExited)
 	if !got.Asleep || got.ExitCode != nil || got.State == nil || *got.State != done || *got.StateAt != *before.StateAt ||
@@ -125,7 +134,7 @@ func TestSleep(t *testing.T) {
 	awake("somebody looks at it again", moment)
 	s.Shown(-1)
 	awake("somebody has just looked at it", time.Hour)
-	time.Sleep(time.Millisecond) // or the clock has not gone on
+	tick()
 	m.DozeOff(moment)
 	if got := waitStatus(t, s, protocol.StatusExited); !got.Asleep || got.Conversation != talk {
 		t.Fatalf("after it was looked at it is %+v", got)

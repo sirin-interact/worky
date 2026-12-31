@@ -24,6 +24,7 @@ const (
 	maxLinkRoutes = 4
 	maxName       = 60 // characters
 	maxLinkName   = 36 // bytes
+	minLinkName   = 12
 	// The port that a link does not spell out.
 	usualPort = 7434
 )
@@ -40,7 +41,7 @@ type invitation struct {
 var secretPattern = regexp.MustCompile(`^[A-Z2-7]{26}$`)
 
 // link writes the invitation down. When it is too long, the unlikeliest ways
-// are left out.
+// are left out, and then the end of the name.
 func (i invitation) link() string {
 	for len(i.Name) > maxLinkName {
 		_, last := utf8.DecodeLastRuneInString(i.Name)
@@ -64,10 +65,19 @@ func (i invitation) link() string {
 			panic(err) // it is a plain struct
 		}
 		link := linkPrefix + base64.RawURLEncoding.EncodeToString(data)
-		if len(link) <= maxLink || len(routes) <= 1 {
+		switch {
+		case len(link) <= maxLink:
+			return link
+		case len(routes) > 1:
+			routes = routes[:len(routes)-1]
+		case len(i.Name) > minLinkName:
+			_, last := utf8.DecodeLastRuneInString(i.Name)
+			i.Name = i.Name[:len(i.Name)-last]
+		case len(relays) > 0 && len(routes) > 0:
+			routes = nil
+		default:
 			return link
 		}
-		routes = routes[:len(routes)-1]
 	}
 }
 

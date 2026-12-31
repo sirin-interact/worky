@@ -123,7 +123,7 @@ func TestGivenFlags(t *testing.T) {
 }
 
 func TestFlagErrorsAreSaid(t *testing.T) {
-	for _, args := range [][]string{{"extra"}, {"-no-such-flag"}} {
+	for _, args := range [][]string{{"-relay", "https://relay.example.com"}, {"extra"}, {"-no-such-flag"}} {
 		var said bytes.Buffer
 		if _, err := parseOptions(args, &said); err == nil || said.Len() == 0 {
 			t.Errorf("%q: %v, and the user reads %q", args, err, said.String())

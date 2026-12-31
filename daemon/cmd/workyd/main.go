@@ -221,6 +221,9 @@ func (o *options) complete(flags *flag.FlagSet) (err error) {
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
+	if err := peer.CheckRelays(list(o.relay)); err != nil {
+		return fmt.Errorf("-relay: %w", err)
+	}
 	if o.idleExit < 0 {
 		return errors.New("idle-exit must not be negative")
 	}
@@ -441,7 +444,7 @@ func run(ctx context.Context, o *options) error {
 	// Nothing else depends on these three.
 	var teams *team.Manager
 	var devices *device.Manager
-	port, err := peer.New(peer.Options{File: filepath.Join(dir, "teams", "identity.json"), Share: teamShare, Relays: list(o.relay)})
+	port, err := peer.New(peer.Options{File: filepath.Join(dir, "teams", "identity.json"), Share: teamShare, Relays: list(o.relay), RelayFile: filepath.Join(dir, "relays.json")})
 	if err != nil {
 		slog.Error("teams and other devices are not available", "err", err)
 	} else {

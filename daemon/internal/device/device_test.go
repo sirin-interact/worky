@@ -762,6 +762,21 @@ func TestLinkForm(t *testing.T) {
 		t.Errorf("%d characters, and it leads to %v", len(link), got.Routes)
 	}
 
+	// The longest name of a relay fits as well, at the cost of the device's.
+	inv.Name = strings.Repeat("한", 60)
+	longest := "relay://" + strings.Repeat("a", 53) + ".xy.com"
+	inv.Routes = []string{"tcp://192.0.2.107:7434", "tcp://192.0.2.108:7434", longest}
+	link = inv.link()
+	if got, _ = parseLink(link); len(link) > maxLink || !slices.Equal(got.Routes, []string{"tcp://192.0.2.107:7434", longest}) || len(got.Name) < minLinkName-2 || strings.Trim(got.Name, "한") != "" {
+		t.Errorf("%d characters for %q, which leads to %v", len(link), got.Name, got.Routes)
+	}
+	if err := peer.CheckRelay(strings.TrimPrefix(longest, "relay://")); err != nil {
+		t.Error(err)
+	}
+	if peer.CheckRelay("a"+strings.TrimPrefix(longest, "relay://")) == nil {
+		t.Error("a longer one is a relay")
+	}
+
 	raw := func(text string) string { return linkPrefix + base64.RawURLEncoding.EncodeToString([]byte(text)) }
 	for what, bad := range map[string]string{
 		"nothing": "", "an address": "https://example.com", "another link": "worky://team/e30", "no JSON": raw("{"), "no key": raw(`{"v":1}`),

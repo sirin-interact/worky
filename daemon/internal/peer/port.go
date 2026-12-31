@@ -70,8 +70,11 @@ type Options struct {
 	// one with a private address. Without any it is this machine only.
 	Share []string
 	// Relays has the names of the relays through which others reach this
-	// daemon when they are in no network with it.
+	// daemon when they are in no network with it. They stay as they are then.
 	Relays []string
+	// RelayFile keeps the ones that SetRelays was given, if there is a file for
+	// that. Relays goes before it.
+	RelayFile string
 }
 
 // Port is where other daemons reach this one. It is not the port the app uses.
@@ -89,31 +92,35 @@ type Port struct {
 	closed    bool
 	serve     map[Kind]func(*Guest)
 	strangers map[string]int // by address
+	// inside ends when those who came in have to come again.
+	inside context.Context
+	again  context.CancelFunc
 
 	netMu  sync.Mutex
 	users  map[Kind]bool // who needs the port to be open
 	ln     net.Listener
 	sharer *share.Sharer
-	relays []*relay
-	leave  context.CancelFunc // ends the waiting at the relays
+	names  []string // of the relays
+	relays []*relay // while the port is open
+	told   func()   // hears when it begins or ceases to wait at a relay
 }
 
 // New returns a Port with the identity in the options' file. It is closed.
 func New(o Options) (*Port, error) {
-	if len(o.Relays) > MaxRelays {
-		return nil, fmt.Errorf("%d relays are the most", MaxRelays)
+	names := o.Relays
+	if len(names) == 0 {
+		names = savedRelays(o.RelayFile)
 	}
-	for _, name := range o.Relays {
-		if err := CheckRelay(name); err != nil {
-			return nil, err
-		}
+	if err := CheckRelays(names); err != nil {
+		return nil, err
 	}
 	id, err := LoadIdentity(o.File)
 	if err != nil {
 		return nil, err
 	}
-	p := &Port{Options: o, serve: make(map[Kind]func(*Guest)), strangers: make(map[string]int), users: make(map[Kind]bool)}
+	p := &Port{Options: o, serve: make(map[Kind]func(*Guest)), strangers: make(map[string]int), users: make(map[Kind]bool), names: names}
 	p.ctx, p.cancel = context.WithCancel(context.Background())
+	p.inside, p.again = context.WithCancel(p.ctx)
 	if id != nil {
 		p.id.Store(id)
 	}
@@ -205,9 +212,9 @@ func (p *Port) shut() {
 	}
 	if p.ln != nil {
 		p.ln.Close()
-		p.leave()
 	}
-	p.sharer, p.ln, p.relays = nil, nil, nil
+	p.sharer, p.ln = nil, nil
+	p.wait()
 }
 
 // listen opens the port. The caller holds netMu.
@@ -248,13 +255,7 @@ func (p *Port) listen() error {
 	}
 	p.ln = ln
 	p.start(func() { _ = p.accept(ln) })
-	ctx, leave := context.WithCancel(p.ctx)
-	p.leave = leave
-	for _, name := range p.Relays {
-		r := &relay{name: name}
-		p.relays = append(p.relays, r)
-		p.start(func() { p.attend(ctx, r) })
-	}
+	p.wait()
 	slog.Info("open to other daemons", "port", addr.Port())
 	return nil
 }
@@ -373,18 +374,21 @@ func (p *Port) accept(ln net.Listener) error {
 	}
 }
 
-// take has a new connection served, when there is room for a stranger.
-func (p *Port) take(raw net.Conn) {
+// take has a new connection served, when there is room for a stranger. It
+// closes one that is not.
+func (p *Port) take(raw net.Conn) bool {
 	if !p.greet(raw) {
 		raw.Close()
-		return
+		return false
 	}
 	if !p.start(func() {
 		guard.Do("a connection of another daemon", func() { p.receive(raw) })
 	}) {
 		p.met(raw)
 		raw.Close()
+		return false
 	}
+	return true
 }
 
 func addressOf(c net.Conn) string {
@@ -424,7 +428,15 @@ func (p *Port) receive(raw net.Conn) {
 	known := sync.OnceFunc(func() { p.met(raw) })
 	defer known()
 	defer raw.Close()
+	p.mu.Lock()
+	inside := p.inside
+	p.mu.Unlock()
 	defer context.AfterFunc(p.ctx, func() { raw.Close() })()
+	defer context.AfterFunc(inside, func() {
+		if !p.stranded(raw) {
+			raw.Close()
+		}
+	})()
 
 	conn := tls.Server(raw, p.Self().config(""))
 	_ = raw.SetDeadline(time.Now().Add(greeting))

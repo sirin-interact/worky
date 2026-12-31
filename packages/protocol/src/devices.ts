@@ -18,6 +18,17 @@ export interface Device {
   /** About when it was last connected. */
   seenAt: string;
   connected: boolean;
+  /** It is connected through a relay. */
+  relayed?: boolean;
+}
+
+/** "idle" while nobody may come in: the daemon does not wait there then. */
+export type RelayState = "idle" | "connecting" | "connected";
+
+/** A server at which this daemon waits for those that are in no network with it. */
+export interface DeviceRelay {
+  name: string;
+  state: RelayState;
 }
 
 export interface DeviceList {
@@ -25,6 +36,10 @@ export interface DeviceList {
   allowed: Device[];
   /** When the link that is good at the moment ends, or "". */
   linkUntil: string;
+  /** A daemon that has no `device.setRelays` leaves them out. */
+  relays: DeviceRelay[];
+  /** They were set when the daemon was started, and `device.setRelays` does not change them. */
+  relaysSet?: boolean;
 }
 
 /** A link that lets one device in, once. */
@@ -43,6 +58,7 @@ export interface DeviceMethods {
   "device.connect": { params: { link: string }; result: { device: Device } };
   "device.rename": { params: { deviceId: string; side: DeviceSide; name: string }; result: Empty };
   "device.remove": { params: { deviceId: string; side: DeviceSide }; result: Empty };
+  "device.setRelays": { params: { relays: string[] }; result: Empty };
 }
 
 export interface DeviceEvents {

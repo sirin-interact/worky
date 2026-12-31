@@ -72,7 +72,7 @@ export function teamProblem(detail: string): string {
   if (detail === "it is done") return t("It's already done.", "이미 완료된 일입니다.");
   if (detail === "no such item") return t("It was removed from the list.", "목록에서 삭제된 일입니다.");
   if (detail.includes("host is not connected") || detail.includes("connection was lost before the host")) return t("This needs the host's computer to be connected.", "팀장 PC가 연결되어 있어야 합니다.");
-  if (detail.includes("host does not answer")) return t("The host's computer doesn't respond. It has to be on and in the same network.", "팀장 PC가 응답하지 않습니다. PC가 켜져 있고 같은 네트워크에 있는지 확인하세요.");
+  if (detail.includes("host does not answer")) return t("The host's computer doesn't respond. Check that it is on and connected.", "팀장 PC가 응답하지 않습니다. PC가 켜져 있고 네트워크에 연결되어 있는지 확인하세요.");
   if (detail.includes("the host is connected")) return t("The host's computer is connected again.", "팀장 PC가 다시 연결되어 있습니다.");
   if (detail.includes("this is not an invitation")) return t("This isn't an invitation link.", "초대 링크가 아닙니다.");
   if (detail.includes("no valid invitation")) return t("The invitation has expired. Ask for a new link.", "초대 링크가 만료되었습니다. 새 링크를 받으세요.");

@@ -25,7 +25,8 @@ draws:
   that may come in or a link that is still good. Both ends prove themselves with
   keys, over TLS 1.3, and say nothing to another key. Strangers can take up a few
   connections for a few seconds each, and no more.
-- **Relays.** With `-relay` the daemon can also be called through a relay, by
+- **Relays.** When its user has named a relay, with `-relay` or in the app, the
+  daemon can also be called through that one while somebody may come in, by
   whoever knows the fingerprint of its key. They have to prove themselves as on the
   port, and what they say is encrypted between the two daemons. A relay can refuse
   or end connections, and sees addresses, fingerprints, times and amounts. It can

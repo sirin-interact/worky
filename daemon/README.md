@@ -56,14 +56,17 @@ is.
 ### Through a relay
 
 `-relay relay.example.com` has the daemon wait at a relay as well, or at several,
-separated by commas. It makes the connection itself, so no port has to be open.
+separated by commas. It makes the connection itself, so no port has to be open. In
+the app, that is under **Settings → Devices** and is kept in `relays.json`. The flag
+goes before it, and the app cannot change it then.
 Links and invitations then also lead through the relay, which the others take when
 no direct way works. When one relay is gone, they come back through another.
 
 A relay passes on what the two daemons say to each other, encrypted between them.
 It can neither read that nor pass for one of them. It sees their addresses, the
 fingerprints of the keys that are called, and when and how much they talk. Without
-the flag the daemon waits at none. It still calls one that a link names.
+one that was named here the daemon waits at none. It still calls one that a link
+names.
 
 ### From a version with addresses and tokens
 
