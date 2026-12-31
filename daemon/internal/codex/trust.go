@@ -168,7 +168,7 @@ func among(known []string, folders ...string) bool {
 	var at []string
 	for _, folder := range folders {
 		if folder != "" {
-			at = append(at, plainPath(folder), plainPath(where(folder)))
+			at = append(at, plainPath(folder), plainPath(where(resolve, folder)))
 		}
 	}
 	is := func(path string) bool { return slices.Contains(at, plainPath(path)) }
@@ -177,9 +177,9 @@ func among(known []string, folders ...string) bool {
 	}
 	// One that was written by hand can go through a link. Each of these ends when
 	// the system has an answer, and nobody has to take it.
-	found := make(chan bool, len(known))
+	found, resolve := make(chan bool, len(known)), resolve
 	for _, path := range known {
-		go func() { found <- is(where(path)) }()
+		go func() { found <- is(where(resolve, path)) }()
 	}
 	limit := time.After(resolveLimit)
 	for range known {
@@ -195,7 +195,7 @@ func among(known []string, folders ...string) bool {
 	return false
 }
 
-func where(path string) string {
+func where(resolve func(string) (string, error), path string) string {
 	if real, err := resolve(path); err == nil {
 		return real
 	}

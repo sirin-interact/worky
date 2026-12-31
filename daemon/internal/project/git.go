@@ -53,7 +53,7 @@ func protocolError(err error) *protocol.Error {
 		return protocol.Errorf(protocol.ErrGitFailed, "git is not installed on this machine")
 	case errors.Is(err, fs.ErrNotExist): // the directory to run it in
 		return protocol.Errorf(protocol.ErrNotFound, "%v", err)
-	case errors.As(err, &ge) && strings.Contains(ge.stderr, "not a git repository"):
+	case errors.As(err, &ge) && (strings.Contains(ge.stderr, "not a git repository") || strings.Contains(ge.stderr, "gitfile does not point to a valid repository")):
 		return protocol.Errorf(protocol.ErrNotARepository, "not in a git repository")
 	}
 	return protocol.Errorf(protocol.ErrGitFailed, "%v", err)

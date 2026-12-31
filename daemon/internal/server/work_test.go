@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -585,7 +586,10 @@ func TestStartingDoesNotHoldUpTyping(t *testing.T) {
 	c.waitText(other, "ready")
 
 	argv, env := ptytest.Command(ptytest.Echo)
-	agent := filepath.Join(t.TempDir(), "codex"+filepath.Ext(argv[0]))
+	agent := filepath.Join(t.TempDir(), "codex")
+	if runtime.GOOS == "windows" {
+		agent += ".exe"
+	}
 	// Not a link: Windows does not delete one to a program that runs.
 	data, err := os.ReadFile(argv[0])
 	if err == nil {
