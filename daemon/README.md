@@ -22,8 +22,9 @@ get the zip file from the
 
 ## Run it on another machine
 
-Worky has no relay. Machines reach each other over a network they are both in: the
-one at home or at work, or a VPN such as [Tailscale](https://tailscale.com).
+Machines reach each other over a network they are both in: the one at home or at
+work, or a VPN such as [Tailscale](https://tailscale.com). Without one, they can
+meet at a [relay](#through-a-relay).
 
 ```sh
 workyd service install    # starts now, and when you log in
@@ -51,6 +52,18 @@ limits it to an interface, for devices and teams, and `-team-share none` closes
 it. When a machine has got another address, the other one finds it again as long
 as one of the addresses it knew still works. Otherwise a new link says where it
 is.
+
+### Through a relay
+
+`-relay relay.example.com` has the daemon wait at a relay as well, or at several,
+separated by commas. It makes the connection itself, so no port has to be open.
+Links and invitations then also lead through the relay, which the others take when
+no direct way works. When one relay is gone, they come back through another.
+
+A relay passes on what the two daemons say to each other, encrypted between them.
+It can neither read that nor pass for one of them. It sees their addresses, the
+fingerprints of the keys that are called, and when and how much they talk. Without
+the flag the daemon waits at none. It still calls one that a link names.
 
 ### From a version with addresses and tokens
 

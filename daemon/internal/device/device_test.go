@@ -755,6 +755,12 @@ func TestLinkForm(t *testing.T) {
 		t.Errorf("it leads to %v", got.Routes)
 	}
 	t.Log(len(inv.link()), "characters for", inv.Routes)
+	// However many ways there are, one through a relay is among them.
+	inv.Routes = append(slices.Repeat([]string{"tcp://192.0.2.107:7434"}, 10), "relay://relay-one.example.com", "relay://relay-two.example.com")
+	link = inv.link()
+	if got, _ = parseLink(link); len(link) > maxLink || len(got.Routes) < 2 || got.Routes[len(got.Routes)-1] != "relay://relay-one.example.com" {
+		t.Errorf("%d characters, and it leads to %v", len(link), got.Routes)
+	}
 
 	raw := func(text string) string { return linkPrefix + base64.RawURLEncoding.EncodeToString([]byte(text)) }
 	for what, bad := range map[string]string{

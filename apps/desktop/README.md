@@ -213,8 +213,8 @@ is good for one device and ten minutes, and whoever uses it gets the files and
 terminals of that computer.
 
 The connection is encrypted between the two daemons, which know each other by
-their keys. There is no relay server: the computers have to be in a network with
-each other. The same page lists the devices that may come in here. *Lock out* cuts
+their keys. The computers have to be in a network with each other, or meet at a
+[relay](../../daemon/README.md#through-a-relay). The same page lists the devices that may come in here. *Lock out* cuts
 one off at once. Removing a device leaves its files and processes as they are.
 With the app closed, the daemon stays as long as a device may come in. After the
 computer was started again, the app has to be opened once.
