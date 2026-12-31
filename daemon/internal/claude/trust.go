@@ -112,8 +112,10 @@ func (c *Source) watchTrust() {
 
 func (c *Source) askTrust(q trusting) (id string) {
 	folder := q.folder
-	if letters(folder) == letters(c.cwd) {
-		folder = c.cwd // with the spaces that a line on the screen ends with
+	for _, name := range c.in {
+		if letters(folder) == letters(name) {
+			folder = name // with the spaces that a line on the screen ends with
+		}
 	}
 	ask := protocol.AgentAsk{
 		ID: agentview.NewID("q_"), Kind: protocol.AskTrust, At: agentview.Now(), Here: true,

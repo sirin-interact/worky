@@ -285,11 +285,16 @@ func TestMenu(t *testing.T) {
 // on, no key goes to it but for an answer, and it is over wherever that is given.
 func TestTrust(t *testing.T) {
 	d := start(t)
+	// Claude names the folder that a link leads to.
+	work, err := filepath.EvalSymlinks(d.work)
+	if err != nil {
+		t.Fatal(err)
+	}
 	begin := func() (*session.Session, *client, protocol.AgentAsk) {
 		s := d.launch(map[string]string{claudetest.EnvTrust: "1"})
 		c := d.open(s)
 		ask := c.asked(1)[0]
-		if ask.Kind != protocol.AskTrust || !ask.Here || ask.Text == nil || ask.Text.Text != d.work || len(ask.Choices) != 2 || ask.Choices[0].Rule != d.work {
+		if ask.Kind != protocol.AskTrust || !ask.Here || ask.Text == nil || ask.Text.Text != work || len(ask.Choices) != 2 || ask.Choices[0].Rule != work {
 			t.Fatalf("it asks %+v", ask)
 		}
 		return s, c, ask
