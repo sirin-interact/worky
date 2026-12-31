@@ -23,12 +23,14 @@ export interface Device {
 }
 
 /** "idle" while nobody may come in: the daemon does not wait there then. */
-export type RelayState = "idle" | "connecting" | "connected";
+export type RelayState = "off" | "idle" | "connecting" | "connected";
 
-/** A server at which this daemon waits for those that are in no network with it. */
+/** The relays at which this daemon waits for those that are in no network with it. */
 export interface DeviceRelay {
-  name: string;
+  names: string[];
   state: RelayState;
+  /** The daemon was started so, and `device.setRelay` does not change it. */
+  set?: boolean;
 }
 
 export interface DeviceList {
@@ -36,10 +38,8 @@ export interface DeviceList {
   allowed: Device[];
   /** When the link that is good at the moment ends, or "". */
   linkUntil: string;
-  /** A daemon that has no `device.setRelays` leaves them out. */
-  relays: DeviceRelay[];
-  /** They were set when the daemon was started, and `device.setRelays` does not change them. */
-  relaysSet?: boolean;
+  /** A daemon that has no `device.setRelay` leaves it out. */
+  relay: DeviceRelay;
 }
 
 /** A link that lets one device in, once. */
@@ -58,7 +58,7 @@ export interface DeviceMethods {
   "device.connect": { params: { link: string }; result: { device: Device } };
   "device.rename": { params: { deviceId: string; side: DeviceSide; name: string }; result: Empty };
   "device.remove": { params: { deviceId: string; side: DeviceSide }; result: Empty };
-  "device.setRelays": { params: { relays: string[] }; result: Empty };
+  "device.setRelay": { params: { on: boolean }; result: Empty };
 }
 
 export interface DeviceEvents {

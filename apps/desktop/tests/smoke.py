@@ -55,7 +55,7 @@ def daemon(binary, origin, config, env):
         probe.bind(("127.0.0.1", 0))
         addr = f"127.0.0.1:{probe.getsockname()[1]}"
     proc = subprocess.Popen(
-        [binary, "-addr", addr, "-config-dir", config, "-allow-origin", origin, "-team-share", "none", "-search", "home"],
+        [binary, "-addr", addr, "-config-dir", config, "-allow-origin", origin, "-team-share", "none", "-relay", "none", "-search", "home"],
         cwd=config.parent, env=env, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     try:
@@ -181,7 +181,9 @@ def check(page, root, env, heard):
     # Connecting devices has a test of its own. Nothing is open to others here.
     expect(page.get_by_role("heading", name="이 컴퓨터에 들어올 수 있는 기기")).to_be_visible()
     expect(button("링크 만들기")).to_be_enabled()
-    expect(page.get_by_role("switch")).to_have_count(0)
+    # The one there is for the relay, without which the tests are started.
+    expect(page.get_by_role("switch")).to_have_count(1)
+    expect(page.get_by_role("switch", name="다른 네트워크에서 접속")).to_be_disabled()
     click("기기 추가")
     page.get_by_label("링크", exact=True).fill("192.0.2.7:7433")
     expect(page.locator(".dialog [role=alert]")).to_have_text("기기 링크가 아닙니다")

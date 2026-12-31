@@ -23,7 +23,7 @@ get the zip file from the
 ## Run it on another machine
 
 Machines reach each other over a network they are both in: the one at home or at
-work, or a VPN such as [Tailscale](https://tailscale.com). Without one, they can
+work, or a VPN such as [Tailscale](https://tailscale.com). Without one, they
 meet at a [relay](#through-a-relay).
 
 ```sh
@@ -55,18 +55,20 @@ is.
 
 ### Through a relay
 
-`-relay relay.example.com` has the daemon wait at a relay as well, or at several,
-separated by commas. It makes the connection itself, so no port has to be open. In
-the app, that is under **Settings → Devices** and is kept in `relays.json`. The flag
-goes before it, and the app cannot change it then.
-Links and invitations then also lead through the relay, which the others take when
-no direct way works. When one relay is gone, they come back through another.
+While somebody may come in, the daemon also waits at Worky's own relays, one in
+Korea and one in the United States. It makes the connection itself, so no port has
+to be open. In the app this can be turned off under **Settings → Devices**, which is
+kept in `relays.json`. For a daemon without the app it is `-relay none`. With
+`-relay relay.example.com` it waits at others instead, separated by commas. The app
+cannot change what the flag says.
+
+Links and invitations also lead through the relays, which the others take when no
+direct way works. When one relay is gone, they come back through another.
 
 A relay passes on what the two daemons say to each other, encrypted between them.
 It can neither read that nor pass for one of them. It sees their addresses, the
-fingerprints of the keys that are called, and when and how much they talk. Without
-one that was named here the daemon waits at none. It still calls one that a link
-names.
+fingerprints of the keys that are called, and when and how much they talk. A
+daemon that waits at none still calls one that a link names.
 
 ### From a version with addresses and tokens
 

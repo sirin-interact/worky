@@ -47,7 +47,7 @@ func (i invitation) link() string {
 		_, last := utf8.DecodeLastRuneInString(i.Name)
 		i.Name = i.Name[:len(i.Name)-last]
 	}
-	// The best relay is always in it: it works when none of the others does.
+	// A relay is always in it: it works when none of the others does.
 	var routes, relays []string
 	for _, route := range i.Routes {
 		if peer.ThroughRelay(route) {
@@ -56,7 +56,7 @@ func (i invitation) link() string {
 			routes = append(routes, brief(route))
 		}
 	}
-	relays = relays[:min(len(relays), 1)]
+	relays = relays[:min(len(relays), 2)]
 	routes = routes[:min(len(routes), maxLinkRoutes-len(relays))]
 	for {
 		i.Routes = append(slices.Clone(routes), relays...)
@@ -73,6 +73,8 @@ func (i invitation) link() string {
 		case len(i.Name) > minLinkName:
 			_, last := utf8.DecodeLastRuneInString(i.Name)
 			i.Name = i.Name[:len(i.Name)-last]
+		case len(relays) > 1:
+			relays = relays[:1]
 		case len(relays) > 0 && len(routes) > 0:
 			routes = nil
 		default:

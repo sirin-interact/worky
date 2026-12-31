@@ -755,17 +755,25 @@ func TestLinkForm(t *testing.T) {
 		t.Errorf("it leads to %v", got.Routes)
 	}
 	t.Log(len(inv.link()), "characters for", inv.Routes)
-	// However many ways there are, one through a relay is among them.
+	// However many ways there are, those through two relays are among them.
 	inv.Routes = append(slices.Repeat([]string{"tcp://192.0.2.107:7434"}, 10), "relay://relay-one.example.com", "relay://relay-two.example.com")
 	link = inv.link()
-	if got, _ = parseLink(link); len(link) > maxLink || len(got.Routes) < 2 || got.Routes[len(got.Routes)-1] != "relay://relay-one.example.com" {
+	if got, _ = parseLink(link); len(link) > maxLink || len(got.Routes) < 3 || !slices.Equal(got.Routes[len(got.Routes)-2:], inv.Routes[10:]) {
 		t.Errorf("%d characters, and it leads to %v", len(link), got.Routes)
+	}
+	inv.Routes = []string{"tcp://192.0.2.107:7434", "tcp://192.0.2.108:7434"}
+	for _, name := range peer.OwnRelays {
+		inv.Routes = append(inv.Routes, "relay://"+name)
+	}
+	link = inv.link()
+	if got, _ = parseLink(link); len(link) > maxLink || len(got.Routes) < 1+len(peer.OwnRelays) || got.Name != inv.Name {
+		t.Errorf("%d characters for %s, and it leads to %v", len(link), got.Name, got.Routes)
 	}
 
 	// The longest name of a relay fits as well, at the cost of the device's.
 	inv.Name = strings.Repeat("한", 60)
 	longest := "relay://" + strings.Repeat("a", 53) + ".xy.com"
-	inv.Routes = []string{"tcp://192.0.2.107:7434", "tcp://192.0.2.108:7434", longest}
+	inv.Routes = []string{"tcp://192.0.2.107:7434", "tcp://192.0.2.108:7434", longest, "relay://b" + longest[9:]}
 	link = inv.link()
 	if got, _ = parseLink(link); len(link) > maxLink || !slices.Equal(got.Routes, []string{"tcp://192.0.2.107:7434", longest}) || len(got.Name) < minLinkName-2 || strings.Trim(got.Name, "한") != "" {
 		t.Errorf("%d characters for %q, which leads to %v", len(link), got.Name, got.Routes)

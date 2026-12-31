@@ -16,9 +16,9 @@ import (
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
-func openDevices(t *testing.T, dir string) *device.Manager {
+func openDevices(t *testing.T, dir string, relays ...string) *device.Manager {
 	t.Helper()
-	port, err := peer.New(peer.Options{File: filepath.Join(dir, "identity.json"), RelayFile: filepath.Join(dir, "relays.json")})
+	port, err := peer.New(peer.Options{File: filepath.Join(dir, "identity.json"), Relays: relays, RelayFile: filepath.Join(dir, "relays.json")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,26 +44,18 @@ func until(t *testing.T, what string, done func() bool) {
 	}
 }
 
-// A device that was let in directly finds this one through a relay that came
-// later, from a network that leads nowhere else.
+// A device that was let in directly finds this one through a relay that was
+// turned on later, from a network that leads nowhere else.
 func TestDeviceHearsOfARelay(t *testing.T) {
 	relay := peer.StartTestRelay(t)
-	host, dir := openDevices(t, t.TempDir()), t.TempDir()
+	host, dir := openDevices(t, t.TempDir(), relay.Name), t.TempDir()
 	guest := openDevices(t, dir)
-	set := func(names ...string) *protocol.Error {
-		return host.SetRelays(t.Context(), protocol.DeviceRelaysParams{Relays: append([]string{}, names...)})
+	state := func() protocol.RelayState { return host.List().Relay.State }
+	if now := state(); now != protocol.RelayIdle {
+		t.Errorf("while nobody may come in it is %s", now)
 	}
-	state := func() protocol.RelayState {
-		list := host.List()
-		if len(list.Relays) != 1 || list.Relays[0].Name != relay.Name {
-			t.Fatalf("the relays are %+v", list.Relays)
-		}
-		return list.Relays[0].State
-	}
-	for name, code := range map[string]protocol.ErrorCode{"nothing": protocol.ErrInvalidRequest, "gone.relay.test": protocol.ErrUnavailable} {
-		if perr := set(name); perr == nil || perr.Code != code || len(host.List().Relays) != 0 {
-			t.Errorf("%s: %v", name, perr)
-		}
+	if perr := host.SetRelay(protocol.DeviceRelayParams{}); perr != nil {
+		t.Fatal(perr)
 	}
 
 	link, perr := host.Link()
@@ -81,8 +73,11 @@ func TestDeviceHearsOfARelay(t *testing.T) {
 	if d := guest.List().Known[0]; !d.Connected || d.Relayed {
 		t.Errorf("directly it is %+v", d)
 	}
+	if now := state(); now != protocol.RelayOff {
+		t.Errorf("without it, it is %s", now)
+	}
 	relay.Leads(host.Port.ID())
-	if perr := set(relay.Name); perr != nil {
+	if perr := host.SetRelay(protocol.DeviceRelayParams{On: true}); perr != nil {
 		t.Fatal(perr)
 	}
 	until(t, "it waits at the relay", func() bool { return state() == protocol.RelayConnected })

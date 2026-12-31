@@ -447,7 +447,7 @@ func TestNoWayThroughADevice(t *testing.T) {
 		protocol.MethodDeviceConnect: protocol.DeviceLinkParams{Link: link.Link},
 		protocol.MethodDeviceRename:  protocol.DeviceRenameParams{DeviceID: far.port.ID(), Side: protocol.DeviceKnown, Name: "mine"},
 		protocol.MethodDeviceRemove:  protocol.DeviceRemoveParams{DeviceID: far.port.ID(), Side: protocol.DeviceKnown},
-		protocol.MethodDeviceRelays:  protocol.DeviceRelaysParams{Relays: []string{}},
+		protocol.MethodDeviceRelay:   protocol.DeviceRelayParams{},
 	} {
 		wantError(t, method, c.call(method, params, nil), protocol.ErrPermissionDenied)
 	}

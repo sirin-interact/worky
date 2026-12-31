@@ -187,7 +187,7 @@ func newFlags(w io.Writer) (*flag.FlagSet, *options) {
 	flags.StringVar(&o.tokenFile, "token-file", "", "path to the token file (default: token in the config directory)")
 	flags.StringVar(&o.share, "share", "", "does nothing any more; workyd link connects other devices")
 	flags.StringVar(&o.teamShare, "team-share", "all", "comma-separated network interfaces on which other devices and the members of a team reach this one, such as tailscale; all: every private one, none: this machine only")
-	flags.StringVar(&o.relay, "relay", "", "comma-separated host names of relays through which they reach it when they are in no network with it")
+	flags.StringVar(&o.relay, "relay", "", "comma-separated host names of the relays through which they reach it when they are in no network with it, in place of Worky's own; none: without")
 	flags.StringVar(&o.allowOrigins, "allow-origin", "", "comma-separated web origins that may connect besides the app, such as a dev server")
 	flags.StringVar(&o.search, "search", "all", "where folders are looked for by name: on all disks of this machine, or in the user's home only")
 	flags.IntVar(&o.runSlots, "run-slots", 2, "maximum simultaneous active workers and verifiers (1-16)")
@@ -221,8 +221,10 @@ func (o *options) complete(flags *flag.FlagSet) (err error) {
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
-	if err := peer.CheckRelays(list(o.relay)); err != nil {
-		return fmt.Errorf("-relay: %w", err)
+	if o.relay != "none" {
+		if err := peer.CheckRelays(list(o.relay)); err != nil {
+			return fmt.Errorf("-relay: %w", err)
+		}
 	}
 	if o.idleExit < 0 {
 		return errors.New("idle-exit must not be negative")
@@ -444,7 +446,14 @@ func run(ctx context.Context, o *options) error {
 	// Nothing else depends on these three.
 	var teams *team.Manager
 	var devices *device.Manager
-	port, err := peer.New(peer.Options{File: filepath.Join(dir, "teams", "identity.json"), Share: teamShare, Relays: list(o.relay), RelayFile: filepath.Join(dir, "relays.json")})
+	reach := peer.Options{File: filepath.Join(dir, "teams", "identity.json"), Share: teamShare}
+	switch relays := list(o.relay); {
+	case len(relays) == 0:
+		reach.Relays, reach.RelayFile = peer.OwnRelays, filepath.Join(dir, "relays.json")
+	case o.relay != "none":
+		reach.Relays = relays
+	}
+	port, err := peer.New(reach)
 	if err != nil {
 		slog.Error("teams and other devices are not available", "err", err)
 	} else {

@@ -136,7 +136,7 @@ var methods = map[string][2]any{
 	p.MethodDeviceConnect:         {p.DeviceLinkParams{}, p.DeviceResult{}},
 	p.MethodDeviceRename:          {p.DeviceRenameParams{}, none{}},
 	p.MethodDeviceRemove:          {p.DeviceRemoveParams{}, none{}},
-	p.MethodDeviceRelays:          {p.DeviceRelaysParams{}, none{}},
+	p.MethodDeviceRelay:           {p.DeviceRelayParams{}, none{}},
 	p.MethodFolderRecent:          {p.FolderRecentParams{}, p.FolderListResult{}},
 	p.MethodFolderFind:            {p.FolderFindParams{}, p.FolderListResult{}},
 	p.MethodFolderScan:            {p.FolderScanParams{}, p.FolderListResult{}},

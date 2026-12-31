@@ -968,19 +968,20 @@
           }
         ],
         "linkUntil": "string",
-        "relays": [
-          {
-            "name": "string",
-            "state": {
-              "oneOf": [
-                "connected",
-                "connecting",
-                "idle"
-              ]
-            }
+        "relay": {
+          "names": [
+            "string"
+          ],
+          "set?": "boolean",
+          "state": {
+            "oneOf": [
+              "connected",
+              "connecting",
+              "idle",
+              "off"
+            ]
           }
-        ],
-        "relaysSet?": "boolean"
+        }
       }
     },
     "device.remove": {
@@ -1008,11 +1009,9 @@
       },
       "result": {}
     },
-    "device.setRelays": {
+    "device.setRelay": {
       "params": {
-        "relays": [
-          "string"
-        ]
+        "on": "boolean"
       },
       "result": {}
     },
@@ -3303,19 +3302,20 @@
         }
       ],
       "linkUntil": "string",
-      "relays": [
-        {
-          "name": "string",
-          "state": {
-            "oneOf": [
-              "connected",
-              "connecting",
-              "idle"
-            ]
-          }
+      "relay": {
+        "names": [
+          "string"
+        ],
+        "set?": "boolean",
+        "state": {
+          "oneOf": [
+            "connected",
+            "connecting",
+            "idle",
+            "off"
+          ]
         }
-      ],
-      "relaysSet?": "boolean"
+      }
     },
     "device.joined": {
       "device": {

@@ -198,7 +198,6 @@ export type Dialog =
   | { kind: "project"; mode?: "open" | "clone" }
   | { kind: "host"; hostId?: string }
   | { kind: "device-link" }
-  | { kind: "relay" }
   | { kind: "sign-in"; hostId: string; account: Account; fresh: boolean }
   | { kind: "remote"; workspace: WorkspaceRef }
   | { kind: "team-join"; hostId: string }

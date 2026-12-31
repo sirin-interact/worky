@@ -7,7 +7,7 @@ import { dialog, hostOf, type Dialog } from "../lib/store.ts";
 import { classes } from "../lib/util.ts";
 import { messageFor } from "../lib/validation.ts";
 import { AddProject } from "./AddProject.tsx";
-import { AddDevice, AddRelay, DeviceLink } from "./DeviceDialogs.tsx";
+import { AddDevice, DeviceLink } from "./DeviceDialogs.tsx";
 import { Foot, Frame, hostName } from "./Form.tsx";
 import { FileMark } from "./Icons.tsx";
 import { NewTask } from "./NewTask.tsx";
@@ -74,7 +74,6 @@ export function DialogLayer() {
     case "project": return <AddProject mode={d.mode} />;
     case "host": return <AddDevice hostId={d.hostId} />;
     case "device-link": return <DeviceLink />;
-    case "relay": return <AddRelay />;
     case "team-join": return <JoinTeam hostId={d.hostId} />;
     case "team-members": return <Members hostId={d.hostId} teamId={d.teamId} />;
     case "team-item": return <ItemDialog key={d.itemId ?? "new"} data={d} />;

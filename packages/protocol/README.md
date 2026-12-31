@@ -1306,7 +1306,7 @@ has those that may connect to it, and then have everything the token gives.
   ],
   "allowed": [],
   "linkUntil": "",
-  "relays": [{ "name": "relay.example.com", "state": "connected" }]
+  "relay": { "names": ["relay.example.com"], "state": "connected" }
 }
 ```
 
@@ -1316,11 +1316,12 @@ there is a connection at the moment, and `seenAt` about when there last was one.
 is good at the moment ends, or `""`. `relayed` is there, and `true`, for a device
 that is connected through a relay.
 
-`relays` has the relays at which this daemon waits for devices, and members of its
-teams, that are in no network with it. A `state` is `connected`, `connecting`, or
-`idle` while nobody may come in, for whom to wait. `relaysSet` is there, and `true`,
-when they come from the `-relay` of the daemon. A daemon without `device.setRelays`
-leaves out both.
+`relay` is about the relays at which this daemon waits for devices, and members of
+its teams, that are in no network with it. They are Worky's own, unless the daemon
+was started with others. The `state` is `connected` while it waits at one of them at
+least, `connecting`, `idle` while nobody may come in, for whom to wait, or `off`.
+`set` is there, and `true`, when that comes from the `-relay` of the daemon. A daemon
+without `device.setRelay` leaves out `relay`.
 
 | Method | Params | Result |
 |---|---|---|
@@ -1330,7 +1331,7 @@ leaves out both.
 | `device.connect` | `{ link }` | `{ device }` |
 | `device.rename` | `{ deviceId, side, name }` | `{}` |
 | `device.remove` | `{ deviceId, side }` | `{}` |
-| `device.setRelays` | `{ relays }` | `{}` |
+| `device.setRelay` | `{ on }` | `{}` |
 
 - `device.link` makes a link that lets one device in, once, within ten minutes.
   The one before ends with it. `expiresAt` is what `linkUntil` says for as long as
@@ -1344,10 +1345,10 @@ leaves out both.
 - `side` is `known` or `allowed`. A name is for this machine only.
 - `device.remove` ends the connections with the device at once. On the side
   `allowed` it also ends the link that is open.
-- `device.setRelays` takes the names of at most four relays, in place of those
-  there were. One that is new has to answer. When there is a new one, all who are
-  connected with this daemon have to connect again, which tells them of it. It is a
-  `conflict` when `relaysSet` is `true`.
+- `device.setRelay` has this daemon wait at its relays, or not any more. Who is
+  connected through one is cut off with it. When it is turned on, all who are
+  connected have to connect again, which tells them of the relays. It is a
+  `conflict` when `set` is `true`.
 
 | Event | Data |
 |---|---|
@@ -1360,7 +1361,7 @@ What went wrong with a link or a device can be told by the code of the error:
 |---|---|
 | `invalid_request` | It is no link to a device, or the link of this very one |
 | `permission_denied` | The link was used, or has ended, or the device does not let this one in any more. The `message` says which |
-| `unavailable` | The device does not answer, or another one does at its address, or a relay does not answer |
+| `unavailable` | The device does not answer, or another one does at its address |
 | `unsupported_protocol` | The workyd of the device is too old, or the link is from a newer Worky |
 
 ### The connection to a device

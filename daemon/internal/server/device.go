@@ -73,8 +73,8 @@ func (c *conn) deviceWork(req protocol.Request) work {
 		run = do(req, devices.Rename)
 	case protocol.MethodDeviceRemove:
 		run = do(req, devices.Remove)
-	case protocol.MethodDeviceRelays:
-		run = do(req, func(p protocol.DeviceRelaysParams) *protocol.Error { return devices.SetRelays(c.ctx, p) })
+	case protocol.MethodDeviceRelay:
+		run = do(req, devices.SetRelay)
 	default:
 		return nil
 	}

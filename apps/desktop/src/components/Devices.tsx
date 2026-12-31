@@ -2,7 +2,7 @@
 
 import type { Device, DeviceRelay, DeviceSide } from "@worky/protocol";
 
-import { devices, MOST_RELAYS } from "../lib/devices.ts";
+import { devices } from "../lib/devices.ts";
 import { many, t } from "../lib/i18n.ts";
 import { disconnect } from "../lib/operations.ts";
 import { ask, clientOf, connectionDetail, dialog, hosts, needsLink, now, OS_LABEL, projects, reconnectHost, report, sessions, supports, type Host } from "../lib/store.ts";
@@ -13,7 +13,7 @@ import { hostName } from "./Form.tsx";
 import { Icon } from "./Icons.tsx";
 import { openMenu } from "./Menu.tsx";
 import { named, NameField, renaming } from "./Rename.tsx";
-import { Row, Section } from "./SettingControls.tsx";
+import { Row, Section, Switch } from "./SettingControls.tsx";
 import { DaemonButton } from "./Update.tsx";
 
 const connected = (relayed = false) => relayed ? t("Connected through a relay", "릴레이로 연결됨") : t("Connected", "연결됨");
@@ -70,22 +70,19 @@ function Guest({ device }: { device: Device }) {
   </Row>;
 }
 
-/** A server where this computer waits for those that are in no network with it. */
-function Relay({ relay: { name, state }, set }: { relay: DeviceRelay; set?: boolean }) {
-  const remove = async () => {
-    if (!await ask(t(`Remove ${name}?`, `${name} 릴레이를 삭제할까요?`), t("Remove", "삭제"), t("Devices that have no other way here can't connect any more.", "이 릴레이로만 연결할 수 있는 기기는 더 이상 들어올 수 없습니다."))) return;
-    const others = devices.peek()?.relays?.map((relay) => relay.name).filter((other) => other !== name) ?? [];
-    await clientOf("local").request("device.setRelays", { relays: others }).catch(report);
-  };
-  return <Row title={name} icon={<Icon name="waypoints" size={18} color={state === "connected" ? "var(--lilac)" : "var(--dim)"} />}>
-    {state !== "idle" && <span class={state === "connected" ? "state-text good" : "state-text"}>{state === "connected" ? connected() : t("Connecting…", "연결 중…")}</span>}
-    {!set && <button type="button" class="ib" aria-label={t(`Remove ${name}`, `${name} 삭제`)} title={t("Remove", "삭제")} onClick={() => void remove()}><Icon name="x" /></button>}
+/** Whether others reach this computer from networks that it is not in. */
+function Relay({ relay: { names, state, set } }: { relay: DeviceRelay }) {
+  const title = t("Connect from other networks", "다른 네트워크에서 접속");
+  const facts = [set ? names.join(", ") : t("Worky relay", "Worky 릴레이"), state === "connected" ? connected() : state === "connecting" && t("Connecting…", "연결 중…")];
+  return <Row title={title} detail={facts.filter(Boolean).join(" · ")} icon={<Icon name="waypoints" size={18} color={state === "connected" ? "var(--lilac)" : "var(--dim)"} />}>
+    <Switch label={title} value={state !== "off"} disabled={set} title={set ? t("Set with -relay when workyd was started", "workyd를 시작할 때 -relay로 정했습니다") : undefined}
+      onChange={(on) => void clientOf("local").request("device.setRelay", { on }).catch(report)} />
   </Row>;
 }
 
 export function Devices() {
   const allowed = devices.value?.allowed;
-  const { relays, relaysSet } = devices.value ?? {};
+  const relay = devices.value?.relay;
   return <>
     <Section title={t("Devices", "등록된 기기")} action={<button type="button" class="btn s" onClick={() => (dialog.value = { kind: "host" })}><Icon name="plus" size={14} />{t("Add device", "기기 추가")}</button>}>
       {hosts.value.map((h) => <Known key={h.config.id} host={h} />)}
@@ -94,10 +91,6 @@ export function Devices() {
       {allowed.map((d) => <Guest key={d.id} device={d} />)}
       {!allowed.length && <Row title={<span class="none">{t("None", "없음")}</span>} />}
     </Section>}
-    {relays && <Section title={t("Relays", "릴레이")} action={!relaysSet && <button type="button" class="btn s" disabled={relays.length >= MOST_RELAYS}
-      title={t("A server that connects computers that are in no network with each other", "서로 다른 네트워크에 있는 컴퓨터를 이어 주는 서버")} onClick={() => (dialog.value = { kind: "relay" })}><Icon name="plus" size={14} />{t("Add relay", "릴레이 추가")}</button>}>
-      {relays.map((relay) => <Relay key={relay.name} relay={relay} set={relaysSet} />)}
-      {!relays.length && <Row title={<span class="none">{t("None", "없음")}</span>} />}
-    </Section>}
+    {relay && <Section title={t("Relay", "릴레이")}><Relay relay={relay} /></Section>}
   </>;
 }

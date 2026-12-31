@@ -25,12 +25,13 @@ draws:
   that may come in or a link that is still good. Both ends prove themselves with
   keys, over TLS 1.3, and say nothing to another key. Strangers can take up a few
   connections for a few seconds each, and no more.
-- **Relays.** When its user has named a relay, with `-relay` or in the app, the
-  daemon can also be called through that one while somebody may come in, by
-  whoever knows the fingerprint of its key. They have to prove themselves as on the
-  port, and what they say is encrypted between the two daemons. A relay can refuse
-  or end connections, and sees addresses, fingerprints, times and amounts. It can
-  neither read nor change what is said, nor pass for a daemon.
+- **Relays.** While somebody may come in, the daemon can also be called through
+  Worky's own relays, or those named with `-relay`, unless the user has turned that
+  off. That can be done by whoever knows the fingerprint of its key. They have to
+  prove themselves as on the port, and what they say is encrypted between the two
+  daemons. A relay can refuse or end connections, and sees addresses, fingerprints,
+  times and amounts. It can neither read nor change what is said, nor pass for a
+  daemon.
 - **Devices.** A device that is let in has all of this machine, as the token
   gives it. It gets in with a link, which holds 130 random bits, is good for one
   device and ten minutes, and is never written to disk. Whoever has the link

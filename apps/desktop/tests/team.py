@@ -21,12 +21,13 @@ from smoke import DESKTOP, REPO, frontend
 
 
 class Daemon:
-    def __init__(self, binary, origin, config, env):
+    def __init__(self, binary, origin, config, env, relay=("-relay", "none")):
+        """No test may use the relays, which are for people. Whoever gives others here sees to that."""
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.addr = f"127.0.0.1:{probe.getsockname()[1]}"
         self.config, self.env = config, env
-        self.command = [binary, "-addr", self.addr, "-config-dir", config, "-allow-origin", origin, "-team-share", "none", "-search", "home"]
+        self.command = [binary, "-addr", self.addr, "-config-dir", config, "-allow-origin", origin, "-team-share", "none", "-search", "home", *relay]
         self.start()
 
     def start(self):

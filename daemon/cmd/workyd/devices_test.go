@@ -51,7 +51,7 @@ func TestLinkAndDevices(t *testing.T) {
 	}
 	// Services that were installed with -share still start, and are open to
 	// nobody by that.
-	o, err := parseOptions(append(flags, "-addr", "127.0.0.1:0", "-team-share", "none", "-share", "tailscale"), new(output))
+	o, err := parseOptions(append(flags, "-addr", "127.0.0.1:0", "-team-share", "none", "-relay", "none", "-share", "tailscale"), new(output))
 	if err != nil {
 		t.Fatal(err)
 	}
