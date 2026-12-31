@@ -189,3 +189,98 @@ func TestTakenBackInTheTerminal(t *testing.T) {
 	c.idle()
 	screen(t, s, "changed my mind")
 }
+
+// A prompt that a hook of the user's keeps from Claude begins no turn, and Claude
+// tells of neither.
+func TestKeptFromClaude(t *testing.T) {
+	claude.SetLimits(t, time.Hour, 700*time.Millisecond)
+	d := start(t)
+	c := d.open(d.launch(nil))
+	c.send("blocked by a rule")
+	c.working()
+	c.idle()
+	c.send("hello")
+	c.says("text done You said:|hello")
+	c.idle()
+
+	// One that goes on for long is not taken for one that has not begun.
+	c.send("ponder 12")
+	turn := c.working()
+	time.Sleep(time.Second)
+	if now, works := c.a.Working(); !works || now != turn {
+		t.Error("a turn is over in the middle of a thought")
+	}
+	c.says("text done I have thought about it.")
+	c.idle()
+}
+
+// Escape while the hooks look at a prompt puts it back into the input.
+func TestStopBeforeTheTurn(t *testing.T) {
+	d := start(t)
+	c := d.open(d.launch(nil))
+	c.send("checked for long")
+	if perr := c.a.Interrupt(context.Background(), c.working()); perr != nil {
+		t.Fatal(perr)
+	}
+	c.idle()
+	c.wait("its text is in the input", func(st *protocol.AgentStatus, _ []protocol.AgentStep, _ []protocol.AgentTask) bool { return st.Draft })
+	if _, perr := c.trySend(protocol.AgentSendParams{Text: "hello"}); perr == nil || perr.Code != protocol.ErrConflict {
+		t.Errorf("beside it: %v", perr)
+	}
+	if _, perr := c.trySend(protocol.AgentSendParams{Text: "hello", Clear: true}); perr != nil {
+		t.Fatal(perr)
+	}
+	c.says("text done You said:|hello")
+	c.idle()
+}
+
+// The end of a text can be shown when the turn is over, which begins no other one.
+func TestShownLate(t *testing.T) {
+	d := start(t)
+	c := d.open(d.launch(nil))
+	c.send("trail")
+	c.says("text done The start|and the end")
+	c.idle()
+	for range 30 {
+		time.Sleep(20 * time.Millisecond)
+		if _, works := c.a.Working(); works {
+			t.Fatal("it works again")
+		}
+	}
+	c.again()
+}
+
+// A message that waits outlives the program that it waits for, and goes on with
+// the conversation.
+func TestQueueOutlivesClaude(t *testing.T) {
+	d := start(t)
+	s := d.launch(nil)
+	c := d.open(s)
+	c.send("hello")
+	c.says("text done You said:|hello")
+	c.idle()
+	id := protocol.SessionRestartParams{SessionID: s.Info().ID, Resume: true}
+	for _, text := range []string{"waits", "is not for another one"} {
+		c.send("ponder 90")
+		c.working()
+		if queued, perr := c.trySend(protocol.AgentSendParams{Text: text}); perr != nil || !queued {
+			t.Fatal(queued, perr)
+		}
+		s.Stop()
+		c.wait("it has ended", func(st *protocol.AgentStatus, _ []protocol.AgentStep, _ []protocol.AgentTask) bool {
+			return len(st.Can) == 0 && st.Now == nil
+		})
+		c.queued(text)
+		if _, perr := d.sessions.Restart(id); perr != nil {
+			t.Fatal(perr)
+		}
+		if !id.Resume {
+			break
+		}
+		c.says("text done You said:|" + text)
+		c.queued()
+		c.idle()
+		id.Resume = false
+	}
+	c.queued()
+}

@@ -3,10 +3,10 @@
 
 import { useEffect, useState } from "preact/hooks";
 
-import { docKey, saved } from "../lib/docs.ts";
+import { docKey } from "../lib/docs.ts";
 import { activeHeading, outlines } from "../lib/docViews.ts";
 import { t } from "../lib/i18n.ts";
-import { current, frontTab, gitStatus, onQuiet, refreshGit, rightView, sessions, type RightView } from "../lib/store.ts";
+import { current, frontTab, gitStatus, rightView, type RightView } from "../lib/store.ts";
 import { focusField, isMarkdown, modeOf, outlineHeight, outlineOpen, panels, rightWidth, showRight } from "../lib/ui.ts";
 import { classes } from "../lib/util.ts";
 import { Changes } from "./Changes.tsx";
@@ -53,32 +53,6 @@ export function RightPanel() {
   const file = ws && front?.path && isMarkdown(front.path) ? docKey(ws.hostId, front.path) : "";
   const outline = file && outlineOpen.value && modeOf(file, front!.path) !== "source";
   const count = gitStatus.value[key]?.files.length;
-
-  useEffect(() => {
-    if (!ws) return;
-    const ask = () => { if (document.hasFocus()) void refreshGit(ws, true); };
-    void refreshGit(ws, true);
-    // Files change while a session here is busy. Otherwise mostly in another
-    // window, and coming back from that asks at once.
-    let skipped = 0;
-    const timer = window.setInterval(() => {
-      const busy = sessions.peek()[ws.hostId]?.some((s) => s.worktree === ws.path && s.activity === "busy");
-      if (!busy && ++skipped < 3) return;
-      skipped = 0;
-      ask();
-    }, 10000);
-    window.addEventListener("focus", ask);
-    const stopQuiet = onQuiet((hostId, session) => {
-      if (hostId === ws.hostId && session.worktree === ws.path) void refreshGit(ws);
-    });
-    const stopSaved = saved.subscribe(() => void refreshGit(ws, true));
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", ask);
-      stopQuiet();
-      stopSaved();
-    };
-  }, [key]);
 
   const choose = (id: RightView) => {
     showRight(id);

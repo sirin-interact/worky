@@ -35,7 +35,17 @@ const (
 	// asking too much.
 	maxBackground = 16
 	maxWaiting    = 256
+	// The most that is kept of what is typed into a session while it starts
+	// again.
+	maxEarly = 64 << 10
 )
+
+// early is what a client typed into a session that is about to start again.
+type early struct {
+	starts int
+	input  [][]byte
+	size   int
+}
 
 // outgoing is a JSON message on its way to the client.
 type outgoing struct {
@@ -69,6 +79,7 @@ type conn struct {
 	turn        int
 	nextChannel uint32
 	watching    map[*session.Session]int
+	early       map[string]*early     // by the ID of the session
 	watches     map[uint32]*dirWatch  // nil once the connection is over
 	trees       map[uint32]*treeWatch // nil once the connection is over
 	nextWatch   uint32
@@ -78,8 +89,10 @@ type conn struct {
 
 	// slots holds one entry for each request running beside the read loop,
 	// and waiting counts those together with the ones that wait for a slot.
-	slots   chan struct{}
-	waiting atomic.Int32
+	// Requests about sessions have slots of their own.
+	slots        chan struct{}
+	sessionSlots chan struct{}
+	waiting      atomic.Int32
 }
 
 func (s *server) serveWebSocket(w http.ResponseWriter, r *http.Request) {
@@ -114,6 +127,8 @@ func (s *server) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 		watches:  make(map[uint32]*dirWatch),
 		trees:    make(map[uint32]*treeWatch),
 		slots:    make(chan struct{}, maxBackground),
+
+		sessionSlots: make(chan struct{}, maxBackground),
 	}
 	c.serve()
 }
@@ -318,14 +333,80 @@ func (c *conn) handleFrame(data []byte) bool {
 
 	if accept && (frame.Type == protocol.FrameInput || frame.Type == protocol.FrameReply) {
 		if frame.Type == protocol.FrameInput {
-			if owner := ch.sess.Info().Managed; owner != nil && owner.Verifier {
-				return true
+			if !c.held(ch.sess, frame.Payload) {
+				typed(ch.sess, frame.Payload)
 			}
-			ch.sess.Typed(frame.Payload)
+			return true
 		}
 		ch.sess.Input(frame.Payload)
 	}
 	return true
+}
+
+// typed passes on what a user typed into a session.
+func typed(s *session.Session, p []byte) {
+	if owner := s.Info().Managed; owner != nil && owner.Verifier {
+		return
+	}
+	s.Typed(p)
+	s.Input(p)
+}
+
+// held keeps what a user typed into a session that this client has start again.
+// It is for the new run, and would be dropped before that.
+func (c *conn) held(s *session.Session, p []byte) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.early) == 0 {
+		return false
+	}
+	e := c.early[s.Info().ID]
+	if e == nil {
+		return false
+	}
+	if e.size += len(p); e.size <= maxEarly {
+		e.input = append(e.input, slices.Clone(p))
+	}
+	return true
+}
+
+// hold has the input for a session kept until deliver is called as often. Only the
+// read loop calls it, so that no input gets in between.
+func (c *conn) hold(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.early[id]
+	if e == nil {
+		if e = new(early); c.early == nil {
+			c.early = make(map[string]*early)
+		}
+		c.early[id] = e
+	}
+	e.starts++
+}
+
+// deliver passes on what was kept for a session, in its order.
+func (c *conn) deliver(id string) {
+	for {
+		c.mu.Lock()
+		e := c.early[id]
+		input := e.input
+		if e.starts > 1 || len(input) == 0 {
+			if e.starts--; e.starts == 0 {
+				delete(c.early, id)
+			}
+			c.mu.Unlock()
+			return
+		}
+		e.input, e.size = nil, 0
+		c.mu.Unlock()
+		// Meanwhile more is kept, and comes after this.
+		if s, ok := c.srv.Sessions.Get(id); ok {
+			for _, p := range input {
+				typed(s, p)
+			}
+		}
+	}
 }
 
 func decode[T any](req protocol.Request) (T, *protocol.Error) {
@@ -340,6 +421,41 @@ func decode[T any](req protocol.Request) (T, *protocol.Error) {
 }
 
 type empty struct{}
+
+// startWork returns the work of a request that starts a program, or nil when it
+// is about something else. That takes seconds when an agent brings a server of
+// its own, and as long as a drive takes to answer. Meanwhile the user goes on
+// typing elsewhere.
+func (c *conn) startWork(req protocol.Request) work {
+	started := func(s *session.Session, perr *protocol.Error) (protocol.SessionResult, *protocol.Error) {
+		if perr != nil {
+			return protocol.SessionResult{}, perr
+		}
+		return protocol.SessionResult{Session: s.Info()}, nil
+	}
+	switch req.Method {
+	case protocol.MethodSessionCreate:
+		return answer(req, func(p protocol.SessionCreateParams) (protocol.SessionResult, *protocol.Error) {
+			return started(c.srv.Sessions.Create(p))
+		})
+	case protocol.MethodSessionRestart:
+		run := answer(req, func(p protocol.SessionRestartParams) (protocol.SessionResult, *protocol.Error) {
+			return started(c.srv.Sessions.Restart(p))
+		})
+		p, perr := decode[protocol.SessionRestartParams](req)
+		// Past the limit the request is turned away, and nothing would pass on
+		// what is kept. Others only make the number smaller.
+		if perr != nil || c.waiting.Load() >= maxWaiting {
+			return run
+		}
+		c.hold(p.SessionID)
+		return func() (any, func(), *protocol.Error) {
+			defer c.deliver(p.SessionID)
+			return run()
+		}
+	}
+	return nil
+}
 
 // dispatch runs a request that is answered in order. then, when set, runs in
 // the writer after the response has been written.
@@ -362,17 +478,6 @@ func (c *conn) dispatch(req protocol.Request) (result any, then func(), perr *pr
 	case protocol.MethodSessionList:
 		return protocol.SessionListResult{Sessions: sessions.List()}, nil, nil
 
-	case protocol.MethodSessionCreate:
-		params, perr := decode[protocol.SessionCreateParams](req)
-		if perr != nil {
-			return nil, nil, perr
-		}
-		s, perr := sessions.Create(params)
-		if perr != nil {
-			return nil, nil, perr
-		}
-		return protocol.SessionResult{Session: s.Info()}, nil, nil
-
 	case protocol.MethodSessionAnswer:
 		p, perr := decode[protocol.SessionAnswerParams](req)
 		if perr != nil {
@@ -391,17 +496,6 @@ func (c *conn) dispatch(req protocol.Request) (result any, then func(), perr *pr
 		}
 		s.Rename(params.Name)
 		return empty{}, nil, nil
-
-	case protocol.MethodSessionRestart:
-		params, perr := decode[protocol.SessionRestartParams](req)
-		if perr != nil {
-			return nil, nil, perr
-		}
-		s, perr := sessions.Restart(params)
-		if perr != nil {
-			return nil, nil, perr
-		}
-		return protocol.SessionResult{Session: s.Info()}, nil, nil
 
 	case protocol.MethodSessionSleep:
 		params, perr := decode[protocol.SessionSleepParams](req)

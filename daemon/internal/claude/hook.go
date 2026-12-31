@@ -21,6 +21,8 @@ const (
 	// What was heard and is not in the conversation this long after the turn
 	// did not come to be.
 	settleLimit = 3 * time.Second
+	// A conversation that is not shorter after this long will not be, most likely.
+	compactLimit = 5 * time.Minute
 )
 
 // event is a call of a hook.
@@ -46,6 +48,7 @@ type event struct {
 	Final      bool
 	Delta      string
 	Notice     string
+	Trigger    string
 	Suggest    json.RawMessage
 	Background []background
 	Tasks      bool // that Background was told
@@ -67,7 +70,7 @@ var wanted = map[string]bool{
 	"effort": true, "context_window": true, "tool_name": true, "tool_use_id": true, "tool_input": true, "tool_response": true,
 	"duration_ms": true, "error": true, "prompt": true, "prompt_id": true, "message_id": true, "final": true, "delta": true,
 	"notification_type": true, "permission_suggestions": true, "background_tasks": true,
-	"session_crons": true,
+	"session_crons": true, "trigger": true,
 }
 
 func readEvent(body io.Reader) (e event, err error) {
@@ -85,7 +88,7 @@ func readEvent(body io.Reader) (e event, err error) {
 		"hook_event_name": &e.Event, "session_id": &e.Session, "agent_id": &e.Agent, "agent_type": &e.Kind,
 		"permission_mode": &e.Mode, "effort": &e.Effort, "context_window": &window, "tool_name": &e.Tool,
 		"tool_use_id": &e.ToolUse, "duration_ms": &e.Ms, "error": &e.Error, "prompt": &e.Prompt, "prompt_id": &e.PromptID, "message_id": &e.Message,
-		"final": &e.Final, "delta": &e.Delta, "notification_type": &e.Notice, "background_tasks": &e.Background,
+		"final": &e.Final, "delta": &e.Delta, "notification_type": &e.Notice, "trigger": &e.Trigger, "background_tasks": &e.Background,
 		"session_crons": &e.Scheduled,
 	} {
 		if raw := fields[name]; raw != nil {
@@ -132,6 +135,8 @@ func (c *Source) Hook(w http.ResponseWriter, r *http.Request, body io.Reader) {
 		case <-time.After(typingLimit):
 		case <-r.Context().Done():
 		}
+		// The keys can have changed these since it was called.
+		e.Mode, e.Model, e.Effort.Level = "", "", ""
 	}
 	if e.Event == "PermissionRequest" {
 		c.permission(w, r, e)
@@ -164,6 +169,9 @@ func (c *Source) hear(e event) {
 	if (e.Event == "MessageDisplay" || e.Event == "PreToolUse") && main && e.PromptID != "" && e.PromptID == c.stopped {
 		return // sent before Claude was stopped, and the record has what came of it
 	}
+	if e.Event == "MessageDisplay" && main && c.over == nil && e.Message != "" && e.Message == c.message {
+		return // the rest of what it said last, shown late, is no new turn
+	}
 	switch e.Event {
 	case "StatusLine":
 		if e.Percent != nil {
@@ -179,6 +187,7 @@ func (c *Source) hear(e event) {
 	case "PreToolUse":
 		if main {
 			c.begin()
+			c.proved = true
 			c.a.Doing(protocol.DoingTool, "")
 			c.passed()
 		}
@@ -195,12 +204,22 @@ func (c *Source) hear(e event) {
 	case "MessageDisplay":
 		if main {
 			c.begin()
+			c.proved, c.message = true, e.Message
 			c.speaks(e)
 		}
 	case "SubagentStart":
 		c.agentStarts(e)
 	case "SubagentStop":
 		c.agentStops(e)
+	case "PreCompact":
+		if main {
+			c.compact(e.Trigger == "manual")
+		}
+	case "PostCompact":
+		if main {
+			c.compacted(true)
+			c.a.Doing(protocol.DoingThink, "") // if it was in a turn
+		}
 	case "Notification":
 		if len(c.asks) == 0 && c.live && e.Notice != "" {
 			c.unknownAsk("", "", nil)
@@ -232,11 +251,11 @@ func (c *Source) hear(e event) {
 // begin notes that Claude works, if it did not. Not every turn begins with a
 // prompt: a queued one was told when it was typed. The caller holds c.mu.
 func (c *Source) begin() {
-	c.next = false
+	c.next, c.compacts = false, false
 	if c.over != nil {
 		return
 	}
-	c.beganAt = time.Now()
+	c.beganAt, c.proved = time.Now(), false
 	c.turns++
 	c.over = make(chan struct{})
 	if t := c.tails[""]; t != nil {
@@ -314,6 +333,60 @@ func (c *Source) prompted(e event) {
 	c.a.Set(func(s *agentview.State) { s.Draft = draft })
 }
 
+// compact hears that Claude makes the conversation shorter. In a turn that is a
+// part of it. When the user has asked for it, it is one alone, since it can take
+// minutes. Nobody waits for what Claude does by itself while it rests.
+func (c *Source) compact(asked bool) {
+	if c.over == nil {
+		if !asked {
+			return
+		}
+		c.a.Set(func(s *agentview.State) { c.rested = s.Settled })
+		c.full = c.sess.Info().Limited
+		c.begin()
+		c.compacts = true
+		turn := c.turns
+		c.later(compactLimit, func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if c.turns == turn {
+				c.compacted(false)
+			}
+		})
+	} else if !asked && len(c.mine()) > 0 {
+		return // Claude gets it ready in the background, and works on
+	}
+	c.a.Doing(protocol.DoingCompact, "")
+	c.look()
+}
+
+// compacted ends a turn that was for that alone. Unless it is done, a limit that
+// was reached before is still there.
+func (c *Source) compacted(done bool) {
+	if !c.compacts {
+		return
+	}
+	c.compacts = false
+	c.a.Set(func(s *agentview.State) { s.Settled = c.rested })
+	c.end(c.full && !done)
+	c.quiet()
+}
+
+// shortened hears from the conversation that it was made shorter, or why not. No
+// hook tells when the user stops that, or a hook of theirs does.
+func (c *Source) shortened(r *record) {
+	if at, _ := time.Parse(time.RFC3339, r.Time); c.compacts && !at.Before(c.beganAt.Truncate(time.Millisecond)) {
+		c.compacted(r.Subtype == "compact_boundary")
+	}
+}
+
+// lives hears from the conversation that Claude has answered in this turn.
+func (c *Source) lives(r *record) {
+	if at, _ := time.Parse(time.RFC3339, r.Time); !at.Before(c.beganAt.Truncate(time.Millisecond)) {
+		c.proved = true
+	}
+}
+
 func printOf(name, agent string, input json.RawMessage) string {
 	h := fnv.New64a()
 	_, _ = h.Write(input)
@@ -345,7 +418,7 @@ func (c *Source) called(e event) {
 		c.later(tellLimit, func() {
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			if c.calls[now.id] == now && now.ask == "" {
+			if c.calls[now.id] == now && !now.asked && !now.over {
 				c.unknownAsk(now.agent, now.id, &permission{tool: now.name, input: input})
 			}
 		})
@@ -407,6 +480,10 @@ func (c *Source) finished(e event, state protocol.AgentState) {
 		}
 		s.Tool = &t
 	})
+	if e.Tool == "ExitPlanMode" && state == protocol.AgentDone {
+		c.sess.Tuned() // it may do things now that it would ask about after another start
+	}
+	c.stray(now, e.Input)
 	c.ended(e.ToolUse)
 	if e.Agent == "" && !slices.ContainsFunc(c.mine(), func(o *call) bool { return o != now }) {
 		c.a.Doing(protocol.DoingThink, "")
@@ -432,6 +509,7 @@ func (c *Source) ended(id string) {
 	}
 	c.settled(id)
 	now.over = true
+	c.strays(now)
 	if now.step == nil {
 		delete(c.calls, id)
 		return
@@ -458,11 +536,64 @@ func (c *Source) drop(id string) {
 	delete(c.calls, id)
 }
 
-// started hears from the conversation that a call was allowed.
-func (c *Source) started(id string) {
-	if now := c.calls[id]; now != nil && now.ask != "" {
-		c.settled(id)
+// answeredThere hears from the conversation that the terminal had an answer.
+func (c *Source) answeredThere(r *record) {
+	if now := c.calls[r.ToolUse]; now != nil && now.ask != "" {
+		c.settled(now.id)
+	} else if now != nil {
+		c.stray(now, r.Input)
 	}
+}
+
+// stray ends the ask of a call that is not known to be its own, because a hook of
+// the user's has changed the input. It is told by the input that the call has now.
+func (c *Source) stray(now *call, input json.RawMessage) {
+	if now.ask != "" || len(input) == 0 {
+		return
+	}
+	print := printOf(now.name, now.agent, input)
+	if id, _ := c.oldest(func(a *asked) bool { return a.call == "" && a.print == print }); id != "" {
+		c.forgetAsk(id)
+	}
+}
+
+// strays does so when a call has ended and more is asked than there are calls to
+// ask about. The terminal shows one after the other, so the oldest was answered.
+func (c *Source) strays(ended *call) {
+	open := 0
+	for _, now := range c.calls {
+		if now.name == ended.name && now.agent == ended.agent && now.ask == "" && !now.over {
+			open++
+		}
+	}
+	for {
+		id, n := c.oldest(func(a *asked) bool { return a.call == "" && a.agent == ended.agent && a.tool == ended.name })
+		if n <= open {
+			return
+		}
+		c.forgetAsk(id)
+	}
+}
+
+// oldest returns the first of the asks that are meant, and how many there are.
+func (c *Source) oldest(which func(a *asked) bool) (first string, n int) {
+	for id, a := range c.asks {
+		if !which(a) {
+			continue
+		}
+		if n++; first == "" || a.at.Before(c.asks[first].at) {
+			first = id
+		}
+	}
+	return first, n
+}
+
+// forgetAsk ends an ask that no call is known to wait for.
+func (c *Source) forgetAsk(id string) {
+	c.asks[id].release(nil)
+	delete(c.asks, id)
+	c.a.Settled(id)
+	c.quiet()
 }
 
 // settled ends the ask of a call, whoever answered it. The caller holds c.mu.
@@ -474,7 +605,11 @@ func (c *Source) settled(id string) {
 	ask := now.ask
 	now.ask, now.at = "", time.Now()
 	if a := c.asks[ask]; a != nil {
-		a.release(nil)
+		if there := a.release(nil) || a.out == nil || a.back; there && slices.ContainsFunc(a.rules, func(r rule) bool {
+			return r.Type != "setMode" && r.Destination == "session"
+		}) {
+			c.sess.Tuned() // that may be what was chosen, and another start does not know of it
+		}
 		delete(c.asks, ask)
 	}
 	c.a.Settled(ask)
@@ -497,27 +632,27 @@ func (c *Source) moved(agent string) {
 			c.settled(a.call)
 			continue
 		}
-		a.release(nil)
-		delete(c.asks, id)
-		c.a.Settled(id)
+		c.forgetAsk(id)
 	}
 	c.quiet()
 }
 
 // passed ends the asks that only the terminal knew more about: Claude goes on.
+// It can do that beside one that the hook told of.
 func (c *Source) passed() {
 	for id, a := range c.asks {
-		if a.call == "" && a.agent == "" {
-			delete(c.asks, id)
-			c.a.Settled(id)
+		if a.call == "" && a.agent == "" && a.out == nil {
+			c.forgetAsk(id)
 		}
 	}
 	c.quiet()
 }
 
 func (c *Source) quiet() {
-	if len(c.asks)+len(c.queue) == 0 {
-		c.watcher = nil
+	for agent := range c.watchers {
+		if !c.watches(agent) {
+			delete(c.watchers, agent)
+		}
 	}
 }
 

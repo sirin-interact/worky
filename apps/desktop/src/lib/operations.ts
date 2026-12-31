@@ -1,14 +1,15 @@
 import { batch } from "@preact/signals";
 import type { Project } from "@worky/protocol";
-import { closeDoc, docs } from "./docs.ts";
+import { closeDoc, docKey, docs } from "./docs.ts";
 import { josa, t } from "./i18n.ts";
 import { baseName, isWithin, join, parent, samePath } from "./paths.ts";
 import {
-  activeTab, archived, ask, clientOf, fileTabs, layouts, mark, pinned, projectKey, projects, refreshGit, removeHost, report, select, selected,
+  activeTab, archived, ask, clientOf, fileTabs, layouts, mark, pinned, projectKey, projects, refreshGit, removeHost, report, reviews, select, selected,
   workspaceKey,
   type Host, type Workspace,
 } from "./store.ts";
 import { viewModes } from "./ui.ts";
+import { dropDrafts } from "./unsent.ts";
 import { nameError } from "./validation.ts";
 
 export function dirtyUnder(host: Host, paths?: string[]): boolean {
@@ -35,6 +36,22 @@ export async function forgetProject(host: Host, project: Project) {
     const ref = selected.peek();
     if (ref?.hostId === id && ref.projectId === project.id) select(null);
   } catch (e) { report(e); }
+}
+
+/** Forgets what a deleted task was and had open. Another one can come to stand in the same place. */
+export function forgetTask(ws: Workspace): void {
+  const open = fileTabs.peek()[ws.key] ?? [];
+  batch(() => {
+    for (const marks of [pinned, archived]) mark(marks, [ws.key], false);
+    for (const kept of [fileTabs, activeTab, layouts, reviews]) {
+      const { [ws.key]: _, ...others } = kept.peek() as Record<string, unknown>;
+      (kept as { value: Record<string, unknown> }).value = others;
+    }
+  });
+  // Another task on the device can have the same file open.
+  const elsewhere = new Set(Object.entries(fileTabs.peek()).filter(([key]) => key.startsWith(workspaceKey({ hostId: ws.hostId, path: "" }))).flatMap(([, paths]) => paths));
+  for (const path of open) if (!elsewhere.has(path)) closeDoc(docKey(ws.hostId, path));
+  dropDrafts(ws.key);
 }
 
 function checkEntry(ws: Workspace, path: string) {
@@ -75,7 +92,7 @@ function retarget(ws: Workspace, from: string, to?: string) {
     fileTabs.value = { ...fileTabs.peek(), [key]: (fileTabs.peek()[key] ?? []).map(replace).filter(present) };
     activeTab.value = { ...activeTab.peek(), [key]: mapId(activeTab.peek()[key]) ?? "" };
     layouts.value = { ...layouts.peek(), [key]: { ...layout, mainTab: mapId(layout.mainTab),
-      sideTab: mapId(layout.sideTab), order: order(layout.order), right: order(layout.right), recent: order(layout.recent) } };
+      sideTab: mapId(layout.sideTab), mainLowTab: mapId(layout.mainLowTab), sideLowTab: mapId(layout.sideLowTab), order: order(layout.order), right: order(layout.right), low: order(layout.low), recent: order(layout.recent) } };
   });
   void refreshGit(ws);
 }

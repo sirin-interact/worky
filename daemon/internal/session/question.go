@@ -20,6 +20,9 @@ type question struct {
 	heard bool
 }
 
+// How long an answer may be, in bytes. That is some 2,700 letters in Korean.
+const maxAnswer = 8 << 10
+
 func (m *Manager) Question(ctx context.Context, key, kind, message string) (string, *protocol.Error) {
 	for _, s := range m.all() {
 		s.mu.Lock()
@@ -98,8 +101,8 @@ func (m *Manager) Question(ctx context.Context, key, kind, message string) (stri
 // Answer never sends user text to the PTY. An identical transport retry is
 // harmless and a stale answer cannot reach the next question or next process.
 func (m *Manager) Answer(p protocol.SessionAnswerParams) *protocol.Error {
-	if strings.TrimSpace(p.Choice) == "" || len(p.Choice) > 1024 {
-		return protocolError(protocol.ErrInvalidRequest, "enter an answer of up to 1024 bytes")
+	if strings.TrimSpace(p.Choice) == "" || len(p.Choice) > maxAnswer {
+		return protocolError(protocol.ErrInvalidRequest, "enter an answer of up to %d bytes", maxAnswer)
 	}
 	s, ok := m.Get(p.SessionID)
 	if !ok {

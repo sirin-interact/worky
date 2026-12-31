@@ -110,6 +110,25 @@ export async function submitPlan(client: DaemonClient, plan: RunPlan): Promise<R
   });
 }
 
+/**
+ * Stops a run. The daemon takes nothing that was decided on an older state of
+ * it. A run goes on while its user makes up their mind, which changes nothing
+ * about stopping it.
+ */
+export async function cancelRun(client: Pick<DaemonClient, "request">, storeId: string, run: Pick<Run, "id" | "seq">): Promise<RunReceipt> {
+  for (let { seq } = run, left = 5; ; left--) {
+    try {
+      return await client.request("run.cancel", { storeId, commandId: crypto.randomUUID(), runId: run.id, expectedSeq: seq });
+    } catch (error) {
+      if ((error as { code?: string }).code !== "conflict" || !left) throw error;
+      const now = await client.request("run.get", { runId: run.id });
+      // It ended by itself, or somebody else was first.
+      if (now.status === "succeeded" || now.status === "cancelled") return { runId: now.id, seq: now.seq };
+      seq = now.seq;
+    }
+  }
+}
+
 export function runChanged(hostId: string, hint: RunReceipt) {
   feeds.get(hostId)?.changed(hint);
 }

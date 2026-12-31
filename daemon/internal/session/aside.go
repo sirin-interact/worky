@@ -41,6 +41,10 @@ func (s *Session) Aside(ctx context.Context, conversation, model, command string
 	if !conversationIn(run.home, conversation) {
 		return nil, errors.New(noConversation)
 	}
+	if hasChannels(sp.command) {
+		// Its server starts with every Claude, and only one of them can listen.
+		return nil, errors.New("another one would take the messages of its channels")
+	}
 	path, program, args, perr := s.mgr.find(sp.command, sp.cwd, nil)
 	if perr != nil {
 		return nil, perr

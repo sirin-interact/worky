@@ -14,14 +14,17 @@ import { fromBase64 } from "./util.ts";
 export function sides(status: GitStatus | null | undefined): { staged: GitFile[]; changed: GitFile[] } {
   const files = status?.files ?? [];
   return {
-    staged: files.filter((f) => f.index !== "." && f.index !== "?"),
+    // Of one in conflict nothing is in the next commit, whatever git has written down of it.
+    staged: files.filter((f) => f.index !== "." && f.index !== "?" && !inConflict(f)),
     changed: files.filter((f) => f.worktree !== "." || f.index === "?"),
   };
 }
 
 export const isNew = (file: GitFile): boolean => file.index === "?" || file.index === "A";
 export const isGone = (file: GitFile): boolean => file.worktree === "D" || (file.index === "D" && file.worktree === ".");
-export const inConflict = (file: GitFile): boolean => file.index === "U" || file.worktree === "U";
+/** Also when both sides added the file, or both deleted it. */
+export const inConflict = (file: GitFile): boolean => file.index === "U" || file.worktree === "U" ||
+  (file.index === "A" || file.index === "D") && file.worktree === file.index;
 
 /** What a file has gone through, where its name does not already say so. */
 export function changeNote(file: GitFile): string {

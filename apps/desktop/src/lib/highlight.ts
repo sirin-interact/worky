@@ -11,7 +11,8 @@ export interface Token {
 }
 
 export const languageOf = (path: string): LanguageDescription | null => LanguageDescription.matchFilename(languages, path);
-export const languageNamed = (name: string): LanguageDescription | null => LanguageDescription.matchLanguageName(languages, name, true);
+// "text" has "tex" in it, and is none.
+export const languageNamed = (name: string): LanguageDescription | null => /^(?:text|txt|plain|plaintext)$/i.test(name) ? null : LanguageDescription.matchLanguageName(languages, name, true);
 
 /** Splits code into lines, and each line into pieces of one colour. */
 export async function highlight(code: string, language: LanguageDescription): Promise<Token[][]> {

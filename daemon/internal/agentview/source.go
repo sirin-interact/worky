@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/session"
@@ -73,6 +74,22 @@ type Message struct {
 	Text  string
 	Files []string
 	Now   bool
+
+	// How often the agent said no to it from the queue, and when it last did.
+	refused   int
+	refusedAt time.Time
+}
+
+// Refuser is a source whose agent can say no to a message. In the queue such a
+// message would hold up all that come after it.
+type Refuser interface {
+	// Refuses returns why the agent will never take a message, or nil. It is
+	// asked before the message is put into the queue, and does not wait.
+	Refuses(m Message) error
+	// Unsent is told of a message that has left the queue because the agent goes
+	// on saying no to it, with ErrRefused. The source shows its words to the
+	// user, who has them nowhere else.
+	Unsent(m Message, why error)
 }
 
 // Discarder is a source that types into a terminal, where there can be a text
@@ -139,6 +156,9 @@ var (
 	ErrNotFound = errors.New("there is no such thing")
 	// ErrDraft is for a message that would run into a text that was typed.
 	ErrDraft = errors.New("there is text in the terminal that was not sent")
+	// ErrRefused is for a message that the agent itself said no to. What is in
+	// its way can pass.
+	ErrRefused = errors.New("the agent does not take this message")
 	// ErrDialog is for keys that would go to something else than the input.
 	ErrDialog = errors.New("the terminal shows something that waits for its user")
 )

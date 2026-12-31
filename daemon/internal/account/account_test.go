@@ -405,6 +405,17 @@ func TestRemoveLeavesWhatIsTheUsers(t *testing.T) {
 	}
 	wantCode(t, "removing an account in use", remove(), protocol.ErrInUse)
 	login.Done()
+	// One that sleeps goes on with it when it wakes, and one whose program is
+	// just gone may be about to sleep.
+	for _, s := range []protocol.Session{
+		{Account: id, Status: protocol.StatusExited, Asleep: true}, {Account: id, Status: protocol.StatusRunning},
+	} {
+		f.SetSessions(func() []protocol.Session { return []protocol.Session{s} })
+		wantCode(t, "removing the account of one that sleeps", remove(), protocol.ErrInUse)
+	}
+	f.SetSessions(func() []protocol.Session {
+		return []protocol.Session{{Account: id, Status: protocol.StatusExited}, {Account: "claude", Status: protocol.StatusExited, Asleep: true}}
+	})
 
 	f.agents.onSignOut = func(login session.Login) {
 		if _, err := os.Stat(filepath.Join(login.Env[envClaudeHome], ".credentials.json")); err != nil {

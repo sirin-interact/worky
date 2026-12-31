@@ -235,8 +235,27 @@ func (c *Source) runs(now []background) {
 // checkAgents looks whether subagents have ended without a word, and how much
 // they have used. The caller does not hold c.mu.
 func (c *Source) checkAgents() {
+	for _, id := range c.freshAgents() {
+		f, err := c.open(id)
+		if err != nil {
+			continue
+		}
+		if end, err := ends(f); err == nil {
+			if l := lastOf(f, end); l.usage != nil {
+				c.mu.Lock()
+				c.agentTokens(id, l.usage.total())
+				c.mu.Unlock()
+			}
+		}
+		f.Close()
+	}
+}
+
+// freshAgents returns the subagents that have done something since the last time,
+// and ends those that the user has stopped.
+func (c *Source) freshAgents() (look []string) {
 	c.mu.Lock()
-	var look []string
+	defer c.mu.Unlock()
 	viewed := c.tails[""] != nil
 	for id, t := range c.tasks {
 		if t.t.Type != protocol.TaskAgent {
@@ -252,19 +271,5 @@ func (c *Source) checkAgents() {
 			look = append(look, id)
 		}
 	}
-	c.mu.Unlock()
-	for _, id := range look {
-		f, err := c.open(id)
-		if err != nil {
-			continue
-		}
-		if end, err := ends(f); err == nil {
-			if l := lastOf(f, end); l.usage != nil {
-				c.mu.Lock()
-				c.agentTokens(id, l.usage.total())
-				c.mu.Unlock()
-			}
-		}
-		f.Close()
-	}
+	return look
 }

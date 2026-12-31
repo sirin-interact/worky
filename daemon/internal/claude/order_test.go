@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/agentview"
+	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/session"
 	"github.com/sirin-interact/worky/daemon/internal/termlog"
 )
@@ -48,7 +52,10 @@ func TestOrderOfTurns(t *testing.T) {
 	}
 }
 
-func play(t *testing.T, story string) {
+// unheard returns the source of a session with a view open, whose program does
+// not run. So nothing comes from it but what a test tells.
+func unheard(t *testing.T) (*Source, *agentview.Agent) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", home)
 	file := filepath.Join(home, "sessions.json")
@@ -84,7 +91,67 @@ func play(t *testing.T, story string) {
 		t.Fatal(perr)
 	}
 	t.Cleanup(v.Close)
+	return c, a
+}
 
+// What Claude had scheduled itself is told of before its first thought, which can
+// take longer than a turn that never began.
+func TestScheduled(t *testing.T) {
+	c, a := unheard(t)
+	for _, source := range []string{"system", ""} {
+		c.mu.Lock()
+		c.hear(event{at: time.Now(), Event: "UserPromptSubmit", Prompt: "look again"})
+		line, _ := json.Marshal(map[string]any{
+			"type": "user", "isMeta": true, "promptSource": source, "timestamp": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+			"message": map[string]any{"role": "user", "content": "look again"},
+		})
+		c.takeRecord(c.tails[""], nil, line_(line))
+		c.notBegun()
+		c.mu.Unlock()
+		if _, works := a.Working(); works != (source != "") {
+			t.Errorf("from %q it goes on: %v", source, works)
+		}
+		c.mu.Lock()
+		c.end(false)
+		c.mu.Unlock()
+	}
+}
+
+// Claude gets a shorter conversation ready while it works. When it waits for that,
+// it does nothing else.
+func TestCompactsByItself(t *testing.T) {
+	c, a := unheard(t)
+	views := uint32(1)
+	after := func(events ...event) protocol.AgentDoing {
+		c.mu.Lock()
+		for _, e := range events {
+			e.at = time.Now()
+			c.hear(e)
+		}
+		c.mu.Unlock()
+		views++
+		v, is, perr := a.Open(context.Background(), views, "", 0, func(string, any) int { return 0 })
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		defer v.Close()
+		if is.Status.Now == nil {
+			t.Fatal("there is no turn")
+		}
+		return is.Status.Now.Doing
+	}
+	input := json.RawMessage(`{"command":"pnpm test"}`)
+	if now := after(event{Event: "UserPromptSubmit", Prompt: "go on"}, event{Event: "PreToolUse", Tool: "Bash", ToolUse: "t_1", Input: input},
+		event{Event: "PreCompact", Trigger: "auto"}); now != protocol.DoingTool {
+		t.Errorf("it is %q while a command runs", now)
+	}
+	if now := after(event{Event: "PostToolUse", Tool: "Bash", ToolUse: "t_1", Input: input}, event{Event: "PreCompact", Trigger: "auto"}); now != protocol.DoingCompact {
+		t.Errorf("it is %q while it compacts", now)
+	}
+}
+
+func play(t *testing.T, story string) {
+	c, a := unheard(t)
 	// The time goes on a little with every step. What the conversation says has
 	// the time of when it happened: "mark" is the moment before what follows,
 	// and "back" has the records that come then be from there.
@@ -164,6 +231,104 @@ func play(t *testing.T, story string) {
 			t.Fatalf("what is %q", what)
 		}
 		c.mu.Unlock()
+	}
+}
+
+// What was called before the mode was changed, and waited for the keys of that,
+// does not change it back.
+func TestHeldCall(t *testing.T) {
+	c, a := unheard(t)
+	mode := func() string {
+		var is string
+		a.Set(func(s *agentview.State) {
+			if s.Mode != nil {
+				is = string(*s.Mode) + " " + s.Model + " " + s.Effort
+			}
+		})
+		return is
+	}
+	call := func(id string) {
+		body := `{"hook_event_name":"PreToolUse","permission_mode":"default","model":"old","effort":{"level":"low"},"tool_name":"Bash","tool_use_id":"` + id + `","tool_input":{}}`
+		r := httptest.NewRequest("POST", "/", nil)
+		c.Hook(httptest.NewRecorder(), r, strings.NewReader(body))
+	}
+	call("one")
+	if got := mode(); got != "ask old low" {
+		t.Fatalf("it is in %q", got)
+	}
+	typing, held := make(chan struct{}), make(chan struct{})
+	c.mu.Lock()
+	c.typing = typing
+	c.mu.Unlock()
+	go func() {
+		defer close(held)
+		call("two")
+	}()
+	time.Sleep(50 * time.Millisecond)
+	c.inMode("plan")
+	c.mu.Lock()
+	c.changes("new")
+	c.a.Set(func(s *agentview.State) { s.Effort = "high" })
+	c.typing = nil
+	c.mu.Unlock()
+	close(typing)
+	<-held
+	if got := mode(); got != "plan new high" || c.calls["two"] == nil {
+		t.Errorf("after a call that was held it is in %q", got)
+	}
+}
+
+// An ask that is not known to belong to a call ends with one that it can be
+// about: the one with its input, or else the first that was asked.
+func TestStrays(t *testing.T) {
+	c, _ := unheard(t)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	input := func(n int) json.RawMessage { return json.RawMessage(fmt.Sprintf(`{"command":"%d"}`, n)) }
+	for n := range 4 {
+		c.called(event{Tool: "Bash", ToolUse: fmt.Sprint("t", n), Input: input(n)})
+	}
+	for n := 10; n < 13; n++ {
+		a := &asked{tool: "Bash", print: printOf("Bash", "", input(n)), out: make(chan []byte, 1)}
+		if now := c.callOf("Bash", "", a.print); now != nil {
+			t.Fatalf("%d is said to be about %s", n, now.id)
+		}
+		c.open_(fmt.Sprint("q", n), a, nil)
+		a.at = a.at.Add(time.Duration(n) * time.Millisecond)
+	}
+	has := func(when, want string) {
+		t.Helper()
+		if got := strings.Join(slices.Sorted(maps.Keys(c.asks)), " "); got != want {
+			t.Errorf("%s: asked are %q, want %q", when, got, want)
+		}
+	}
+	c.hear(event{Event: "PostToolUse", Tool: "Bash", ToolUse: "t0", Input: input(0)})
+	has("after one that needed no leave", "q10 q11 q12")
+	c.hear(event{Event: "PostToolUse", Tool: "Bash", ToolUse: "t2", Input: input(11)})
+	has("after the second", "q10 q12")
+	c.ended("t1") // refused, which has no input
+	has("after a no", "q12")
+	c.hear(event{Event: "PreToolUse", Tool: "Read", ToolUse: "r", Input: input(1)})
+	has("beside another tool", "q12")
+	c.hear(event{Event: "Stop"})
+	has("after the turn", "")
+
+	// With one call there is no doubt.
+	c.called(event{Tool: "WebFetch", ToolUse: "t9", Input: input(9)})
+	if now := c.callOf("WebFetch", "", "another"); now == nil || now.id != "t9" {
+		t.Errorf("it is about %+v", now)
+	}
+}
+
+// A prompt can be a picture alone.
+func TestPromptWithoutText(t *testing.T) {
+	c, _ := unheard(t)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.hear(event{Event: "UserPromptSubmit", Prompt: "[Image #1]"})
+	c.read(&record{Type: "user", Time: time.Now().UTC().Format(time.RFC3339Nano)}, &protocol.AgentStep{Kind: protocol.StepPrompt, Images: 1})
+	if len(c.queue) != 0 || !c.proved {
+		t.Errorf("%d wait, and the turn has begun: %t", len(c.queue), c.proved)
 	}
 }
 

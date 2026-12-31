@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -74,24 +74,86 @@ func (c *Source) Commands(ctx context.Context) ([]protocol.AgentCommand, error) 
 	return out, nil
 }
 
-// pictures are the files that Codex shows to the model.
-var pictures = []string{".gif", ".jpeg", ".jpg", ".png", ".webp"}
+// Refuses returns why Codex never takes a message: it is a command that only its
+// terminal has.
+func (c *Source) Refuses(m agentview.Message) error {
+	if name, _, ok := command(m.Text); ok && slices.Contains(inTerminal, name) {
+		return errTerminal
+	}
+	return nil
+}
+
+// Unsent keeps the words of a message that has left the queue without being
+// sent.
+func (c *Source) Unsent(m agentview.Message, why error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var said *rpcError
+	if errors.As(why, &said) {
+		why = said // in Codex's own words
+	}
+	if c.main != nil && !c.over {
+		c.unread(c.main, m, why)
+	}
+}
+
+var errStopped = errors.New("the turn was stopped before that")
+
+// unread says in the conversation that Codex has not had a message, with its
+// words. They are nowhere else any more.
+func (c *Source) unread(t *thread, m agentview.Message, why error) {
+	c.failed(t, turnError{
+		Message: "Codex did not get this message: " + why.Error(), More: strings.TrimSpace(m.Text + "\n" + strings.Join(m.Files, "\n")),
+	})
+}
+
+// sendOn has the messages read that were said into a turn which was interrupted.
+// Until then the agent still works, so that what is in the queue comes later.
+func (c *Source) sendOn(t *thread, list []agentview.Message) {
+	was, _ := c.a.Working()
+	c.run(func(ctx context.Context, _ *conn) {
+		for i, m := range list {
+			m.Now = i > 0 // the first one begins the turn
+			ctx, cancel := context.WithTimeout(ctx, answerLimit)
+			err := c.sendTo(ctx, t, m)
+			cancel()
+			if err != nil {
+				c.mu.Lock()
+				c.unread(t, m, err)
+				c.mu.Unlock()
+			}
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if now, _ := c.a.Working(); now == was && c.main == t && t.turn == "" && !c.closed {
+			c.a.End(false)
+		}
+	})
+}
 
 // Send has Codex begin a turn with a message, or read it at its next step.
 func (c *Source) Send(ctx context.Context, m agentview.Message) error {
 	c.mu.Lock()
 	t := c.main
-	s, err := c.connected()
-	var turn string
-	if t != nil {
-		turn = t.turn
+	c.mu.Unlock()
+	if t == nil {
+		return agentview.ErrDialog // there is no conversation yet
 	}
+	err := c.sendTo(ctx, t, m)
+	if refused(err) {
+		err = fmt.Errorf("%w: %w", agentview.ErrRefused, err)
+	}
+	return err
+}
+
+// sendTo sends a message to a conversation.
+func (c *Source) sendTo(ctx context.Context, t *thread, m agentview.Message) error {
+	c.mu.Lock()
+	s, err := c.connected()
+	turn := t.turn
 	c.mu.Unlock()
 	if err != nil {
 		return err
-	}
-	if t == nil {
-		return agentview.ErrDialog // there is no conversation yet
 	}
 	text := m.Text
 	var input []any
@@ -115,7 +177,7 @@ func (c *Source) Send(ctx context.Context, m agentview.Message) error {
 		}
 	}
 	for _, path := range m.Files {
-		if slices.Contains(pictures, strings.ToLower(filepath.Ext(path))) {
+		if agentview.PictureType(path) != "" { // which Codex shows to the model
 			input = append(input, object{"type": "localImage", "path": path})
 		} else {
 			text = strings.TrimSpace(text + "\n" + path)
@@ -125,15 +187,17 @@ func (c *Source) Send(ctx context.Context, m agentview.Message) error {
 		input = append([]any{textInput(text)}, input...)
 	}
 	params := object{"threadId": t.id, "clientUserMessageId": m.ID, "input": input}
-	note := func() {
+	note := func(now bool) {
 		c.mu.Lock()
-		c.sent = append(slices.Clone(c.sent), protocol.AgentMessage{ID: m.ID, Text: m.Text, Files: len(m.Files), Fixed: true})
-		c.a.Fixed(c.sent)
-		c.mu.Unlock()
+		defer c.mu.Unlock()
+		if c.main == t {
+			c.sent = append(slices.Clone(c.sent), agentview.Message{ID: m.ID, Text: m.Text, Files: m.Files, Now: now})
+			c.tellSent()
+		}
 	}
 	if m.Now && turn != "" {
 		params["expectedTurnId"] = turn
-		err := s.call(ctx, "turn/steer", params, func(json.RawMessage) { note() })
+		err := s.call(ctx, "turn/steer", params, func(json.RawMessage) { note(true) })
 		if err == nil || !refused(err) {
 			return err
 		}
@@ -142,7 +206,7 @@ func (c *Source) Send(ctx context.Context, m agentview.Message) error {
 	begins := c.begins(t)
 	return s.call(ctx, "turn/start", params, func(result json.RawMessage) {
 		begins(result)
-		note()
+		note(false)
 	})
 }
 

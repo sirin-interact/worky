@@ -56,11 +56,21 @@ export interface AgentStep {
   tool?: AgentTool;
   /** How many pictures came with a prompt. */
   images?: number;
+  /** The ones of them that `agent.picture` gives. */
+  pictures?: AgentPicture[];
   /** Size of the conversation before and after a compaction. */
   tokensBefore?: number;
   tokensAfter?: number;
   /** Only shown when everything is. */
   quiet?: boolean;
+}
+
+/** A picture in a conversation. */
+export interface AgentPicture {
+  /** What `agent.picture` takes. */
+  ref: string;
+  /** Its media type, such as image/png. */
+  type: string;
 }
 
 /** What a tool does, for how it is shown. There can be more types than these. */
@@ -88,6 +98,8 @@ export interface AgentTool {
   path?: string;
   input?: AgentText;
   output?: AgentText;
+  /** What the tool gave the agent to see. The output has [image] in the place of each. */
+  pictures?: AgentPicture[];
   /** What changed in the file, in git's format without the header. */
   patch?: AgentText;
   added?: number;
@@ -371,6 +383,8 @@ export interface AgentMethods {
   "agent.more": { params: { view: number; before: string; limit?: number }; result: { steps: AgentStep[]; before?: string } };
   "agent.close": { params: { view: number }; result: Empty };
   "agent.read": { params: { sessionId: string; ref: string }; result: { text: string; next?: string } };
+  /** `path` is a file on the daemon's machine, for `fs.read`. */
+  "agent.picture": { params: { sessionId: string; ref: string }; result: { path: string } };
   "agent.follow": { params: { view: number; id: string }; result: AgentOutput };
   "agent.unfollow": { params: { view: number; id: string }; result: Empty };
   "agent.answer": { params: AgentAnswerParams; result: Empty };

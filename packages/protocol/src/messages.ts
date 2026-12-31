@@ -421,6 +421,8 @@ export interface HostInfo {
   claudeStatusLine?: string;
   programs: Record<string, string>;
   shell: string;
+  /** What hello says, as it is now. A daemon that has only told it there has no such field. */
+  taskAgents?: string[];
   /** Minutes an agent rests before it is put to sleep, or 0 for never. */
   sleepAfter?: number;
 }

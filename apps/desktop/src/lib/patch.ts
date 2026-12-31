@@ -17,7 +17,10 @@ export interface Hunk {
 
 export const signOf = (row: DiffRow): "+" | "−" | "" => (row.before === undefined ? "+" : row.after === undefined ? "−" : "");
 
-/** Reads the patch of one file, as git writes it. */
+/**
+ * Reads the patch of one file, as git writes it. Of a file in conflict that is one
+ * with a sign for each side of the merge, of which the first is the one shown.
+ */
 export function readPatch(patch: string): Hunk[] {
   const hunks: Hunk[] = [];
   let rows: DiffRow[] | undefined;
@@ -27,22 +30,26 @@ export function readPatch(patch: string): Hunk[] {
   // inside it, such as a removed "-- comment", is text.
   let left = 0;
   let right = 0;
+  let sides = 1;
   let file: string | undefined;
   for (const line of patch.split("\n")) {
     if (left <= 0 && right <= 0) {
       const named = /^(?:---|\+\+\+) (?!\/dev\/null)(?:[ab]\/)?([^\t\r]+)/.exec(line);
       if (named) file = named[1]!;
-      const head = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/.exec(line);
+      const head = /^(@@+) -(\d+)(?:,(\d+))?(?: -\d+(?:,\d+)?)* \+(\d+)(?:,(\d+))? @@+ ?(.*)$/.exec(line);
       if (!head) continue;
-      before = Number(head[1]);
-      after = Number(head[3]);
-      left = Number(head[2] ?? 1);
-      right = Number(head[4] ?? 1);
+      sides = head[1]!.length - 1;
+      before = Number(head[2]);
+      after = Number(head[4]);
+      left = Number(head[3] ?? 1);
+      right = Number(head[5] ?? 1);
       rows = [];
-      hunks.push({ title: head[5]!.trim(), rows, ...(file ? { file } : {}) });
+      hunks.push({ title: head[6]!.trim(), rows, ...(file ? { file } : {}) });
       continue;
     }
-    const text = line.slice(1).replace(/\r$/, "");
+    const text = line.slice(sides).replace(/\r$/, "");
+    // Only the other side had it.
+    if (line[0] !== "-" && line.slice(0, sides).includes("-")) continue;
     if (line[0] === "+") { rows!.push({ after: after++, text }); right--; }
     else if (line[0] === "-") { rows!.push({ before: before++, text }); left--; }
     else if (line[0] === " " || line === "") { rows!.push({ before: before++, after: after++, text }); left--; right--; }
@@ -80,8 +87,8 @@ export function editedLines(hunks: Hunk[]): EditedLines {
 /** The most edits looked for. Past them the rest counts as changed. */
 const MOST_EDITS = 2000;
 
-/** Compares two texts line by line, with a few unchanged lines around each change. */
-export function compare(from: string, to: string, context = 3): Hunk[] {
+/** Every line of two texts, those that are in both only once. */
+export function align(from: string, to: string): DiffRow[] {
   const a = from.split("\n");
   const b = to.split("\n");
   let start = 0;
@@ -98,7 +105,12 @@ export function compare(from: string, to: string, context = 3): Hunk[] {
     else rows.push({ after: start + j + 1, text: b[start + j]! });
   }
   for (let i = 0; endA + i < a.length; i++) rows.push({ before: endA + i + 1, after: endB + i + 1, text: a[endA + i]! });
+  return rows;
+}
 
+/** Compares two texts line by line, with a few unchanged lines around each change. */
+export function compare(from: string, to: string, context = 3): Hunk[] {
+  const rows = align(from, to);
   const hunks: Hunk[] = [];
   let last = -1;
   rows.forEach((row, at) => {

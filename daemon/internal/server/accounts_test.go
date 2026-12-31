@@ -2,11 +2,15 @@ package server
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/ptytest"
+	"github.com/sirin-interact/worky/daemon/internal/session"
+	"github.com/sirin-interact/worky/daemon/internal/termlog"
 )
 
 func TestAccounts(t *testing.T) {
@@ -63,4 +67,32 @@ func TestAccounts(t *testing.T) {
 	wantError(t, "a session with an account that is gone", c.call(protocol.MethodSessionCreate, protocol.SessionCreateParams{
 		Cwd: d.workDir, Cols: 100, Rows: 30, Account: id,
 	}, nil), protocol.ErrNotFound)
+}
+
+// An agent that sleeps wakes with the account it had, also after the daemon was
+// started again.
+func TestAccountOfASleepingSession(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	opts := testOptions(t, termlog.Options{})
+	added, perr := opts.Accounts.Add(protocol.AccountAddParams{Agent: protocol.AgentClaude, Name: "Work"})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	file := filepath.Join(t.TempDir(), "sessions.json")
+	if err := os.WriteFile(file, mustMarshal(map[string]any{"sessions": []any{map[string]any{
+		"id": "s_1", "name": "claude", "cwd": filepath.Dir(file), "command": []string{"claude"}, "cols": 80, "rows": 24,
+		"account": added.ID, "conversation": "c", "asleep": true,
+	}}}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if opts.Sessions, err = session.Open(file, termlog.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(opts.Sessions.Shutdown)
+	c := connect(t, serveTestDaemon(t, t.TempDir(), opts))
+	remove := protocol.AccountRemoveParams{AccountID: added.ID}
+	wantError(t, "removing the account of one that sleeps", c.call(protocol.MethodAccountRemove, remove, nil), protocol.ErrInUse)
+	c.mustCall(protocol.MethodSessionClose, protocol.SessionIDParams{SessionID: "s_1"}, nil)
+	c.mustCall(protocol.MethodAccountRemove, remove, nil)
 }

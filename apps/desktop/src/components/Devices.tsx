@@ -6,7 +6,7 @@ import { devices } from "../lib/devices.ts";
 import { many, t } from "../lib/i18n.ts";
 import { disconnect } from "../lib/operations.ts";
 import { ask, clientOf, connectionDetail, dialog, hosts, needsLink, now, OS_LABEL, projects, reconnectHost, report, sessions, supports, type Host } from "../lib/store.ts";
-import { release } from "../lib/updates.ts";
+import { newerDaemon, release } from "../lib/updates.ts";
 import { ago, older } from "../lib/util.ts";
 import { version } from "../../package.json";
 import { hostName } from "./Form.tsx";
@@ -14,6 +14,7 @@ import { Icon } from "./Icons.tsx";
 import { openMenu } from "./Menu.tsx";
 import { named, NameField, renaming } from "./Rename.tsx";
 import { Row, Section } from "./SettingControls.tsx";
+import { DaemonButton } from "./Update.tsx";
 
 const nameOf = (id: string, side: DeviceSide) => side + ":" + id;
 
@@ -25,14 +26,16 @@ function Known({ host }: { host: Host }) {
   const { config, ready } = host;
   const trying = host.state === "connecting" && !host.detail;
   const running = sessions.value[config.id]?.filter((s) => s.status === "running").length ?? 0;
-  const newest = release.value?.version ?? version;
+  // The one here comes with the app, so what counts for it is what the app has.
+  const newest = config.local ? newerDaemon.value : release.value?.version ?? version;
   const facts = ready ? [OS_LABEL[host.os], many(projects.value[config.id]?.length ?? 0, "project", "projects", "프로젝트 #개"), running > 0 && many(running, "session", "sessions", "세션 #개"),
-    !config.local && older(host.version, newest) && t(`${newest} is out`, `${newest} 업데이트 있음`)]
+    older(host.version, newest) && t(`${newest} is out`, `${newest} 업데이트 있음`)]
     : [host.detail ? connectionDetail(host) : t("No response", "응답 없음"), host.lastOpen && t(`last seen ${ago(new Date(host.lastOpen).toISOString(), now.value)}`, `마지막 연결 ${ago(new Date(host.lastOpen).toISOString(), now.value)}`)];
   const old = ready && !supports(host, config.local ? "device.list" : "project.inspect");
   return <Row icon={<Icon name={!ready && !trying ? "monitor-off" : config.local ? "laptop" : "server"} size={18} color={!ready ? "var(--dim)" : config.local ? "var(--sky)" : "var(--lilac)"} />}
     title={config.device && renaming.value === nameOf(config.device, "known") ? <DeviceName id={config.device} side="known" name={config.label} /> : hostName(host)} detail={facts.filter(Boolean).join(" · ")}>
-    {ready ? <span class={old ? "state-text warned" : "state-text good"} title={old ? `workyd ${host.version}` : undefined}>{old ? t("Needs an update", "업데이트 필요") : t("Connected", "연결됨")}</span>
+    {ready && config.local && newerDaemon.value ? <DaemonButton />
+      : ready ? <span class={old ? "state-text warned" : "state-text good"} title={old ? `workyd ${host.version}` : undefined}>{old ? t("Needs an update", "업데이트 필요") : t("Connected", "연결됨")}</span>
       : trying ? <span class="state-text">{t("Connecting…", "연결 중…")}</span>
       : <button type="button" class="btn line s" onClick={() => reconnectHost(config.id)}>{needsLink(host) ? t("Connect with a link", "링크로 연결") : t("Reconnect", "다시 연결")}</button>}
     <button type="button" class="ib" {...named(nameOf(config.device ?? "", "known"))} aria-label={t(`${hostName(host)} menu`, `${hostName(host)} 메뉴`)} title={t("More", "더 보기")} onClick={(e) => openMenu(e.currentTarget, [

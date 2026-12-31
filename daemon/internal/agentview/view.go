@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sirin-interact/worky/daemon/internal/guard"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
@@ -32,12 +33,19 @@ var (
 
 // Weight is about how large a step is in a message.
 func Weight(s protocol.AgentStep) int {
-	n := 300 + textWeight(s.Text)
+	n := 300 + textWeight(s.Text) + pictureWeight(s.Pictures)
 	if t := s.Tool; t != nil {
-		n += 300 + textWeight(t.Input) + textWeight(t.Output) + textWeight(t.Patch)
+		n += 300 + textWeight(t.Input) + textWeight(t.Output) + textWeight(t.Patch) + pictureWeight(t.Pictures)
 		for _, todo := range t.Todos {
 			n += 40 + len(todo.Text)
 		}
+	}
+	return n
+}
+
+func pictureWeight(list []protocol.AgentPicture) (n int) {
+	for _, p := range list {
+		n += 40 + len(p.Ref) + len(p.Type)
 	}
 	return n
 }
@@ -373,7 +381,10 @@ func (a *Agent) restart(agent string, f *feed) {
 				stop()
 				return
 			}
-			page, err = src.History(a.hub.ctx, agent, at, limit)
+			// Nobody but the daemon would hear of a mistake in there.
+			if !guard.Do("a conversation", func() { page, err = src.History(a.hub.ctx, agent, at, limit) }) {
+				err = ErrNotFound
+			}
 		}
 	}
 	if err != nil {

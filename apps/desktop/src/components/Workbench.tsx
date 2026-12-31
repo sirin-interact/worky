@@ -1,5 +1,6 @@
 // The middle of the window: tabs, and under them a sheet with what the front
-// one shows. A second group can stand beside the first, and a terminal below.
+// one shows. There can be up to four such groups, two beside each other and two
+// below, and a terminal under those on the left.
 
 import { signal } from "@preact/signals";
 import type { Session } from "@worky/protocol";
@@ -10,21 +11,21 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { isShell, labelOf, STATUS_LABEL, statusOf, type Status } from "../lib/agents.ts";
 import { handBack, isReadable, showsView } from "../lib/agentView.ts";
 import { totals, sides } from "../lib/changes.ts";
-import { docKey, docs, saveAll, saveDoc, unsavedKeys } from "../lib/docs.ts";
+import { docKey, docs, saveAll, saveDoc, saved, unsavedKeys } from "../lib/docs.ts";
 import { terminals } from "../lib/docViews.ts";
 import { dragged, startDrag, type Dragged } from "../lib/drag.ts";
 import { workerTasks } from "../lib/family.ts";
 import { josa, many, t } from "../lib/i18n.ts";
 import { fresh, installed, offered, startsWith } from "../lib/launch.ts";
-import type { Pane } from "../lib/layout.ts";
+import { edgeAt, inRoom, isLow, isRight, lowOf, PANES, paneOf, type Edge, type Pane } from "../lib/layout.ts";
 import { baseName, samePath, tilde } from "../lib/paths.ts";
 import { openSettings } from "../lib/preferences.ts";
 import {
-  agentOf, allWorkspaces, apart, ask, blank, clientOf, closeReview, closeSession, current, dropAt, frontTab, gitStatus, hideDock, isAway, mergePanes, moveTab, now, openFile, panes,
-  reconnectHost, report, restartSession, reviewFile, reviews, seen, select, showDock, showTab, startLauncher, startSession, tabs, titleOf,
+  agentOf, allWorkspaces, apart, ask, blank, clientOf, closeReview, closeSession, current, dropAt, frontTab, gitStatus, hideDock, isAway, mergePanes, moveTab, now, onQuiet, openFile, panes,
+  reconnectHost, refreshGit, report, restartSession, reviewFile, reviews, seen, select, sessions, showDock, showTab, startLauncher, startSession, tabs, takesKeys, titleOf,
   type Tab, type Workspace,
 } from "../lib/store.ts";
-import { nativeWindow, panels, splitRatio, terminalHeight, toggleLeft, toggleRight } from "../lib/ui.ts";
+import { leftRows, nativeWindow, panels, rightRows, splitRatio, terminalHeight, toggleLeft, toggleRight } from "../lib/ui.ts";
 import { classes, lasting } from "../lib/util.ts";
 import { LimitStrip, SessionAccount } from "./Accounts.tsx";
 import { AgentTools } from "./AgentTools.tsx";
@@ -129,10 +130,14 @@ export async function closeTab(ws: Workspace, tab: Tab) {
   const session = tab.session!;
   if (session.status === "running" && !(await ask(t("End the session?", "세션을 종료할까요?"), t("End", "종료"),
     isShell(session) ? t("What runs in it stops too.", "실행 중인 프로그램도 함께 끝납니다.") : t(`${agentOf(session).name} in it stops too.`, `실행 중인 ${agentOf(session).name}도 함께 끝납니다.`)))) return;
+  const below = panes.peek().docks.some((other) => other.id === tab.id);
   await closeSession(ws.hostId, session.id);
+  // The keys went to it. Now they go to the one that is in front, or to the next one below.
+  const next = frontTab.peek()?.session;
+  if (!below && next && next.id !== session.id && document.activeElement === document.body) terminals.get(next.id)?.focus();
 }
 
-function tabActions(ws: Workspace, tab: Tab, pane: Pane): (MenuItem | null)[] {
+function tabActions(ws: Workspace, tab: Tab): (MenuItem | null)[] {
   const actions: (MenuItem | null)[] = [];
   if (tab.path) {
     const path = tab.path;
@@ -147,11 +152,19 @@ function tabActions(ws: Workspace, tab: Tab, pane: Pane): (MenuItem | null)[] {
     const session = tab.session;
     actions.push({ label: t("Rename", "이름 바꾸기"), icon: small("pencil"), onPick: () => { showTab(ws, tab.id); renaming.value = "session:" + session.id; } });
     if (session.status === "exited" && !session.asleep && !session.managed) actions.push({ label: t("Run again", "다시 실행"), icon: small("rotate-cw"), onPick: () => { showTab(ws, tab.id); runAgain(ws, session); } });
-    if (isShell(session)) actions.push({ label: t("Move below", "아래로 옮기기"), icon: small("panel-bottom"), onPick: () => moveTab(ws, tab.id, "dock") });
+    if (isShell(session)) actions.push({ label: t("Move to the terminal below", "아래 터미널로 옮기기"), icon: small("panel-bottom"), onPick: () => moveTab(ws, tab.id, "dock") });
   }
-  if (pane === "side" || panes.value.main.length > 1) actions.push({
-    label: pane === "side" ? t("Move to the left", "왼쪽으로 옮기기") : t("Split to the right", "오른쪽으로 분할"), icon: small("columns-2"),
-    onPick: () => moveTab(ws, tab.id, pane === "side" ? "main" : "side"),
+  const { groups } = panes.value;
+  const pane = paneOf(groups, tab.id) ?? "main";
+  const right = isRight(pane);
+  const low = isLow(pane);
+  // Below only where there is a group below already.
+  const across: Pane = right ? (low && groups.mainLow.length ? "mainLow" : "main") : low && groups.sideLow.length ? "sideLow" : "side";
+  if (right || groups.main.length + groups.mainLow.length > 1) actions.push({
+    label: right ? t("Move to the left", "왼쪽으로 옮기기") : t("Split to the right", "오른쪽으로 분할"), icon: small("columns-2"), onPick: () => moveTab(ws, tab.id, across),
+  });
+  if (low || groups[pane].length > 1) actions.push({
+    label: low ? t("Move up", "위로 옮기기") : t("Split below", "아래로 분할"), icon: small("rows-2"), onPick: () => moveTab(ws, tab.id, low ? (right ? "side" : "main") : lowOf(pane)),
   });
   actions.push(null, { label: tab.session ? t("End session", "세션 종료") : t("Close tab", "탭 닫기"), hint: "Ctrl W", icon: small("x"), onPick: () => void closeTab(ws, tab) });
   return actions;
@@ -167,41 +180,73 @@ function take(event: DragEvent): void {
   event.dataTransfer!.dropEffect = "move";
 }
 
+interface Box { left: number; top: number; width: number; height: number }
+/** The tabs of a group, and the room under its sheet. */
+const BAR = 48;
+const GAP = 8;
+
+interface DropProps {
+  ws: Workspace;
+  /** Where the groups are that are shown. */
+  boxes: [Pane, Box][];
+  size: { width: number; height: number };
+  mainWidth: number;
+  /** The heights that the upper group gets when a column is split. */
+  upper: Record<"main" | "side", number>;
+  wide: boolean;
+  tall: boolean;
+}
+
 /** Over what is open while something is dragged. It shows where that would go, and puts it there.
  * It also keeps the drag from a terminal or a page inside, which would take it. */
-function DropZones({ ws, split, width, mainWidth }: { ws: Workspace; split: boolean; width: number; mainWidth: number }) {
-  const [at, setAt] = useState<Pane | "all">();
+function DropZones({ ws, boxes, size, mainWidth, upper, wide, tall }: DropProps) {
+  const [at, setAt] = useState<{ pane: Pane; edge?: Edge }>();
   const what = dragged.value;
   useEffect(() => { if (!what) setAt(undefined); }, [what]);
   if (!what || what.key !== ws.key) return null;
   const id = tabOf(ws, what);
-  const { main, side } = panes.value;
-  const alone = ![...main, ...side].some((tab) => tab.id !== id);
-  // Nothing to put it beside, or no room for two.
-  const whole = alone || width < SPLITS;
+  const { groups } = panes.value;
+  const alone = !PANES.some((pane) => groups[pane].some((tab) => tab.id !== id));
   if (what.tab && alone) return null;
-  const zone = (event: DragEvent & { currentTarget: HTMLElement }) => {
-    if (whole) return "all";
-    const to = event.clientX < event.currentTarget.getBoundingClientRect().x + parseFloat(getComputedStyle(event.currentTarget).paddingLeft) + mainWidth + 4 ? "main" : "side";
+  // Where not all groups are in sight, what is dropped comes to the front.
+  const hidden = PANES.filter((pane) => groups[pane].length).length > boxes.length;
+  const spot = (event: DragEvent & { currentTarget: HTMLElement }, pane: Pane): typeof at => {
+    const { x, y, width, height } = event.currentTarget.getBoundingClientRect();
+    const own = !!id && groups[pane].some((tab) => tab.id === id);
+    const single = own && groups[pane].length === 1;
+    const can = { beside: wide && !groups.side.length, below: tall && !groups[lowOf(pane)].length && !single };
+    const edge = alone || hidden ? undefined : edgeAt((event.clientX - x) / width, (event.clientY - y) / height, can, mainWidth / size.width);
     // It is there already.
-    return what.tab && split && (to === "main" ? main : side).some((tab) => tab.id === id) ? undefined : to;
+    return !edge && what.tab && own && !hidden ? undefined : { pane, edge };
   };
-  const box = at === "main" ? { left: 0, width: mainWidth } : at === "side" ? { left: mainWidth + 8, width: width - mainWidth - 8 } : { left: 0, width };
+  const box = (): Box => {
+    const { left, top, width, height } = boxes.find(([pane]) => pane === at!.pane)![1];
+    const above = upper[isRight(at!.pane) ? "side" : "main"];
+    switch (at!.edge) {
+      case "left": return { left: 0, top: BAR, width: mainWidth, height: size.height - BAR - GAP };
+      case "right": return { left: mainWidth + GAP, top: BAR, width: size.width - mainWidth - GAP, height: size.height - BAR - GAP };
+      case "top": return { left, top: BAR, width, height: above - BAR - GAP };
+      case "bottom": return { left, top: above, width, height: size.height - above - GAP };
+      default: return { left, top: top + BAR, width, height: height - BAR - GAP };
+    }
+  };
+  const place = ({ left, top, width, height }: Box) => ({ left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
   return (
-    <div class="drop-zones" aria-hidden="true"
-      onDragOver={(e) => { const to = zone(e); setAt(to); if (to) take(e); }}
-      onDragLeave={() => setAt(undefined)}
-      onDrop={(e) => {
-        const to = zone(e);
-        if (!to) return;
-        e.preventDefault();
-        if (to !== "all") dropAt(ws, what, to);
-        else if (what.path) openFile(ws, what.path);
-        else showTab(ws, id!);
-        dragged.value = null;
-      }}>
-      {at && <div class="drop-zone" style={{ marginLeft: box.left + "px", width: box.width + "px" }} />}
-    </div>
+    <div class="drop-zones" aria-hidden="true"><div class="drop-room">
+      {boxes.map(([pane, { left, top, width, height }]) => <div key={pane} class="drop-target" style={place({ left, top: top + BAR, width, height: height - BAR - GAP })}
+        onDragOver={(e) => { const to = spot(e, pane); setAt((now) => (now && to && now.pane === to.pane && now.edge === to.edge ? now : to)); if (to) take(e); }}
+        onDragLeave={() => setAt(undefined)}
+        onDrop={(e) => {
+          const to = spot(e, pane);
+          if (!to) return;
+          e.preventDefault();
+          if (!alone && !hidden) dropAt(ws, what, to.pane, { edge: to.edge });
+          else if (what.path) openFile(ws, what.path);
+          else showTab(ws, id!);
+          dragged.value = null;
+        }} />)}
+      {at && <div class="drop-zone" style={place(box())} />}
+    </div></div>
   );
 }
 
@@ -221,7 +266,7 @@ function TabButton({ ws, tab, pane, front, slot }: { ws: Workspace; tab: Tab; pa
   const mark = session ? <AgentMark kind={agentOf(session)} size={15} /> : tab.path ? <FileMark path={tab.path} /> : <Icon name="file-diff" size={15} color="var(--mint)" />;
   return (
     <div ref={ref} class={classes("tab", front && "front", slot && "slot-" + slot)} draggable={!editing} onDragStart={(e) => startDrag(e, { key: ws.key, tab: tab.id })}
-      onContextMenu={(e) => openMenu(e, tabActions(ws, tab, pane))}
+      onContextMenu={(e) => openMenu(e, tabActions(ws, tab))}
       onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); close(); } }}>
       {editing ? <div class="tab-main">{mark}<NameField id={id} value={label} save={(name) => clientOf(ws.hostId).request("session.rename", { sessionId: session.id, name })} /></div>
       : <button type="button" class="tab-main" {...named(id)} aria-pressed={front} title={tip} onClick={() => showTab(ws, tab.id)}>
@@ -236,7 +281,9 @@ function TabButton({ ws, tab, pane, front, slot }: { ws: Workspace; tab: Tab; pa
 }
 
 function TabBar({ ws, group, pane, front, last }: { ws: Workspace; group: Tab[]; pane: Pane; front?: Tab; last: boolean }) {
-  const split = panes.value.side.length > 0;
+  const split = PANES.some((other) => other !== "main" && panes.value.groups[other].length > 0);
+  // Only what is at the top of the window moves it.
+  const grip = isLow(pane) ? undefined : "";
   const more = (event: MouseEvent) => openMenu(event.currentTarget as Element, [
     { label: panes.value.dock ? t("Hide the terminal", "아래 터미널 접기") : t("Terminal below", "아래에 터미널 열기"), icon: small("panel-bottom"), hint: "Ctrl `", disabled: !ws.host.ready, onPick: () => void toggleTerminal(ws) },
     { label: panels.value.right ? t("Hide the right panel", "오른쪽 패널 접기") : t("Show the right panel", "오른쪽 패널 열기"), icon: small("panel-right"), hint: "Ctrl Alt B", onPick: toggleRight },
@@ -258,7 +305,7 @@ function TabBar({ ws, group, pane, front, last }: { ws: Workspace; group: Tab[];
   // Beside itself nothing would change.
   const shown = what && slot !== undefined && (from! < 0 || slot !== from && slot !== from! + 1) ? slot : undefined;
   return (
-    <div class="tabs" data-tauri-drag-region=""
+    <div class="tabs" data-tauri-drag-region={grip}
       onDragOver={(e) => { if (what) { take(e); setSlot(slotAt(e)); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSlot(undefined); }}
       onDrop={(e) => {
@@ -266,7 +313,7 @@ function TabBar({ ws, group, pane, front, last }: { ws: Workspace; group: Tab[];
         e.preventDefault();
         const to = slotAt(e);
         const before = group[to === from ? to + 1 : to]?.id ?? null;
-        dropAt(ws, what, pane, before);
+        dropAt(ws, what, pane, { before });
         setSlot(undefined);
         dragged.value = null;
       }}>
@@ -275,7 +322,7 @@ function TabBar({ ws, group, pane, front, last }: { ws: Workspace; group: Tab[];
           slot={shown === i ? "before" : shown === group.length && i === shown - 1 ? "after" : undefined} />)}
       </div>
       <button type="button" class="ib tab-add" aria-label={t("New tab", "새 탭")} title={t("New tab (Ctrl+T)", "새 탭 (Ctrl+T)")} onClick={(e) => openMenu(e.currentTarget, launchItems(ws, pane, e.currentTarget))}><Icon name="plus" size={15} /></button>
-      <div class="grow drag" data-tauri-drag-region="" />
+      <div class={grip === undefined ? "grow" : "grow drag"} data-tauri-drag-region={grip} />
       <AgentTools host={ws.host} session={front?.session} />
       {last && <>
         <button type="button" class="ib" title={split ? t("One group again", "분할 합치기") : t("Split to the right", "오른쪽으로 분할")} aria-label={split ? t("One group again", "분할 합치기") : t("Split to the right", "오른쪽으로 분할")} aria-pressed={split} disabled={!canSplit}
@@ -362,7 +409,7 @@ function SessionTerminal({ ws, session, children }: { ws: Workspace; session: Se
   const asks = isReadable(host, session) && (session.state === "waiting" || !!session.agents?.some((agent) => agent.waiting));
   useEffect(() => { if (asks && host.ready) handBack(host, session); }, [asks, session.stateAt, host.ready]);
   return <>
-    <div class="body"><Suspense fallback={null}><TerminalView key={session.id} host={host} session={session} /></Suspense></div>
+    <div class="body"><Suspense fallback={null}><TerminalView key={session.id} host={host} session={session} takes={() => takesKeys(session.id)} /></Suspense></div>
     <SessionStrips ws={ws} session={session} />
     {children}
     <SessionFoot ws={ws} session={session} />
@@ -391,7 +438,7 @@ function TerminalDock({ ws, session, available }: { ws: Workspace; session: Sess
         <button type="button" class="ib" aria-label={expanded ? t("Make it smaller", "원래 크기로") : t("Make it larger", "크게 보기")} title={expanded ? t("Make it smaller", "원래 크기로") : t("Make it larger", "크게 보기")} onClick={() => setExpanded(!expanded)}><Icon name={expanded ? "minimize-2" : "maximize-2"} size={14} /></button>
         <button type="button" class="ib" aria-label={t("Hide the terminal", "터미널 접기")} title={t("Hide the terminal (Ctrl+`)", "터미널 접기 (Ctrl+`)")} onClick={() => hideDock(ws)}><Icon name="x" size={15} /></button>
       </div>
-      <div class="body"><Suspense fallback={null}><TerminalView key={session.id} host={ws.host} session={session} /></Suspense></div>
+      <div class="body"><Suspense fallback={null}><TerminalView key={session.id} host={ws.host} session={session} takes={() => takesKeys(session.id)} /></Suspense></div>
       <SessionStrips ws={ws} session={session} />
     </section>
   );
@@ -399,44 +446,83 @@ function TerminalDock({ ws, session, available }: { ws: Workspace; session: Sess
 
 interface GroupProps {
   ws: Workspace | null;
-  side: Pane;
+  pane: Pane;
   group: Tab[];
   front?: Tab;
-  width?: number;
+  /** Its height, where another one is below it. */
+  height?: number;
   available: number;
   last: boolean;
   dock?: Session;
 }
 
-function TabGroup({ ws, side, group, front, width, available, last, dock }: GroupProps) {
+function TabGroup({ ws, pane, group, front, height, available, last, dock }: GroupProps) {
   const activate = () => {
     if (ws && front && front.id !== frontTab.peek()?.id) showTab(ws, front.id);
   };
+  const main = pane === "main";
   return (
-    <section class={classes("group", side)} style={width === undefined ? undefined : { flex: "none", width: width + "px" }}>
-      <div class={classes("bar", last && nativeWindow && !(ws && panels.value.right) && "with-controls")} data-tauri-drag-region="" onPointerDown={activate}>
-        {!panels.value.left && side === "main" && <Crumbs ws={ws} />}
-        {ws ? <TabBar ws={ws} group={group} pane={side} front={front} last={last} /> : <div class="grow drag" data-tauri-drag-region="" />}
+    <section class={classes("group", pane)} style={height === undefined ? undefined : { flex: "none", height: height + "px" }}>
+      <div class={classes("bar", last && nativeWindow && !(ws && panels.value.right) && "with-controls")} data-tauri-drag-region={isLow(pane) ? undefined : ""} onPointerDown={activate}>
+        {!panels.value.left && main && <Crumbs ws={ws} />}
+        {ws ? <TabBar ws={ws} group={group} pane={pane} front={front} last={last} /> : <div class="grow drag" data-tauri-drag-region="" />}
       </div>
       {front && ws ? <section class="sheet" onPointerDown={activate} onFocusIn={activate}>
         {front.session && (showsView(ws.host, front.session)
           ? <Suspense fallback={<div class="body" />}><AgentView key={front.session.id} ws={ws} session={front.session}>
-            <SessionStrips ws={ws} session={front.session} />{side === "main" && <Asked ws={ws} />}</AgentView></Suspense>
-          : <SessionTerminal ws={ws} session={front.session}>{side === "main" && <Asked ws={ws} />}</SessionTerminal>)}
+            <SessionStrips ws={ws} session={front.session} />{main && <Asked ws={ws} />}</AgentView></Suspense>
+          : <SessionTerminal ws={ws} session={front.session}>{main && <Asked ws={ws} />}</SessionTerminal>)}
         {front.path && <FileView key={front.id} ws={ws} path={front.path} />}
         {front.kind === "review" && <Suspense fallback={<div class="body" />}><Review key={ws.key} ws={ws} /></Suspense>}
-        {side === "main" && !front.session && <Asked ws={ws} />}
+        {main && !front.session && <Asked ws={ws} />}
       </section> : ws ? <TaskStart ws={ws} /> : <Home />}
       {dock && ws && <TerminalDock key={ws.key} ws={ws} session={dock} available={available} />}
     </section>
   );
 }
 
-/** The least width that has room for two groups. */
+/** Asks git again when the files of the open task can have changed. The tabs show
+ * what it says as well, so this goes on without the panel on the right. */
+function useGit(ws: Workspace | null): void {
+  useEffect(() => {
+    if (!ws) return;
+    const ask = () => { if (document.hasFocus()) void refreshGit(ws, true); };
+    void refreshGit(ws, true);
+    // Files change while a session here is busy. Otherwise mostly in another
+    // window, and coming back from that asks at once.
+    let skipped = 0;
+    const timer = window.setInterval(() => {
+      const busy = sessions.peek()[ws.hostId]?.some((s) => s.worktree === ws.path && s.activity === "busy");
+      if (!busy && ++skipped < 3) return;
+      skipped = 0;
+      ask();
+    }, 10000);
+    window.addEventListener("focus", ask);
+    const stopQuiet = onQuiet((hostId, session) => {
+      if (hostId === ws.hostId && session.worktree === ws.path) void refreshGit(ws);
+    });
+    const stopSaved = saved.subscribe(() => void refreshGit(ws, true));
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", ask);
+      stopQuiet();
+      stopSaved();
+    };
+  }, [ws?.key]);
+}
+
+/** The least width and height that have room for two groups. */
 const SPLITS = 640;
+const ROWS = 520;
+/** The least of each. */
+const NARROW = 310;
+const LOW = 180;
+/** The same for one that has the terminal under it. */
+const LOW_AND_DOCK = 300;
 
 export function Workbench() {
   const ws = current.value;
+  useGit(ws);
   const root = useRef<HTMLElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
@@ -444,23 +530,53 @@ export function Workbench() {
     observer.observe(root.current!);
     return () => observer.disconnect();
   }, []);
-  const { main, mainTab, side, sideTab, dock, front } = panes.value;
   // Asked for something new, a task shows its empty line again. The tabs stay.
   const asking = !!ws && blank.value === ws.key;
-  const split = size.width >= SPLITS && !!sideTab;
-  const mainWidth = Math.max(310, Math.min(size.width - 310, Math.round(size.width * splitRatio.value)));
+  const wide = size.width >= SPLITS;
+  const tall = size.height >= ROWS;
+  const shown = inRoom(panes.value, wide, tall);
+  const at = (pane: Pane) => shown.find((group) => group.pane === pane);
+  const split = !!at("side");
+  const mainWidth = Math.max(NARROW, Math.min(size.width - NARROW, Math.round(size.width * splitRatio.value)));
+  const below = { main: panes.value.dock ? LOW_AND_DOCK : LOW, side: LOW };
+  const heightOf = (ratio: number, below: number) => Math.max(LOW, Math.min(size.height - below, Math.round(size.height * ratio)));
+  const upper = { main: heightOf(leftRows.value, below.main), side: heightOf(rightRows.value, below.side) };
+  const boxes = shown.map(({ pane }): [Pane, Box] => {
+    const column = isRight(pane) ? "side" : "main";
+    const above = at(lowOf(pane)) ? upper[column] : size.height;
+    return [pane, {
+      left: column === "side" ? mainWidth + GAP : 0, width: !split ? size.width : column === "side" ? size.width - mainWidth - GAP : mainWidth,
+      top: isLow(pane) ? above : 0, height: isLow(pane) ? size.height - above : above,
+    }];
+  });
+  const column = (pane: "main" | "side") => {
+    const low = at(lowOf(pane));
+    const group = (one: NonNullable<typeof low>) => {
+      const under = one.pane === lowOf(pane);
+      const lowest = under || !low;
+      return <TabGroup key={one.pane} ws={ws} pane={one.pane} group={one.tabs} front={asking && one.pane === "main" ? undefined : one.front} last={!under && (pane === "side" || !split)}
+        height={lowest ? undefined : upper[pane]} available={under ? size.height - upper[pane] : size.height} dock={pane === "main" && lowest ? panes.value.dock?.session : undefined} />;
+    };
+    const rows = pane === "main" ? leftRows : rightRows;
+    return <div class="column" key={pane} style={pane === "main" && split ? { flex: "none", width: mainWidth + "px" } : undefined}>
+      {group(at(pane)!)}
+      {low && <><div class="row-divider">
+        <ResizeHandle vertical label={pane === "main" ? t("Height of the group at the top left", "왼쪽 위 그룹 높이") : t("Height of the group at the top right", "오른쪽 위 그룹 높이")} min={LOW} max={size.height - below[pane]} value={upper[pane]}
+          reset={size.height * 0.5} change={(v) => (rows.value = v / size.height)} /></div>
+        {group(low)}</>}
+    </div>;
+  };
   return (
     <main class="workbench" ref={root}>
-      <TabGroup ws={ws} side="main" group={split ? main : main.concat(side)} front={asking ? undefined : split ? mainTab : front} last={!split}
-        available={size.height} width={split ? mainWidth : undefined} dock={dock?.session} />
+      {column("main")}
       {split && <>
         <div class="divider">
-          <ResizeHandle label={t("Width of the left group", "왼쪽 그룹 너비")} min={310} max={size.width - 310} value={mainWidth}
+          <ResizeHandle label={t("Width of the left group", "왼쪽 그룹 너비")} min={NARROW} max={size.width - NARROW} value={mainWidth}
             reset={size.width * 0.6} change={(v) => (splitRatio.value = v / size.width)} />
         </div>
-        <TabGroup ws={ws} side="side" group={side} front={sideTab} available={size.height} last />
+        {column("side")}
       </>}
-      {ws && <DropZones ws={ws} split={split} width={size.width} mainWidth={mainWidth} />}
+      {ws && <DropZones ws={ws} boxes={boxes} size={size} mainWidth={mainWidth} upper={upper} wide={wide} tall={tall} />}
     </main>
   );
 }

@@ -1,7 +1,7 @@
 /* What an agent does, drawn by the app in the manner of its own program: one
    column of text with marks in front, and boxes only around what went in and out. */
 
-.cli { --dim: color-mix(in oklab, var(--muted) 82%, var(--main)); display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; color: color-mix(in oklab, var(--soft) 94%, var(--main)); font: 15px/26px var(--sans); letter-spacing: 0; }
+.cli { position: relative; --dim: color-mix(in oklab, var(--muted) 82%, var(--main)); display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; color: color-mix(in oklab, var(--soft) 94%, var(--main)); font: 15px/26px var(--sans); letter-spacing: 0; }
 [data-theme="paper"] .cli { --dim: color-mix(in oklab, var(--muted) 97%, var(--main)); }
 .cli .mono, .cli code { font: 13px/20px var(--mono); }
 .cli pre, .cli-diff { color: color-mix(in oklab, var(--soft) 90%, var(--main)); font: 13px/21px var(--mono); }
@@ -82,11 +82,47 @@ button.cli-head:hover .what, button.cli-head:hover > svg { color: var(--text); }
 .cli-helper small { color: var(--dim); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 button.cli-helper:hover { background: var(--hov); color: var(--text); }
 
+/* Pictures and files. A line keeps the height that its pictures have once they are there. */
+.shots { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 8px; }
+.shots:first-child { margin-top: 0; }
+.shot { display: inline-flex; max-width: 100%; height: 132px; min-width: 60px; overflow: hidden; border-radius: var(--r); background: var(--side); box-shadow: inset 0 0 0 1px var(--seam); vertical-align: top; }
+.shot > img { display: block; max-width: 100%; height: 100%; object-fit: contain; }
+.shot.large { height: auto; min-height: 60px; }
+.shot.large:disabled { min-height: 200px; }
+.shot.large > img { height: auto; max-height: 360px; }
+.shots.told .shot.large:disabled { min-height: 132px; }
+.shots.told .shot.large > img { max-height: 200px; }
+.shot:hover:not(:disabled) { box-shadow: 0 0 0 1px color-mix(in oklab, var(--text) 32%, transparent); }
+.shot-gone { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); font-size: 13px; }
+.chip-file { display: inline-flex; align-items: center; max-width: 100%; height: 32px; border-radius: var(--r); box-shadow: inset 0 0 0 1px var(--edge); font-size: 13.5px; }
+.chip-file > button:first-child { display: flex; align-items: center; gap: 7px; min-width: 0; height: 100%; padding: 0 10px; border-radius: var(--r); color: var(--text); }
+.chip-file > button:first-child:hover { background: var(--hov); }
+.chip-file small { flex: none; color: var(--dim); font-size: 12px; }
+.chip-file > .ib { flex: none; margin-right: 3px; }
+.cli-file { display: inline; max-width: 100%; color: inherit; font: inherit; text-align: start; text-decoration: underline; text-decoration-color: color-mix(in oklab, var(--sky) 60%, transparent); text-underline-offset: 3px; cursor: pointer; }
+.cli-file:hover { color: var(--sky); }
+.cli-headed { position: relative; min-width: 0; }
+/* They are there for who points at the line, or gets to them with the keyboard. */
+.cli-open, .cli-copy { flex: none; opacity: 0; }
+.cli-headed:hover > .cli-open, .cli-line:hover .cli-row > div > .cli-copy, .cli-block:hover .cli-copy, :is(.cli-open, .cli-copy):focus-visible { opacity: 1; }
+/* Over the end of the line, so that all lines end at the same place. */
+.cli-headed > .cli-open { position: absolute; top: -1px; right: 20px; background: var(--main); }
+.cli-headed:has(> div.cli-head) > .cli-open { right: 0; }
+.cli-line.says .cli-row > div { position: relative; }
+.cli-row > div > .cli-copy { position: absolute; right: 0; bottom: -21px; }
+.cli-end { position: relative; z-index: 1; height: 0; }
+.cli-end > .ib { position: absolute; bottom: 10px; left: 50%; translate: -50% 0; border-radius: 50%; background: var(--raise); box-shadow: 0 0 0 1px var(--edge); color: var(--text); }
+.cli-end > .ib:hover { background: color-mix(in oklab, var(--raise) 90%, var(--text)); }
+
 /* What it says, in Markdown. */
 .talk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; overflow-wrap: anywhere; }
 .talk .heading-line { font-size: 16px; }
 .talk .heading-line:not(:first-child) { margin-top: 14px; }
 .talk code { padding: 1px 5px; border-radius: var(--r1); background: var(--hov); }
+.cli-block { position: relative; min-width: 0; }
+.cli-block-head { position: absolute; top: 4px; right: 5px; display: flex; align-items: center; gap: 2px; height: 26px; padding-left: 8px; border-radius: var(--r1); background: var(--side); color: var(--dim); font-size: 12px; user-select: none; }
+.cli-alert { position: relative; padding: 9px 12px 9px 38px; border-radius: var(--r1); background: var(--side); box-shadow: inset 0 0 0 1px var(--seam); }
+.cli-alert > svg { position: absolute; top: 14px; left: 13px; color: var(--tone); }
 .talk .cli-code { padding: 8px 12px; overflow: auto hidden; border-radius: var(--r1); background: var(--side); box-shadow: inset 0 0 0 1px var(--seam); white-space: pre; }
 .talk :is(ul, ol) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0; padding: 0 0 0 20px; }
 .talk li::marker { color: var(--dim); }
@@ -118,6 +154,13 @@ button.cli-helper:hover { background: var(--hov); color: var(--text); }
 .cli-type .ib { align-self: flex-end; margin: -3px 0 1px; }
 /* Out of sight, and still there for who types. */
 .cli-type.away { position: absolute; bottom: 0; left: 12px; width: 1px; height: 1px; min-height: 0; padding: 0; overflow: hidden; opacity: 0; pointer-events: none; }
+.cli-files { display: flex; flex-wrap: wrap; gap: 6px; max-height: 30vh; margin-bottom: 6px; overflow-y: auto; }
+.carried { display: flex; align-items: center; max-width: 240px; height: 40px; padding-right: 5px; border-radius: var(--r); box-shadow: inset 0 0 0 1px var(--edge); }
+.carried-main { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 100%; padding: 0 4px 0 5px; border-radius: var(--r); color: var(--text); font-size: 13px; }
+.carried-main > :not(.cut) { flex: none; }
+.carried-main img { width: 30px; height: 30px; border-radius: var(--r1); object-fit: cover; }
+.carried-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--r1); background: var(--hov); }
+.cli-drop { position: absolute; z-index: 5; inset: 6px; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: var(--r3); background: color-mix(in oklab, var(--sky) 14%, color-mix(in oklab, var(--main) 80%, transparent)); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--sky) 70%, transparent); color: var(--text); pointer-events: none; animation: fade 0.1s var(--ease); }
 .cli-status { display: flex; align-items: center; gap: 4px; min-width: 0; height: 30px; margin-top: 2px; color: var(--dim); font-size: 13px; }
 .cli-status > :not(.grow, .cut, .account) { flex: none; }
 .cli-status > span:not(.grow, .account) { padding: 0 8px; color: var(--muted); white-space: nowrap; }
@@ -157,6 +200,10 @@ button.context-row:hover { background: var(--hov); }
 .cli-list .row { height: 30px; padding: 0 9px; border-radius: var(--r1); cursor: pointer; }
 .cli-list .row > span:first-child { flex: none; min-width: 104px; color: var(--text); font: 13px/20px var(--mono); }
 .cli-list .row > .cut { color: var(--muted); }
+.cli-list.files .row { gap: 8px; }
+.cli-list.files .row > svg { flex: none; }
+.cli-list.files .row > .cut:nth-child(2) { flex: none; min-width: 0; max-width: 60%; color: var(--text); font: 13px/20px var(--sans); }
+.cli-list.files .row > .d { color: var(--dim); font-size: 12.5px; }
 .cli-dock { max-height: min(46vh, 380px); margin-bottom: 6px; padding: 4px; border-radius: var(--r); background: var(--raise); box-shadow: inset 0 0 0 1px var(--edge); }
 .cli-dock .row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 8px; height: 28px; padding: 0 8px; border-radius: var(--r1); font: 13px/28px var(--sans); }
 .cli-dock .row > small { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }

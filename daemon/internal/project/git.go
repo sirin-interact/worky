@@ -53,10 +53,22 @@ func protocolError(err error) *protocol.Error {
 		return protocol.Errorf(protocol.ErrGitFailed, "git is not installed on this machine")
 	case errors.Is(err, fs.ErrNotExist): // the directory to run it in
 		return protocol.Errorf(protocol.ErrNotFound, "%v", err)
-	case errors.As(err, &ge) && strings.Contains(ge.stderr, "not a git repository"):
+	case errors.As(err, &ge) && (strings.Contains(ge.stderr, "not a git repository") || strings.Contains(ge.stderr, "gitfile does not point to a valid repository")):
 		return protocol.Errorf(protocol.ErrNotARepository, "not in a git repository")
 	}
 	return protocol.Errorf(protocol.ErrGitFailed, "%v", err)
+}
+
+// isGone reports whether an error says that there is no repository, rather than
+// that git gave no answer.
+func isGone(err error) bool {
+	perr := protocolError(err)
+	return perr.Code == protocol.ErrNotFound || perr.Code == protocol.ErrNotARepository
+}
+
+// isInterrupted reports whether git was stopped half way.
+func isInterrupted(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
 func gitEnv() []string {
@@ -130,7 +142,7 @@ func (r gitRun) runContext(parent context.Context, dir string, args ...string) (
 	stdout := capped{max: r.max, full: cancel}
 	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err = cmd.Run()
+	err = runGit(cmd)
 	if stdout.over {
 		return stdout.buf.String(), true, nil
 	}
@@ -181,6 +193,8 @@ type listing struct {
 	// known has the paths of all worktrees, also of those whose directory
 	// is missing.
 	known []string
+	// locked has those that git keeps from being removed, with the reason.
+	locked map[string]string
 }
 
 // listWorktrees asks git for the worktrees of the repository dir is in.
@@ -243,7 +257,7 @@ func mainWorktree(dir, listed string) string {
 // block of lines per worktree, the main one first, with a blank line between
 // blocks.
 func parseWorktrees(out string, exists func(path string) bool) listing {
-	var l listing
+	l := listing{locked: make(map[string]string)}
 	first := true
 	for block := range strings.SplitSeq(strings.ReplaceAll(out, "\r\n", "\n"), "\n\n") {
 		var wt protocol.Worktree
@@ -258,6 +272,8 @@ func parseWorktrees(out string, exists func(path string) bool) listing {
 				wt.Branch = &branch
 			case "bare":
 				bare = true
+			case "locked":
+				l.locked[wt.Path] = value
 			}
 		}
 		if wt.Path == "" {

@@ -82,12 +82,14 @@ func (t *thread) place(id string) float64 {
 	return at
 }
 
-// extraPos returns the place of the nth extra step behind an item.
-func (t *thread) extraPos(after string, n int) float64 {
-	if after == "" {
-		return float64(n) / (maxExtras + 1)
+// extraPos returns the place of an extra step, which is before the next item
+// however many there are.
+func (t *thread) extraPos(e extra) float64 {
+	part := float64(e.n) / float64(e.n+maxExtras)
+	if e.after == "" {
+		return part
 	}
-	return t.place(after) + float64(n)/(maxExtras+1)
+	return t.place(e.after) + part
 }
 
 // arrange gives places to items that follow each other.
@@ -174,7 +176,7 @@ func (c *Source) History(ctx context.Context, agent, before string, limit int) (
 			if !ok {
 				continue
 			}
-			step, ok := it.step(c.in, c.cutter(t, e.Turn, it.ID))
+			step, ok := c.stepOf(t, e.Turn, &it)
 			if step.State == protocol.AgentRunning {
 				step.State = protocol.AgentStopped // its Codex is gone
 			}
@@ -205,9 +207,11 @@ func (c *Source) History(ctx context.Context, agent, before string, limit int) (
 	}
 	t.arrange(ids)
 	extras := func(after string) {
-		for i, s := range t.extras[after] {
-			s.Pos = t.extraPos(after, i+1)
-			page.Steps = append(page.Steps, s)
+		for _, e := range t.extras {
+			if e.after == after {
+				e.step.Pos = t.extraPos(e)
+				page.Steps = append(page.Steps, e.step)
+			}
 		}
 	}
 	if !more {

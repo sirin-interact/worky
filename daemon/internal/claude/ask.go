@@ -24,6 +24,9 @@ import (
 // asked is an ask that is open.
 type asked struct {
 	call, agent string
+	tool, print string    // of the request, to tell its call by when call is ""
+	at          time.Time // when it came
+	given       time.Time // when the terminal got it
 	input       json.RawMessage
 	rules       []rule
 	modes       map[string]string // by the choice, in Claude's words
@@ -176,9 +179,10 @@ func (c *Source) permission(w http.ResponseWriter, r *http.Request, e event) {
 		c.begin()
 		c.setMode(e.Mode)
 	}
-	a := &asked{agent: e.Agent, input: e.Input, out: make(chan []byte, 1)}
-	now := c.callOf(e)
+	a := &asked{agent: e.Agent, tool: e.Tool, print: printOf(e.Tool, e.Agent, e.Input), input: e.Input, out: make(chan []byte, 1)}
+	now := c.callOf(e.Tool, e.Agent, a.print)
 	if now != nil {
+		c.settled(now.id) // what was only guessed of it
 		a.call = now.id
 	}
 	ask := c.describeAsk(a, permission{e.Tool, e.Input, e.Suggest})
@@ -221,21 +225,33 @@ func (c *Source) permission(w http.ResponseWriter, r *http.Request, e event) {
 // open_ notes an ask. The caller holds c.mu.
 func (c *Source) open_(id string, a *asked, now *call) {
 	c.asks[id] = a
+	a.at = time.Now()
+	a.given = a.at
 	if now != nil {
-		now.ask = id
+		now.ask, now.asked = id, true
 		c.change(now, func(s *protocol.AgentStep) { s.State = protocol.AgentWaiting })
 	}
 }
 
 // callOf returns the call that a request is about. The request does not name
-// it, and came right after it.
-func (c *Source) callOf(e event) *call {
-	print := printOf(e.Tool, e.Agent, e.Input)
-	var found *call
+// it, and came right after it. A hook of the user's can have changed the input in
+// between. Then it is the only call that it can be about, or not known.
+func (c *Source) callOf(tool, agent, print string) *call {
+	var found, other *call
+	others := 0
 	for _, now := range c.calls {
-		if now.print == print && now.ask == "" && !now.over && (found == nil || now.at.After(found.at)) {
+		if now.name != tool || now.agent != agent || now.over || now.ask != "" && c.asks[now.ask] != nil && c.asks[now.ask].out != nil {
+			continue
+		}
+		if now.print != print {
+			other = now
+			others++
+		} else if found == nil || now.at.After(found.at) {
 			found = now
 		}
+	}
+	if found == nil && others == 1 {
+		return other
 	}
 	return found
 }
@@ -257,9 +273,13 @@ func (c *Source) unknownAsk(agent, id string, p *permission) {
 func (c *Source) HandBack(id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if a := c.asks[id]; a != nil {
-		a.back = true
+	if a := c.asks[id]; a != nil && !a.back {
+		a.back, a.given = true, time.Now()
+		if c.tails[a.agent] == nil {
+			c.asking(a.agent) // from here on, before there is an answer
+		}
 		a.release(nil)
+		c.look()
 	}
 }
 
@@ -322,7 +342,13 @@ func (c *Source) Answer(_ context.Context, ask protocol.AgentAsk, p protocol.Age
 		d.Permissions = []json.RawMessage{mode}
 	default:
 		if n, err := strconv.Atoi(strings.TrimPrefix(p.Choice, "allow-")); err == nil && n >= 1 && n <= len(a.rules) {
-			d.Permissions = []json.RawMessage{a.rules[n-1].raw}
+			r := a.rules[n-1]
+			d.Permissions = []json.RawMessage{r.raw}
+			if r.Type == "setMode" {
+				c.sess.Remoded()
+			} else if r.Destination == "session" {
+				c.sess.Tuned() // another start does not know of it
+			}
 		}
 	}
 	var out struct {

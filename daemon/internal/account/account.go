@@ -80,6 +80,25 @@ type Manager struct {
 	projects map[string]map[string]string
 	subs     map[uint64]func(event string, data any)
 	nextSub  uint64
+	sessions func() []protocol.Session
+}
+
+// SetSessions sets what lists the sessions there are.
+func (m *Manager) SetSessions(list func() []protocol.Session) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sessions = list
+}
+
+// asleep reports whether a session with an account sleeps, or is about to. No
+// program uses the account then, and the conversation goes on with it all the same.
+func (m *Manager) asleep(id string) bool {
+	m.mu.Lock()
+	list := m.sessions
+	m.mu.Unlock()
+	return list != nil && slices.ContainsFunc(list(), func(s protocol.Session) bool {
+		return s.Account == id && (s.Asleep || s.Status == protocol.StatusRunning)
+	})
 }
 
 // account is a login. What is saved of it has a tag.
@@ -445,9 +464,12 @@ func (m *Manager) Rename(p protocol.AccountRenameParams) *protocol.Error {
 // Remove signs out of an account and forgets it. The conversations that were
 // held with it stay. What only the account has goes with force.
 func (m *Manager) Remove(p protocol.AccountRemoveParams) *protocol.Error {
+	// Asked first: a session that starts meanwhile is a use by the time those are
+	// looked at.
+	asleep := m.asleep(p.AccountID)
 	m.mu.Lock()
 	a, perr := m.addedLocked(p.AccountID)
-	if perr == nil && a.uses > 0 {
+	if perr == nil && (a.uses > 0 || asleep) {
 		perr = protocol.Errorf(protocol.ErrInUse, "close the sessions that run with the account first")
 	}
 	if perr != nil {

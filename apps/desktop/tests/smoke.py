@@ -542,7 +542,7 @@ def check(page, root, env, heard):
     page.locator(".tab.front .tab-close.dirty").wait_for()
     page.keyboard.press("Control+s")
     expect(page.locator(".tab-close.dirty")).to_have_count(0)
-    assert (checkout / "note.md").read_text(encoding="utf-8") == "# Note\n\nfirst line\nsecond and more\n\n* [x] box\n\nLast.\n"
+    assert (checkout / "note.md").read_text(encoding="utf-8") == "# Note\n\nfirst $E[X]>0$ line\nsecond and more\n\n* [x] box\n\nLast.\n"
     click("나란히 보기")
     page.locator(".md-body p").last.click()
     page.keyboard.press("End")
@@ -959,7 +959,7 @@ def samples(folder):
     (folder / "dot.png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0))
                                      + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
     (folder / "shape.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></svg>', encoding="utf-8")
-    (folder / "note.md").write_text("# Note\n\nfirst line\nsecond\n\n* [ ] box\n\nLast.\n", encoding="utf-8", newline="\n")
+    (folder / "note.md").write_text("# Note\n\nfirst $E[X]>0$ line\nsecond\n\n* [ ] box\n\nLast.\n", encoding="utf-8", newline="\n")
     (folder / "cells.csv").write_text("이름,값\n" + '"a, b",1\n' * 3000, encoding="utf-8")
     (folder / "data.json").write_text('{"kind": "workspace", "items": [1, 2]}', encoding="utf-8")
     (folder / "page.css").write_text("h1 { color: rgb(1, 2, 3) }", encoding="utf-8")

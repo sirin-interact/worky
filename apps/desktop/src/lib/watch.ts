@@ -9,7 +9,7 @@ import type { DaemonClient } from "./daemon.ts";
 /**
  * Called when something in the directory changed. names is null when the
  * daemon cannot say what: look at everything again. ended means the directory
- * itself is gone.
+ * itself is gone. Once there is one again, names is null.
  */
 export type Listener = (names: string[] | null, ended: boolean) => void;
 
@@ -21,11 +21,17 @@ interface Entry {
   id: number | null;
   /** Goes up whenever an answer that is still on its way stops mattering. */
   turn: number;
+  /** How long to wait before a directory that is not there is asked for again. */
+  wait: number;
   listeners: Set<Listener>;
 }
 
 const byPath = new Map<string, Entry>();
 const byId = new Map<string, Entry>();
+
+// A build makes its folder again at once, and a branch may never come back.
+const SOON = 300;
+const AT_MOST = 5000;
 
 const idKey = (hostId: string, id: number) => hostId + "\n" + id;
 
@@ -41,15 +47,24 @@ function begin(entry: Entry): void {
         return;
       }
       entry.id = result.watch;
+      entry.wait = SOON;
       byId.set(idKey(entry.hostId, result.watch), entry);
       // Whoever asked has looked already, but nobody heard of what changed
       // between that and now. On a busy machine that can be a while.
       for (const fn of [...entry.listeners]) fn(null, false);
     },
-    () => {
-      // Not a directory, or gone. There is nothing to hear about.
+    (error: { code?: string }) => {
+      // Not a directory, or gone. A new connection asks by itself.
+      if (entry.turn === turn && error.code !== "disconnected") again(entry);
     },
   );
+}
+
+/** Asks for a directory once more a while later, as long as somebody cares. */
+function again(entry: Entry): void {
+  const turn = entry.turn;
+  setTimeout(() => { if (entry.turn === turn) begin(entry); }, entry.wait);
+  entry.wait = Math.min(entry.wait * 2, AT_MOST);
 }
 
 /** Watches a directory on a host until the returned function is called. */
@@ -57,7 +72,7 @@ export function watchDir(client: DaemonClient, hostId: string, path: string, fn:
   const key = hostId + "\n" + path;
   let entry = byPath.get(key);
   if (!entry) {
-    entry = { hostId, path, client, id: null, turn: 0, listeners: new Set() };
+    entry = { hostId, path, client, id: null, turn: 0, wait: SOON, listeners: new Set() };
     byPath.set(key, entry);
     begin(entry);
   }
@@ -82,6 +97,7 @@ export function changed(hostId: string, data: FsChanged): void {
   if (data.ended) {
     byId.delete(idKey(hostId, data.watch));
     entry.id = null;
+    again(entry);
   }
   for (const fn of [...entry.listeners]) fn(data.names ?? null, data.ended === true);
 }

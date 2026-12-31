@@ -36,7 +36,7 @@ var oldest = [3]int{0, 180, 0}
 // needed are the methods that the source cannot do without.
 var needed = []string{
 	"account/read", "config/read", "config/value/write", "thread/backgroundTerminals/clean", "thread/compact/start", "thread/items/list", "thread/items/read", "thread/loaded/list",
-	"thread/read", "thread/resume", "thread/settings/update", "thread/unsubscribe", "turn/interrupt", "turn/start", "turn/steer",
+	"thread/read", "thread/resume", "thread/settings/update", "thread/turns/list", "thread/unsubscribe", "turn/interrupt", "turn/start", "turn/steer",
 }
 
 // Tests change these.
@@ -48,6 +48,8 @@ var (
 	// How often a server that ends by itself is started again, and in what time.
 	mostStarts  = 3
 	startsCount = 10 * time.Minute
+	// How long it waits after a start that failed.
+	startPause = time.Second
 )
 
 const (
@@ -433,28 +435,16 @@ func (s *server) keep() {
 		}
 		c.close()
 		s.lost()
-		ctx, cancel := context.WithTimeout(s.ctx, startLimit)
-		var err error
+		anew := true
 		select {
 		case <-ended:
-			err = errGone
 		case <-time.After(200 * time.Millisecond):
-			err = s.dialAgain(ctx)
+			anew = s.dialAgain() != nil
 		}
-		if err != nil && s.ctx.Err() == nil {
-			starts = slices.DeleteFunc(starts, func(t time.Time) bool { return time.Since(t) > startsCount })
-			if len(starts) >= mostStarts {
-				cancel()
-				slog.Warn("the server of a Codex ends again and again")
-				s.stop()
-				return
-			}
-			starts = append(starts, time.Now())
-			slog.Warn("the server of a Codex has ended and is started again")
-			s.stop()
-			err = s.run(ctx)
+		var err error
+		if anew {
+			starts, err = s.startAgain(starts)
 		}
-		cancel()
 		if s.ctx.Err() != nil {
 			s.stop() // Close may have come before the program
 			return
@@ -462,13 +452,42 @@ func (s *server) keep() {
 		if err != nil {
 			slog.Warn("the server of a Codex does not come back", "err", err)
 			s.stop()
+			s.gone()
 			return
 		}
-		s.back()
+		s.back(anew)
 	}
 }
 
-func (s *server) dialAgain(ctx context.Context) error {
+// startAgain starts the program again, and once more when it does not come up:
+// a machine can be busy. starts are the times when that was done before. It
+// fails when it was done too often.
+func (s *server) startAgain(starts []time.Time) ([]time.Time, error) {
+	err := errGone
+	for {
+		s.stop()
+		starts = slices.DeleteFunc(starts, func(t time.Time) bool { return time.Since(t) > startsCount })
+		if s.ctx.Err() != nil || len(starts) >= mostStarts {
+			return starts, err
+		}
+		starts = append(starts, time.Now())
+		slog.Warn("the server of a Codex has ended and is started again")
+		ctx, cancel := context.WithTimeout(s.ctx, startLimit)
+		err = s.run(ctx)
+		cancel()
+		if err == nil {
+			return starts, nil
+		}
+		select {
+		case <-time.After(startPause):
+		case <-s.ctx.Done():
+		}
+	}
+}
+
+func (s *server) dialAgain() error {
+	ctx, cancel := context.WithTimeout(s.ctx, startLimit)
+	defer cancel()
 	c, err := dial(ctx, s.network, s.address, s.token)
 	if err != nil {
 		return err
@@ -490,12 +509,21 @@ func (s *server) lost() {
 	}
 }
 
-func (s *server) back() {
+func (s *server) back(anew bool) {
 	s.mu.Lock()
 	src := s.src
 	s.mu.Unlock()
 	if src != nil {
-		src.back()
+		src.back(anew)
+	}
+}
+
+func (s *server) gone() {
+	s.mu.Lock()
+	src := s.src
+	s.mu.Unlock()
+	if src != nil {
+		src.gone()
 	}
 }
 

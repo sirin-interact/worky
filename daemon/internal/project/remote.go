@@ -195,7 +195,7 @@ func Sync(ctx context.Context, p protocol.GitSyncParams) (protocol.GitSyncResult
 		cmd := gitCommand(ctx, p.Path, append([]string{"-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
 			"-c", "protocol.ssh.allow=always", "-c", "protocol.file.allow=always"}, args...)...)
 		cmd.Env = append(cmd.Env, remoteEnv(p.Path)...)
-		return cmd.Run()
+		return runGit(cmd)
 	}
 	prefix := "refs/remotes/" + p.Remote + "/"
 	if p.Action == protocol.SyncPush {
@@ -233,6 +233,13 @@ func Sync(ctx context.Context, p protocol.GitSyncParams) (protocol.GitSyncResult
 	if _, err := confirmRemote(p); err != nil {
 		return result, err
 	}
+	if ctx.Err() != nil {
+		return result, syncFailure("Git fast-forward failed")
+	}
+	// This changes the files of the user. Once it has begun it is not stopped half
+	// way because the client went.
+	ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), changeLimit)
+	defer cancel()
 	target, err := git(queryLimit, p.Path, "rev-parse", "--verify", prefix+p.Target+"^{commit}")
 	if err != nil || execute("merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", strings.TrimSpace(target)) != nil {
 		return result, syncFailure("Git fast-forward failed")

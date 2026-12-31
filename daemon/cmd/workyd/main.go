@@ -369,9 +369,14 @@ func run(ctx context.Context, o *options) error {
 		return err
 	}
 	defer lock.Release()
-	// For the commands, which look here for the daemon.
+	// For the commands and the app, which look here for the daemon.
 	runFile := filepath.Join(dir, runName)
-	if err := statefile.Write(runFile, running{PID: os.Getpid(), Addr: localAddr(ln.Addr()), TokenFile: o.tokenFile}); err != nil {
+	// One that crashed can have left an address there that is another program's now.
+	_ = statefile.Remove(runFile)
+	if err := statefile.Write(runFile, running{PID: os.Getpid(), Addr: localAddr(ln.Addr()), TokenFile: o.tokenFile, Service: o.idleExit == 0}); err != nil {
+		if o.idleExit != 0 {
+			return fmt.Errorf("the app will not find this daemon: %w", err)
+		}
 		slog.Warn("workyd status and stop will not find this daemon", "err", err)
 	}
 	defer func() { _ = statefile.Remove(runFile) }()

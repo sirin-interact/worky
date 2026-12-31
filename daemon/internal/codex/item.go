@@ -63,8 +63,9 @@ type fragment struct {
 }
 
 type content struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string `json:"type"`
+	Text     string `json:"text"`
+	ImageURL string `json:"imageUrl"`
 }
 
 // action is what Codex makes of a part of a command.
@@ -177,9 +178,12 @@ func (it *item) text(part string, in agentview.Folder) string {
 func texts(list []content) string {
 	var out []string
 	for _, c := range list {
-		if c.Text != "" {
+		switch {
+		case c.Text != "":
 			out = append(out, c.Text)
-		} else {
+		case c.Type == "inputImage":
+			out = append(out, "[image]") // as of a tool of an MCP server
+		default:
 			out = append(out, "["+c.Type+"]")
 		}
 	}

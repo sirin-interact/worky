@@ -7,6 +7,7 @@ import { MAX_FILE_CHUNK } from "@worky/protocol";
 
 import { RequestError } from "./daemon.ts";
 import { many, t } from "./i18n.ts";
+import { carryEnds, readEnds, writeEnds, type LineEnds } from "./lineEnds.ts";
 import { prefs } from "./preferences.ts";
 import { clientOf, dialog, report, say } from "./store.ts";
 import { fromBase64, toBase64 } from "./util.ts";
@@ -40,7 +41,8 @@ interface Contents {
   state: EditorState | null;
   /** The text as it was changed before the file had an editor. */
   draft?: string;
-  crlf: boolean;
+  /** What `saved` has after each of its lines on the disk. */
+  ends: LineEnds;
   bom: boolean;
   scroll?: { top: number; left: number };
   previewTop?: number;
@@ -147,8 +149,8 @@ async function loadInto(key: string, hostId: string, path: string): Promise<void
       return;
     }
     const bom = file.bytes[0] === 0xef && file.bytes[1] === 0xbb && file.bytes[2] === 0xbf;
-    const crlf = text.includes("\r\n");
-    contents.set(key, { saved: crlf ? text.replace(/\r\n/g, "\n") : text, state: null, crlf, bom });
+    const read = readEnds(text);
+    contents.set(key, { saved: read.text, state: null, ends: read.ends, bom });
     patch(key, {
       status: "ready",
       unreadable: "",
@@ -323,7 +325,8 @@ async function persistDoc(key: string, overwrite: boolean): Promise<void> {
     return;
   }
   const text = currentText(key);
-  const bytes = new TextEncoder().encode((c.bom ? "﻿" : "") + (c.crlf ? text.replace(/\n/g, "\r\n") : text));
+  const ends = carryEnds(text, c.saved, c.ends);
+  const bytes = new TextEncoder().encode((c.bom ? "﻿" : "") + writeEnds(text, ends));
   try {
     const client = clientOf(doc.hostId);
     if (bytes.length > MAX_OPEN) throw Error(t("The file is over the 4 MB limit for editing.", "편집할 수 있는 크기(4MB)를 넘었습니다."));
@@ -346,6 +349,7 @@ async function persistDoc(key: string, overwrite: boolean): Promise<void> {
     if (!result.version || result.size !== bytes.length) throw Error(t("The save couldn't be confirmed.", "파일이 저장되었는지 확인하지 못했습니다."));
     if (contents.get(key) !== c) return;
     c.saved = text;
+    c.ends = ends;
     patch(key, {
       version: result.version,
       size: result.size,

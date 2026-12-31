@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
@@ -178,6 +179,11 @@ func TestLimit(t *testing.T) {
 	c.send("limit")
 	c.idle()
 	until(t, "the session is limited", func() bool { return s.Info().Limited })
+	// To make the conversation shorter does not lift that.
+	c.send("/compact blocked")
+	c.says("command done /compact blocked")
+	c.idle()
+	until(t, "the session is limited still", func() bool { return s.Info().Limited })
 	c.send("hello")
 	c.idle()
 	if s.Info().Limited {
@@ -356,4 +362,76 @@ func TestBrokenConversation(t *testing.T) {
 	c.says("text done You said:|and on")
 	c.idle()
 	c.again()
+}
+
+// To make a conversation shorter takes long, and is to be seen meanwhile. It can
+// end in ways that no hook tells of.
+func TestCompact(t *testing.T) {
+	d := start(t)
+	s := d.launch(nil)
+	c := d.open(s)
+	c.send("hello")
+	c.says("text done You said:|hello")
+	c.idle()
+	compacts := func(command string) (turn string) {
+		c.send(command)
+		c.wait("it makes the conversation shorter", func(st *protocol.AgentStatus, _ []protocol.AgentStep, _ []protocol.AgentTask) bool {
+			if st.Now == nil || st.Now.Doing != protocol.DoingCompact {
+				return false
+			}
+			turn = st.Now.Turn
+			return true
+		})
+		return turn
+	}
+	compacts("/compact 9")
+	if queued, perr := c.trySend(protocol.AgentSendParams{Text: "and then"}); perr != nil || !queued {
+		t.Fatalf("a message meanwhile: queued %v, %v", queued, perr)
+	}
+	c.says("compaction done")
+	c.says("text done You said:|and then")
+	c.idle()
+	if perr := c.a.Interrupt(context.Background(), compacts("/compact 60")); perr != nil {
+		t.Errorf("stopping it: %v", perr)
+	}
+	c.idle()
+	c.send("/compact blocked")
+	c.says("command done /compact blocked")
+	c.idle()
+
+	// It leaves nothing behind that would keep Claude awake.
+	c.send("hello")
+	c.idle()
+	compacts("/compact 3")
+	c.idle()
+	c.v.Close()
+	until(t, "it sleeps", func() bool {
+		d.sessions.DozeOff(time.Nanosecond)
+		return s.Info().Asleep
+	})
+}
+
+// Back at the first message, nothing of what was said is part of the
+// conversation.
+func TestRewoundToTheStart(t *testing.T) {
+	d := start(t)
+	c := d.open(d.launch(nil))
+	for _, text := range []string{"one", "two"} {
+		c.send(text)
+		c.says("text done You said:|" + text)
+		c.idle()
+	}
+	// The next is the first that is read, as after opening the view.
+	c.v.Close()
+	c = view(t, c.a, "")
+	c.send("/rewind")
+	c.send("three")
+	c.wait("only that is left", func(_ *protocol.AgentStatus, steps []protocol.AgentStep, _ []protocol.AgentTask) bool {
+		return slices.Equal(brief(steps), []string{"prompt done three", "text done You said:|three"})
+	})
+	c.idle()
+	c.again()
+	if c.before != "" {
+		t.Errorf("there is more at %q", c.before)
+	}
 }

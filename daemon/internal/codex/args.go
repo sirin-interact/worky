@@ -13,6 +13,10 @@ var (
 	takes = []string{"--ask-for-approval", "--image", "--model", "--sandbox", "-a", "-i", "-m", "-s"}
 	// The server gets these too.
 	shared = []string{"--config", "--disable", "--enable", "-c"}
+	// These say what Codex may do, as do the settings that begin like this. When
+	// it resumes a conversation of a server, the terminal ends with an error.
+	permits  = []string{"--approve-for-me", "--ask-for-approval", "--sandbox", "-a", "-s"}
+	permitBy = []string{"approval", "default_permissions", "permissions", "sandbox"}
 )
 
 // request is what a command line asks for.
@@ -27,7 +31,7 @@ type request struct {
 // conversation, such as codex exec, and for what is not known.
 func understand(args []string) (r request, ok bool) {
 	verb := "" // resume or fork
-	words := 0
+	words, permitted := 0, false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
@@ -35,6 +39,7 @@ func understand(args []string) (r request, ok bool) {
 		}
 		if strings.HasPrefix(arg, "-") {
 			name, value, joined := strings.Cut(arg, "=")
+			permitted = permitted || slices.Contains(permits, name)
 			switch {
 			case arg == "--strict-config":
 				r.server = append(r.server, arg)
@@ -51,6 +56,9 @@ func understand(args []string) (r request, ok bool) {
 				if slices.Contains(shared, name) {
 					r.server = append(r.server, name, value)
 				}
+				if name == "-c" || name == "--config" {
+					permitted = permitted || slices.ContainsFunc(permitBy, func(key string) bool { return strings.HasPrefix(value, key) })
+				}
 			}
 			continue
 		}
@@ -64,7 +72,7 @@ func understand(args []string) (r request, ok bool) {
 			r.conversation = arg
 		}
 	}
-	return r, true
+	return r, verb != "resume" || !permitted
 }
 
 func isWord(arg string) bool {

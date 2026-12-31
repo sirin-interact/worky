@@ -23,6 +23,7 @@ const (
 	MethodAgentSetModel  = "agent.setModel"
 	MethodAgentCommands  = "agent.commands"
 	MethodAgentContext   = "agent.context"
+	MethodAgentPicture   = "agent.picture"
 
 	EventAgentChanged = "agent.changed"
 	EventAgentOutput  = "agent.output"
@@ -33,6 +34,7 @@ var AgentMethods = []string{
 	MethodAgentSubscribe, MethodAgentOpen, MethodAgentMore, MethodAgentClose, MethodAgentRead, MethodAgentFollow,
 	MethodAgentUnfollow, MethodAgentAnswer, MethodAgentHandBack, MethodAgentSend, MethodAgentTakeBack,
 	MethodAgentInterrupt, MethodAgentSetMode, MethodAgentSetModel, MethodAgentCommands, MethodAgentContext,
+	MethodAgentPicture,
 }
 
 // MaxAgentMessage is the most text one agent.send or agent.answer carries, in
@@ -109,12 +111,22 @@ type AgentStep struct {
 	Tool  *AgentTool `json:"tool,omitempty"`
 	// Images is how many pictures came with a StepPrompt.
 	Images int `json:"images,omitempty"`
+	// Pictures are the ones of Images that agent.picture gives.
+	Pictures []AgentPicture `json:"pictures,omitempty"`
 	// TokensBefore and TokensAfter are the size of a conversation around a
 	// StepCompaction.
 	TokensBefore int64 `json:"tokensBefore,omitempty"`
 	TokensAfter  int64 `json:"tokensAfter,omitempty"`
 	// Quiet is set for what is only shown when everything is.
 	Quiet bool `json:"quiet,omitempty"`
+}
+
+// AgentPicture is a picture in a conversation.
+type AgentPicture struct {
+	// Ref is what agent.picture takes.
+	Ref string `json:"ref"`
+	// Type is its media type, such as image/png.
+	Type string `json:"type"`
 }
 
 // AgentToolType is what a tool does, for how it is shown. There can be more
@@ -148,6 +160,9 @@ type AgentTool struct {
 	Path   string     `json:"path,omitempty"`
 	Input  *AgentText `json:"input,omitempty"`
 	Output *AgentText `json:"output,omitempty"`
+	// Pictures are what the tool gave the agent to see. Output has [image] in the
+	// place of each.
+	Pictures []AgentPicture `json:"pictures,omitempty"`
 	// Patch is what changed in the file, in git's format without the header. Of
 	// several files, each part begins with the lines --- and +++.
 	Patch   *AgentText `json:"patch,omitempty"`
@@ -456,6 +471,18 @@ type AgentReadParams struct {
 type AgentReadResult struct {
 	Text string `json:"text"`
 	Next string `json:"next,omitempty"`
+}
+
+type AgentPictureParams struct {
+	SessionID string `json:"sessionId"`
+	// Ref is the one of an AgentPicture.
+	Ref string `json:"ref"`
+}
+
+type AgentPictureResult struct {
+	// Path is a file on the daemon's machine, for fs.read. One that the daemon
+	// made for this is removed with the session.
+	Path string `json:"path"`
 }
 
 type AgentFollowParams struct {

@@ -9,7 +9,7 @@ import { t } from "../lib/i18n.ts";
 import { actOn, addsWith, answer, asked, extension, finished, questions, runs, stepName, stepOf, type Question } from "../lib/questions.ts";
 import { allWorkspaces, ask, dialog, hosts, select, showTab, type Host, type Workspace } from "../lib/store.ts";
 import { activeRuns } from "../lib/runs.ts";
-import { useUnsent } from "../lib/unsent.ts";
+import { draftsOf, useDraft, useUnsent } from "../lib/unsent.ts";
 import { classes } from "../lib/util.ts";
 import { messageFor } from "../lib/validation.ts";
 import { close, Frame, hostName, Line } from "./Form.tsx";
@@ -53,10 +53,12 @@ export function QuestionRows() {
 
 /* ---- At the bottom of a task ---- */
 
+/** What was begun as an answer, by the question. */
+const answers = draftsOf((id) => questions.peek().some((question) => question.id === id));
+
 /** One question, and the place for its answer. */
 function Answer({ question }: { question: Question }) {
-  const [text, setText] = useState("");
-  useUnsent(text);
+  const [text, setText] = useDraft(answers, question.id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);

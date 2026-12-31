@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/sirin-interact/worky/daemon/internal/auth"
@@ -54,9 +55,7 @@ func (m *Manager) claudeHooks(program string, path []string, managed bool, home,
 		name, value, _ := strings.Cut(pair, "=")
 		way.set(name, value)
 	}
-	for _, file := range []string{
-		filepath.Join(home, "settings.json"), filepath.Join(cwd, ".claude", "settings.json"), filepath.Join(cwd, ".claude", "settings.local.json"),
-	} {
+	for _, file := range settingsFiles(home, cwd) {
 		data, _ := os.ReadFile(file)
 		way.read(data)
 	}
@@ -69,6 +68,27 @@ func (m *Manager) claudeHooks(program string, path []string, managed bool, home,
 		h.url, h.key = address, key
 	}
 	return h
+}
+
+// settingsFiles returns the settings of the user and of a project. What a later
+// one says counts.
+func settingsFiles(home, cwd string) []string {
+	return []string{
+		filepath.Join(home, "settings.json"), filepath.Join(cwd, ".claude", "settings.json"), filepath.Join(cwd, ".claude", "settings.local.json"),
+	}
+}
+
+// Vim reports whether the session's Claude has the keys of vim in its input. Its
+// user can change that while it runs, and then it is in the settings at once.
+func (s *Session) Vim() bool {
+	info := s.Info()
+	inline, _, _ := inlineSettings(info.Command[1:])
+	mode, _ := inline["editorMode"].(string)
+	files := settingsFiles(s.ClaudeHome(), info.Cwd)
+	for _, file := range slices.Backward(files) {
+		mode = cmp.Or(mode, readSettings(file).EditorMode)
+	}
+	return cmp.Or(readSettings(managedSettings()).EditorMode, mode) == "vim"
 }
 
 // managedSettings returns the file that the administrator of a machine puts
@@ -145,7 +165,7 @@ func (h claudeHooks) calls() map[string]map[string]any {
 	out := make(map[string]map[string]any)
 	for _, event := range []string{
 		"UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "MessageDisplay", "SubagentStart",
-		"SubagentStop", "Notification", "Stop", "StopFailure", "Interrupt", "SessionEnd",
+		"SubagentStop", "Notification", "Stop", "StopFailure", "Interrupt", "SessionEnd", "PreCompact", "PostCompact",
 	} {
 		out[event] = call(hookWait)
 	}

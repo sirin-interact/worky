@@ -52,6 +52,10 @@ func TestDirectQuestionLifetime(t *testing.T) {
 	if err := m.Answer(answer); err == nil {
 		t.Fatal("accepted stale answer")
 	}
+	long := protocol.SessionAnswerParams{SessionID: "s", DecisionID: next, Choice: strings.Repeat("가", maxAnswer/3+1)}
+	if err := m.Answer(long); err == nil || err.Code != protocol.ErrInvalidRequest || !strings.Contains(err.Message, "up to 8192 bytes") {
+		t.Fatal("an answer that is too long:", err)
+	}
 	done := make(chan *protocol.Error, 1)
 	go func() { _, err := m.Question(ctx, "grant", "wait", next); done <- err }()
 	deadline := time.Now().Add(3 * time.Second)

@@ -59,7 +59,8 @@ function Panel({ host }: { host: Host }) {
     };
   }, []);
   const limits = readings.value[host.config.id];
-  const at = Math.max(0, ...providers.map((id) => limits?.[id]?.at ?? 0));
+  // Each has a time of its own: Codex is asked, and Claude only tells while it works.
+  const age = (id: Provider) => { const at = limits?.[id]?.at; return at ? ago(new Date(at).toISOString(), now.value) : ""; };
   const read = async () => {
     setBusy(true);
     try { await refreshUsage(host, "refresh"); } catch (error) { report(error); } finally { setBusy(false); }
@@ -72,13 +73,13 @@ function Panel({ host }: { host: Host }) {
     <div class="usage" role="dialog" aria-label={t("Usage", "사용량")} tabIndex={-1} ref={box} style={{ left: panel.value!.left + "px", bottom: panel.value!.bottom + "px" }}>
       <header>
         <b>{t("Usage", "사용량")}</b>
-        <span class="aside cut grow">{[!host.config.local && host.config.label, at > 0 && ago(new Date(at).toISOString(), now.value)].filter(Boolean).join(" · ")}</span>
+        <span class="aside cut grow">{!host.config.local && host.config.label}</span>
         <button type="button" class="ib s" disabled={busy} aria-label={t("Read again", "새로 읽기")} title={t("Read again", "새로 읽기")} onClick={() => void read()}><Icon name="refresh-cw" size={14} /></button>
       </header>
       {listed(host).map(({ id, rows }) => (
         <section key={id}>
           <button type="button" class="row" title={t("Agent settings", "에이전트 설정")} onClick={() => settings(id)}>
-            <span class="slot"><AgentMark kind={{ id }} size={16} /></span><span class="cut grow">{nameOf(id)}</span><Icon name="chevron-right" size={14} color="var(--dim)" />
+            <span class="slot"><AgentMark kind={{ id }} size={16} /></span><span class="cut grow">{nameOf(id)}</span>{!!rows.length && <span class="aside">{age(id)}</span>}<Icon name="chevron-right" size={14} color="var(--dim)" />
           </button>
           {rows.map((row) => (
             <div key={row.label} class="usage-row num">

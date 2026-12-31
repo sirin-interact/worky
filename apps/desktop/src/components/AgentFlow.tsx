@@ -9,13 +9,17 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 import { lineOf, rowsOf, type Row } from "../lib/agentRows.ts";
 import { drawn, lineAt, placesOf, short, type Anchor, type Drawn } from "../lib/agentWindow.ts";
 import { MOST } from "../lib/agentPages.ts";
+import { t } from "../lib/i18n.ts";
 import { classes, debounce } from "../lib/util.ts";
 import { RowView, StageContext, type Stage } from "./AgentRows.tsx";
+import { Icon } from "./Icons.tsx";
 
 /** What a line is taken to be high until it was drawn. */
 const LINE = 36;
 /** So near to the end counts as being there. */
 const NEAR = 24;
+/** From so far on there is a button that leads back. */
+const FAR = 240;
 
 export interface FlowControl {
   toEnd: () => void;
@@ -29,6 +33,7 @@ export function AgentFlow({ stage: given, label, control, onType }: { stage: Sta
   const items = feed.items.value;
   const rows = useMemo(() => rowsOf(items, all), [items, all]);
   const [, redraw] = useState(0);
+  const [far, setFar] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const kept = useRef({
@@ -124,6 +129,7 @@ export function AgentFlow({ stage: given, label, control, onType }: { stage: Sta
       }
     }
     kept.top = box.scrollTop;
+    setFar(!kept.stick && box.scrollHeight - box.scrollTop - box.clientHeight > FAR);
     // The lines were higher or lower than they were taken to be. A few goes are enough,
     // and the next change of anything has another.
     if (short(kept.places, kept.range, kept.top, kept.view, kept.view) && kept.goes++ < 5) redraw((n) => n + 1);
@@ -176,6 +182,7 @@ export function AgentFlow({ stage: given, label, control, onType }: { stage: Sta
     kept.stick = up ? left < 2 : left < NEAR || kept.stick;
     kept.top = box.scrollTop;
     kept.held = false;
+    setFar(!kept.stick && left > FAR);
     mark();
     if (short(kept.places, kept.range, kept.top, kept.view, kept.view)) redraw((n) => n + 1);
     else fetch();
@@ -202,6 +209,7 @@ export function AgentFlow({ stage: given, label, control, onType }: { stage: Sta
           {rows.slice(range.from, range.to).map((row) => <div class={classes("cli-line", lineOf(row))} key={row.key} data-line={row.key} style={row.kind === "gap" ? { height: row.gap.height } : undefined}><RowView row={row} /></div>)}
         </div>
       </div>
+      {far && <div class="cli-end"><button type="button" class="ib" aria-label={t("To the end", "맨 아래로")} title={t("To the end (End)", "맨 아래로 (End)")} onClick={() => { toEnd(); scroller.current?.focus({ preventScroll: true }); }}><Icon name="chevron-down" /></button></div>}
     </StageContext.Provider>
   );
 }

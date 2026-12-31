@@ -8,6 +8,7 @@ import { memo } from "preact/compat";
 import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import type { Feed, Follow } from "../lib/agentFeed.ts";
+import { saidOf, withoutPictures } from "../lib/agentFiles.ts";
 import { agentsWords, asideOf, commonName, empty, hasMore, headOf, inColumns, isRunning, sameRow, taskOf, taskWords, took, type Row } from "../lib/agentRows.ts";
 import { clockTime, span, tokens } from "../lib/agentWords.ts";
 import { many, t } from "../lib/i18n.ts";
@@ -15,6 +16,8 @@ import { readPatch, signOf } from "../lib/patch.ts";
 import { plain, sgrLines, type Span } from "../lib/sgr.ts";
 import { clientOf, report } from "../lib/store.ts";
 import { classes } from "../lib/util.ts";
+import { FileChip, FilesContext, Pictures } from "./AgentFiles.tsx";
+import { CopyButton } from "./Copy.tsx";
 import { Icon } from "./Icons.tsx";
 import { Talk, Words } from "./Talk.tsx";
 
@@ -196,8 +199,16 @@ interface HeadProps {
   /** Whether it is open, for one that can be folded. */
   open?: boolean;
   onToggle?: () => void;
+  /** The file it is about, which a button behind it opens. */
+  path?: string;
 }
-function Head({ name, what, aside, open, onToggle }: HeadProps) {
+function Head({ path, ...head }: HeadProps) {
+  const files = useContext(FilesContext);
+  if (!path || !files) return <Line {...head} />;
+  return <div class="cli-headed"><Line {...head} /><button type="button" class="ib s cli-open" aria-label={t(`Open ${head.what}`, `${head.what} 열기`)} title={t("Open the file", "파일 열기")} onClick={() => files.open({ path })}><Icon name="square-arrow-out" size={13} /></button></div>;
+}
+
+function Line({ name, what, aside, open, onToggle }: Omit<HeadProps, "path">) {
   const { hold } = useContext(StageContext);
   const text = <><b>{name}</b><span class={classes("what cut", /[가-힣]/.test(what) && "said")} title={what}>{what}</span><span class="grow" /><span class="aside">{aside}</span></>;
   if (!onToggle) return <div class="cli-head">{text}</div>;
@@ -260,8 +271,11 @@ function Tool({ step, latest }: { step: AgentStep; latest?: boolean }) {
   const slow = running && now - Date.parse(step.at) >= 1000;
   const usual = tool.type === "todos" ? !!latest : all || step.state === "failed" || tool.type === "question" && step.state !== "waiting" || tool.type === "edit" && !!latest && (step.state === "done" || running) || tool.type === "command" && slow;
   const [open, toggle] = useFold(step.id, usual);
-  const { input, output, patch } = tool;
-  const fold = hasMore(tool) && !(tool.type === "todos" && latest);
+  const { input, patch, pictures } = tool;
+  // Where a picture stood there is a word, and the picture is under it.
+  const words = pictures?.length && tool.output ? { ...tool.output, text: withoutPictures(tool.output.text) } : tool.output;
+  const output = empty(words) ? undefined : words;
+  const fold = hasMore({ ...tool, output }) && !(tool.type === "todos" && latest);
   const limit = all ? 4 : 10;
   const kind = goes ? "on" : markOf(step.state);
   const aside = tool.type === "agent" && task && !all ? taskWords(task, now) : asideOf(step, now, all);
@@ -275,8 +289,9 @@ function Tool({ step, latest }: { step: AgentStep; latest?: boolean }) {
     : <>{task && tool.type === "agent" && <Helper step={step} task={task} />}<InOut input={input}>{!empty(output) && <Output text={output!} limit={limit} numbered={tool.type === "read"} />}</InOut></>;
   return (
     <div class="cli-row"><Dotted kind={kind} />
-      <div><Head name={tool.name} what={tool.what} aside={changed ? <>{changed}{aside && " · " + aside}</> : aside} {...(fold ? { open, onToggle: toggle } : {})} />
+      <div><Head name={tool.name} what={tool.what} aside={changed ? <>{changed}{aside && " · " + aside}</> : aside} path={step.state === "refused" || goes ? undefined : tool.path} {...(fold ? { open, onToggle: toggle } : {})} />
         {body}
+        <Pictures list={pictures} />
         {live && <Live step={step} open={open} />}
         {task && tool.type === "command" && <Behind task={task} />}</div></div>
   );
@@ -308,9 +323,33 @@ function Plain({ text, limit = 12 }: { text: AgentText; limit?: number }) {
   return <div class={classes("as-is", inColumns(text.text) && "mono")}><Output text={text} limit={limit} /></div>;
 }
 
-function Said({ text }: { text: AgentText }) {
+function Said({ text, done }: { text: AgentText; done: boolean }) {
+  const { hostId, sessionId } = useContext(StageContext);
   const whole = useWhole(text);
-  return <><Talk text={whole.text} />{whole.rest && <More left={0} busy={whole.busy} onClick={() => void whole.load()} />}</>;
+  /** All of it, also what is not on the screen. */
+  const all = async () => {
+    let out = text.more ? "" : text.text;
+    for (let ref = text.more; ref;) {
+      const got = await clientOf(hostId).request("agent.read", { sessionId, ref });
+      out += got.text;
+      ref = got.next;
+    }
+    return out;
+  };
+  return <><Talk text={whole.text} told={done} />{whole.rest && <More left={0} busy={whole.busy} onClick={() => void whole.load()} />}
+    {done && <CopyButton text={text.more ? all : text.text} name="cli-copy" />}</>;
+}
+
+/** What the user said, with the pictures and files that went along. */
+function Mine({ step }: { step: AgentStep }) {
+  const { sessionId } = useContext(StageContext);
+  const { text, pictures, images } = step;
+  const said = useMemo(() => (text ? saidOf(text.text, sessionId) : undefined), [text, sessionId]);
+  const left = (images ?? 0) - (pictures?.length ?? 0);
+  return <div class="grow">{!!said?.text.trim() && <Plain text={{ ...text!, text: said.text, lines: text!.lines - (text!.text.split("\n").length - said.text.split("\n").length) }} limit={20} />}
+    <Pictures list={pictures} />
+    {!!said?.files.length && <div class="shots">{said.files.map((file) => <FileChip key={file.path} path={file.path} name={file.name} />)}</div>}
+    {left > 0 && <span class="d">{many(left, "picture", "pictures", "사진 #장")}</span>}</div>;
 }
 
 function Thinking({ step }: { step: AgentStep }) {
@@ -329,8 +368,8 @@ function Step({ step, latest }: { step: AgentStep; latest?: boolean }) {
   const { all } = useContext(StageContext);
   const time = all && step.kind !== "tool" && <span class="aside at">{clockTime(step.at)}</span>;
   switch (step.kind) {
-    case "prompt": return <div class="cli-me"><span aria-hidden="true">&gt;</span><div class="grow">{step.text && <Plain text={step.text} limit={20} />}{!!step.images && <span class="d">{many(step.images, "picture", "pictures", "사진 #장")}</span>}</div>{time}</div>;
-    case "text": return row("word", step.text && <Said text={step.text} />);
+    case "prompt": return <div class="cli-me"><span aria-hidden="true">&gt;</span><Mine step={step} />{time}</div>;
+    case "text": return row("word", step.text && <Said text={step.text} done={step.state !== "running"} />);
     case "thinking": return row("star", <Thinking step={step} />);
     case "tool": return step.tool ? <Tool step={step} latest={latest} /> : null;
     case "command": return <div><div class="cli-me"><span aria-hidden="true">&gt;</span><div class="grow">{step.title}</div>{time}</div>{!empty(step.text) && <div class="cli-told"><Under><div class="mono"><Output text={step.text!} limit={all ? 40 : 12} /></div></Under></div>}</div>;

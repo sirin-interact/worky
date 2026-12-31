@@ -148,15 +148,26 @@ export function readNotebook(input: string): { cells: NotebookCell[]; language: 
   return { cells, language: typeof language === "string" ? language : "python" };
 }
 
+/** A number as the file has it, where a number here would be another one: a long id, or 1.0. */
+export class WrittenNumber {
+  readonly text: string;
+  constructor(text: string) { this.text = text; }
+}
+
+/** The third is not in the types yet, and an older browser does not give it. */
+type Reviver = (key: string, value: unknown, context?: { source?: string }) => unknown;
+const asWritten: Reviver = (_key, value, context) =>
+  typeof value === "number" && context?.source !== undefined && context.source !== String(value) ? new WrittenNumber(context.source) : value;
+
 /** JSON as people write it in settings: with comments and commas at the end. */
 export function readJson(input: string): unknown {
   try {
-    return JSON.parse(input);
+    return JSON.parse(input, asWritten);
   } catch (error) {
     const bare = input.replace(/"(?:[^"\\\n]|\\.)*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m[0] === '"' ? m : " "));
     const trimmed = bare.replace(/"(?:[^"\\\n]|\\.)*"|,(?=\s*[\]}])/g, (m) => (m[0] === '"' ? m : ""));
     if (trimmed === input) throw error;
-    return JSON.parse(trimmed);
+    return JSON.parse(trimmed, asWritten);
   }
 }
 

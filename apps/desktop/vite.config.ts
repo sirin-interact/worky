@@ -6,6 +6,13 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
 
+  plugins: [{
+    // Every system the app runs on takes woff2, so the other two forms of each font stay out.
+    name: "one-form-of-fonts",
+    enforce: "pre" as const,
+    transform: (code: string, id: string) => (/katex\.min\.css/.test(id) ? { code: code.replace(/,url\([^)]+\.(?:woff|ttf)\) format\("(?:woff|truetype)"\)/g, ""), map: null } : undefined),
+  }],
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

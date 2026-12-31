@@ -118,6 +118,7 @@ var methods = map[string][2]any{
 	p.MethodAgentSetModel:         {p.AgentSetModelParams{}, none{}},
 	p.MethodAgentCommands:         {p.AgentCommandsParams{}, p.AgentCommandsResult{}},
 	p.MethodAgentContext:          {p.AgentContextParams{}, p.AgentContextResult{}},
+	p.MethodAgentPicture:          {p.AgentPictureParams{}, p.AgentPictureResult{}},
 	p.MethodTeamList:              {p.TeamListParams{}, p.TeamListResult{}},
 	p.MethodTeamGet:               {p.TeamGetParams{}, p.TeamDelta{}},
 	p.MethodTeamCreate:            {p.TeamCreateParams{}, p.TeamResult{}},

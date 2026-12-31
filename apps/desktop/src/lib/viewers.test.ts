@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { bytesText, firstMode, readJson, readNotebook, readTable, TABLE_ROWS, viewerOf } from "./viewers.ts";
+import { bytesText, firstMode, readJson, readNotebook, readTable, TABLE_ROWS, viewerOf, WrittenNumber } from "./viewers.ts";
 
 test("a file's name says how it can be shown", () => {
   assert.equal(viewerOf("C:\\a.b\\README.MD")?.id, "markdown");
@@ -61,6 +61,13 @@ test("json with comments, and without losing what is in strings", () => {
   assert.deepEqual(readJson('{ // note\n "url": "http://x//y", /* z */ "a": [1, 2,], }'), { url: "http://x//y", a: [1, 2] });
   assert.deepEqual(readJson('{"a": ",]"}'), { a: ",]" });
   assert.throws(() => readJson("{ nope"));
+});
+
+test("json numbers that a number here cannot hold stay as they are written", () => {
+  assert.deepEqual(readJson('{"id": 12345678901234567890, "n": [1.0, 2, -3.5], /* c */ }'), {
+    id: new WrittenNumber("12345678901234567890"), n: [new WrittenNumber("1.0"), 2, -3.5],
+  });
+  assert.deepEqual(readJson("9007199254740993"), new WrittenNumber("9007199254740993"));
 });
 
 test("sizes people can read", () => {

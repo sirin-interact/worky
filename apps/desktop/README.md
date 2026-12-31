@@ -11,9 +11,12 @@ open `Worky.exe`. They are not signed yet, so Windows asks before it runs one
 it has not seen: choose **More info**, then **Run anyway**. `SHA256SUMS` in the
 release says what the files should be. Keep `workyd.exe` next to it. A Korean walkthrough is in
 [WINDOWS.ko.txt](WINDOWS.ko.txt).
-The app connects to the local daemon on 127.0.0.1 port 7433. A packaged
-build starts its own copy if nothing is listening. The daemon continues to
-run after the window closes to keep terminals and agent processes alive.
+The app connects to the daemon that runs for the user, wherever that listens. A
+packaged build starts its own copy if there is none, on 127.0.0.1 port 7433 or,
+when another program or another user has that, on a free one. When it does not
+start, the app says why, and `workyd.log` in `%APPDATA%\worky` has more. The
+daemon continues to run after the window closes to keep terminals and agent
+processes alive.
 It does not install an OS startup service. With no clients and no retained
 sessions, a service started by this package exits after about a minute.
 Standalone servers stay up by default.
@@ -22,13 +25,16 @@ The app looks for a new release when it starts and every four hours. When there
 is one, **Update** at the foot of the sidebar downloads it and **Restart**
 installs it. Nothing is downloaded or restarted without that, and
 **Settings → About** turns the looking off. A workyd without running sessions is
-replaced at once. One with sessions goes on with them, and the new one starts
-once it has ended. Opening a newer installer with the app closed does the same.
+replaced at once. One with sessions goes on with them, and the app asks once
+whether to end them for the new one. Without a yes it waits until the app starts
+and nothing runs any more, or for **Update** in **Settings → Devices**. Opening a
+newer installer with the app closed does the same.
 The portable package only tells you that there is a new release. End workyd
 yourself before you replace it.
 A running server remains in control
-of its sessions. Older servers keep their original feature set. A new client
-never terminates another daemon to claim the port.
+of its sessions. Older servers keep their original feature set. The app only
+replaces a daemon that an app has started, and never a newer one or a standalone
+server.
 
 The app speaks English and Korean. It starts in the system's language, and
 **Settings → General** switches it. The names below are the English ones.
@@ -64,9 +70,11 @@ whatever runs in it.
    pin it to the top, copy its path or branch, show its folder and archive it.
    What is archived is folded under the others with its files as they were, and
    comes back when an agent works there.
-4. Pick files on the right. Drag tabs to order them. Drag a tab or a file onto
-   what is open to split it there. **Split to the right** in the tab bar puts one
-   beside the others. Double-click a divider to reset it.
+4. Pick files on the right. Drag tabs to order them. Drag a tab or a file to an
+   edge of what is open to split it there, beside or below, for up to four groups
+   at a time. In the middle of a group it joins that one. **Split to the right** in
+   the tab bar and the menu of a tab do the same. Double-click a divider to reset it.
+   A window that is too small shows them as one until it is larger.
 5. Files that are more than their text have a preview: Markdown, SVG, HTML,
    CSV and TSV, JSON, Jupyter notebooks, pictures, PDF, video, sound and
    fonts. The icons under the file switch between preview, source and both
@@ -75,7 +83,7 @@ whatever runs in it.
    the parts of the text that were not touched stay as they were. Ctrl+B and
    Ctrl+I make text bold and italic there, and `#`, `-`, `1.` or `>` followed
    by a space at the start of a line begins a heading, a list or a quote.
-   HTML in the text is shown and not written in.
+   HTML in the text is shown and not written in, and formulas are drawn.
 6. **Changes** on the right lists what Git says is different. A click opens
    the review, which goes through the files one by one: stage, discard or
    open. F7 and Shift+F7 move between them. Discarding asks first and cannot
@@ -169,8 +177,9 @@ in its terminal as before, and the second button at the top right goes there and
 back. The first one opens every line, with times.
 
 Enter sends. While the agent works, a message waits until its turn is over and
-can be taken back until then. `/` lists the commands. Pictures and files are
-pasted or dropped, up to 8 MB each. The line under the input shows the mode,
+can be taken back until then. `/` lists the commands, `@` finds a file, and the arrow
+up brings back what was sent before. Pictures and files are pasted, dropped or picked
+with the paperclip, up to 100 MB each. A very long text goes along as a file. The line under the input shows the mode,
 how full the context is and the model, and all three are buttons. The mode and
 the model change for this session only. The context
 opens a panel. For Claude Code it shows what fills the context: the system prompt,
@@ -178,6 +187,14 @@ tools, MCP servers, skills, memory files and the conversation. There it can also
 compacted or cleared.
 The other buttons list the subagents and the commands in the background.
 Subagents also stand under their task on the left, and lead to what each does.
+
+What an agent says is Markdown with formulas (`$…$`, `$$…$$`, `\(…\)`, `\[…\]`) and
+code in its colours. Pictures that it was given or has made are shown, and a file that
+it names opens with a click once it is there. Nothing is loaded from the internet for
+that, nor from a server that a path names.
+
+When an agent does not get ready, because it asks something that only its terminal
+shows, the view says so and leads there.
 
 A question or a request for leave takes the place of the input. Keys are not
 taken for an answer in the first half second, or longer while you were typing,
@@ -212,6 +229,7 @@ or when they are removed.
 | Ctrl+O | Add project. In a conversation, open every line |
 | Ctrl+Enter | In a conversation, have the agent read the message right away |
 | Esc | In a conversation, stop the agent |
+| ↑ / ↓ | In an empty input, go through what was sent |
 | Ctrl+K | Find a task |
 | Ctrl+Shift+J | Next task that needs input |
 | Ctrl+T / Ctrl+W | New tab, close tab |
@@ -274,8 +292,8 @@ Run `pnpm install --frozen-lockfile` in the repository root. Start
 then run `pnpm dev` at the root in a second terminal. The dev build connects
 to an existing daemon. If a packaged daemon is already using the default
 port, run the dev daemon with a separate `-addr 127.0.0.1:PORT` and
-`-config-dir DIR`. Set `WORKY_PORT` and `WORKY_CONFIG_DIR` for the desktop
-process to match.
+`-config-dir DIR`. Set `WORKY_CONFIG_DIR` for the desktop process to match. It
+reads there where the daemon listens.
 
 Run `pnpm typecheck` and `pnpm test` at the root. For the Rust shell run
 `cargo fmt --check` and `cargo clippy --all-targets --all-features -- -D warnings`
@@ -339,7 +357,7 @@ and works in a terminal over it. `python apps/desktop/tests/windows.py` goes
 through the windows with the keyboard alone, in both languages and all themes.
 `python apps/desktop/tests/agent.py` goes through a conversation with the
 daemon's stand-ins for Claude Code and Codex. Names of its parts, such as
-`asks queue`, run only these.
+`asks queue`, run only these, and `WORKY_TEST_LANGUAGE=ko` or `en` only one language.
 
 ## Usage data
 

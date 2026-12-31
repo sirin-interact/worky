@@ -71,6 +71,8 @@ func TestHolds(t *testing.T) {
 		{"[Pasted text #1 +12 lines] and so on", "x\ny\n and so on", true},
 		{"[Image #1] see", "see", true},
 		{"ok 👩", "ok 👩‍💻", true},
+		{"한글.pdf", "\u1112\u1161\u11ab\u1100\u1173\u11af.pdf", true}, // as a Mac names a file
+		{"한글.pdf", "\u1112\u1161\u11ab\u1100\u1161.pdf", false},
 		{"", "hello", false},
 		{"mine hello", "hello", false},
 		{"[Image #1] mine", "hello", false},

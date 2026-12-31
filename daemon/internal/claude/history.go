@@ -108,6 +108,9 @@ func page(ctx context.Context, f io.ReaderAt, end int64, agent string, in agentv
 			if to, ok := lines.skip(*r.Parent); ok {
 				at = to
 			}
+		} else if prompts && agent == "" && r.anew() && lines.leaves() {
+			at = 0 // or to before the first prompt
+			break
 		}
 	}
 	slices.Reverse(steps)
@@ -152,6 +155,37 @@ func (b *back) skip(id string) (at int64, ok bool) {
 		}
 	}
 	return 0, false
+}
+
+// prompts reports whether a record is what the user said.
+func (r *record) prompts() bool {
+	return r.Type == "user" && !r.Side && slices.ContainsFunc(items(r, where{}), func(it item) bool {
+		return it.step != nil && it.step.Kind == protocol.StepPrompt
+	})
+}
+
+// anew reports whether a conversation begins with a record, as it does with the
+// first prompt, and with another one in its place.
+func (r *record) anew() bool { return r.Parent == nil && r.prompts() }
+
+// leaves reports whether there is a prompt before here. One that has a
+// conversation begin anew leaves that behind. A conversation that was made
+// shorter begins anew as well, but goes on with what was before.
+func (b *back) leaves() bool {
+	ahead := &back{r: b.r, from: b.from, buf: slices.Clone(b.buf)}
+	for ahead.read < maxApart {
+		line, _, err := ahead.next()
+		if err != nil || bytes.Contains(line, []byte(`"subtype":"compact_boundary"`)) {
+			return false
+		}
+		if !bytes.Contains(line, []byte(`"type":"user"`)) || bytes.Contains(line, []byte(`"tool_result"`)) {
+			continue
+		}
+		if r := newRecord(line); r != nil && r.prompts() {
+			return true
+		}
+	}
+	return false
 }
 
 // call_ finds the record in which a call began, before a place.

@@ -23,6 +23,9 @@ export const leftWidth = preference("leftWidth", 284);
 export const rightWidth = preference("rightWidth", 324);
 export const terminalHeight = preference("terminalHeight", 236);
 export const splitRatio = preference("splitRatio", 0.6);
+/** How much of its height the upper group has in each column. */
+export const leftRows = preference("leftRows", 0.5);
+export const rightRows = preference("rightRows", 0.5);
 export const outlineOpen = preference("outlineOpen", true);
 export const outlineHeight = preference("outlineHeight", 220);
 export const projectSearch = signal(false);

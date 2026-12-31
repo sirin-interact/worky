@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { modelName, shellName } from "../lib/agents.ts";
 import { josa, t } from "../lib/i18n.ts";
 import { commandOf, installed, lastStart, lineOf, offered, rememberStart, shortName, startOf, takesRequest, type Start } from "../lib/launch.ts";
+import type { Pane } from "../lib/layout.ts";
 import { abilities, COMMON_EFFORTS, fit, inEffect, type Options } from "../lib/options.ts";
 import { report, startLauncher, type Host, type Workspace } from "../lib/store.ts";
 import { classes } from "../lib/util.ts";
@@ -135,7 +136,7 @@ export function useStart(host?: Host, first?: Start): Signal<Start> {
 }
 
 /** Starts what is picked, with something to do if there is any. */
-export async function launch(ws: Workspace, start: Start, request = "", target: "main" | "side" = "main"): Promise<boolean> {
+export async function launch(ws: Workspace, start: Start, request = "", target: Pane = "main"): Promise<boolean> {
   const command = commandOf(ws.host, start);
   if (start.written !== undefined && !command?.length) { report(t("Enter a command.", "명령을 입력하세요.")); return false; }
   if (request && !takesRequest(ws.host, start)) { report(t("This one can't be started with a request.", "요청을 보낼 수 없는 에이전트입니다.")); return false; }
@@ -143,7 +144,7 @@ export async function launch(ws: Workspace, start: Start, request = "", target: 
   return startLauncher(ws, start.agent, target, command, request, start.account);
 }
 
-function Launch({ ws, target }: { ws: Workspace; target: "main" | "side" }) {
+function Launch({ ws, target }: { ws: Workspace; target: Pane }) {
   const start = useStart(ws.host);
   return <StartOptions host={ws.host} projectId={ws.projectId} start={start} pick={() => {
     closePopover(false);
@@ -152,6 +153,6 @@ function Launch({ ws, target }: { ws: Workspace; target: "main" | "side" }) {
 }
 
 /** Opens an agent with other options, from a list under a button. */
-export function openLaunch(ws: Workspace, trigger: HTMLElement, target: "main" | "side" = "main"): void {
+export function openLaunch(ws: Workspace, trigger: HTMLElement, target: Pane = "main"): void {
   openPopover(trigger, t("Open with options", "옵션 바꿔서 열기"), () => <Launch ws={ws} target={target} />);
 }

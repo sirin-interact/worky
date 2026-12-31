@@ -221,11 +221,12 @@ An error can carry a `data` field with details. Only `unsupported_protocol`
 defines one.
 
 The daemon answers `terminal.*` requests and `session.*` requests other than
-`session.close` in the order they were sent. It can answer any other request
-late, after requests sent later. A client that needs one of those to take
-effect before the next waits for its response. The daemon works on 16 of them
-at a time for one client and keeps up to 240 more waiting. Past that it answers
-`busy`.
+`session.create`, `session.restart` and `session.close` in the order they were
+sent. It can answer any other request late, after requests sent later. A client
+that needs one of those to take effect before the next waits for its response.
+The daemon works on 16 of them at a time for one client, on 16 more that are
+about sessions, and keeps up to 240 waiting. Past that it answers `busy`. What a
+client types into a session that it has just asked to restart goes to the new run.
 
 Event, from the daemon:
 
@@ -322,7 +323,7 @@ Anything else takes a new version.
 programs in its sessions, as `session.close` does, and exits. The sessions are
 listed again by the next one, as `exited`. An app that comes with a newer
 daemon uses this to replace the one that runs. Since every program is ended, it
-asks its user first.
+asks its user first when there are any.
 
 ## Sessions
 
@@ -401,8 +402,9 @@ back, and `status` is `exited`, while `state` and `stateAt` are what they were.
 looks at the session. A Claude is left alone while something goes on in the
 background or is scheduled, a client shows its terminal or its conversation, a
 text was typed and not sent, a message waits for it, its account has reached a
-limit, it can be used by remote control, or its user has changed something in it
-that it would not know after a restart.
+limit, it can be reached by remote control or a channel, or its user has changed
+or allowed something in it that it would not know after a restart. One that was
+woken and got nothing to do rests again.
 
 `worktree` is the `path` of the worktree that `cwd` is in, character for
 character as that worktree's entry in its project has it. It is `null` when
@@ -436,9 +438,9 @@ character as that worktree's entry in its project has it. It is `null` when
   using the same local helper. Session snapshots expose the pending
   `question` as `{id, message, waiting}`. Send `session.answer` with
   `{sessionId, decisionId, choice}` for that process. A choice must contain
-  non-whitespace text and fit in 1024 UTF-8 bytes. An identical retry for
-  the latest decision succeeds. Replaced questions and conflicting answers
-  fail. Only the helper reads the reply. Process exit clears the question.
+  non-whitespace text and fit in 8 KiB of UTF-8, or in 1 KiB with an older
+  daemon. An identical retry for the latest decision succeeds. Replaced
+  questions and conflicting answers fail. Only the helper reads the reply. Process exit clears the question.
 - `session.restart` runs an exited session's command again, with the same
   directory and environment, or runs `command` in its place from then on. It
   is an `invalid_request` while the process is running. Clients stay attached:
@@ -708,7 +710,8 @@ has to be installed on its machine.
 `path` is the repository's main worktree, or the repository itself when it is
 bare. `worktrees` lists the worktrees whose directory exists, the main one
 first. `branch` is `null` when no branch is checked out. `worktrees` is empty
-when the repository cannot be read, for example when its drive is not there.
+when the repository is not there, for example because its drive is not. When git
+gives no answer in time, it stays what it was.
 
 A worktree's `title` says what is being worked on there. It is the title set
 with `worktree.rename`. Without one it is what the program of a session there
@@ -743,6 +746,10 @@ foreign for good when a session runs in it, when it is given a title, or with
   does not exist yet is created from `base`, which names a commit. Without
   `base` it is created from the branch of that name on a remote, if exactly
   one remote has it, and otherwise from the commit the main worktree is on.
+  It follows the branch on the remote, also when `base` names that, such as
+  `origin/fix` for `fix`. On Windows and macOS it is `already_exists` when a
+  branch, or a folder in its name, differs from another only in upper and lower
+  case: git would keep both in one file there.
   Without `path` the daemon picks a directory next to the project: its `path`
   with `.worktrees` added, then a directory named after the branch.
 - `worktree.rename` sets the worktree's title. Neither its directory nor its
@@ -750,9 +757,11 @@ foreign for good when a session runs in it, when it is given a title, or with
 - `worktree.keep` says that the user works in a `foreign` worktree. It does
   nothing for another one.
 - `worktree.remove` deletes the worktree's directory and git's record of it.
-  The branch stays. It fails with `in_use` while a session's `worktree` is
-  this one. Without `force` it fails when the worktree holds changes that are
-  not committed. The main worktree cannot be removed.
+  The branch stays, and so does what links in the directory lead to. It fails
+  with `in_use` while a session's `worktree` is this one, or while another
+  worktree is inside. Without `force` it fails when something would be lost:
+  changes that are not committed, commits that are on no branch, or commits in a
+  submodule that were not pushed. The main worktree cannot be removed.
 
 Every connected client receives project events.
 
@@ -1374,7 +1383,9 @@ Codex is understood from version 0.180.0 on. The daemon then starts it in two
 parts: a server, `codex app-server`, and the terminal that shows it. When the
 server does not start, lacks something or gets options that it does not take, Codex
 runs as one program and the session has its terminal only. `readable` goes away when
-Codex ends, since its server has the conversation.
+Codex ends, since its server has the conversation. A server that ends by itself is
+started again, and the turn that it cut off has an `error` step. When it does not come
+back, `readable` goes away as well, and the terminal is what is left.
 
 Claude Code is understood from version 2.1.340 on. It is not when it cannot call the
 daemon by itself: with `allowedHttpHookUrls` or a sandbox in its settings, or with a
@@ -1387,6 +1398,7 @@ proxy that `NO_PROXY` does not keep the daemon's address from.
 | `agent.more` | `{ view, before, limit? }` | `{ steps, before? }` |
 | `agent.close` | `{ view }` | `{}` |
 | `agent.read` | `{ sessionId, ref }` | `{ text, next? }` |
+| `agent.picture` | `{ sessionId, ref }` | `{ path }` |
 | `agent.follow` | `{ view, id }` | output |
 | `agent.unfollow` | `{ view, id }` | `{}` |
 | `agent.answer` | `{ sessionId, askId, choice?, text?, answers? }` | `{}` |
@@ -1455,6 +1467,12 @@ the ones it does not show.
 - A step with `quiet` is there for a client that shows everything, such as a hook
   that had nothing to say.
 - `thinking` often has no text, since agents keep it to themselves. `ms` is there.
+- `images` counts the pictures of a prompt. `pictures` has the ones that can be shown,
+  each with a `ref` and its media `type`, which is PNG, JPEG, GIF or WebP. A tool has
+  `pictures` for what it gave the agent to see, and `[image]` in its `output` in the
+  place of each. `agent.picture` answers with the `path` of a file for `fs.read`. A
+  picture that is only in the conversation is written into the directory of the session
+  for that, and removed with it. The daemon never fetches one from an address.
 
 With `agentId`, the id of a task of the type `agent`, the view is of that
 subagent's own conversation and has steps alone.
@@ -1497,7 +1515,9 @@ Several can be open at a time, and be answered in any order.
 - A `permission` and a `plan` take the `id` of a choice, and a `text` when the
   choice has `reply`. A `question` takes `answers` for all of `questions`, each with
   the ids of the chosen options, or a `text` where `other` is set.
-- An ask without `here` can only be answered in the terminal.
+- An ask without `here` can only be answered in the terminal. One of a subagent can
+  stay open after a yes there until the tool is through, since nothing tells of it
+  before. Messages get through meanwhile.
 - A `trust` comes before the agent's program starts, in a directory that its user has
   not decided about, which is the `text`. It takes the `id` of a choice. The one with a
   `rule` has the agent remember that the directory is trusted. The other one with `allow`
@@ -1534,20 +1554,31 @@ to a session keep their order. `text` is at most 64 KiB.
   terminal: `agent.takeBack` answers `conflict`. It stays in the queue until it is in
   the conversation. If the turn ends before that, `now` goes on with the turn that
   begins with it, also while the agent has said nothing yet.
+- What the agent never takes, such as a command that only Codex's terminal has, is
+  refused at once, also while the agent works. When Codex says no to a message whose
+  time has come, that is tried a few times more. Then it leaves the queue, so that the
+  others go on, and an `error` step in the conversation has its words.
 - It is `busy` while the agent waits for an answer, or the terminal shows something
   else that takes keys, such as a menu. A subagent that waits for one does not hold a
   message up. It is a `conflict` while text is in the terminal that was not sent,
   since it would become part of the message. `clear` throws that text away.
   `status.draft` tells of it from the keys that were typed, so it can be mistaken.
+- When the agent's program ends, what waits stays in the queue and can be taken back.
+  It goes on when the session is started again with `resume`, and is dropped when it
+  is started without. That is so for Claude Code. The conversation of Codex can only
+  be read while Codex runs, and what waits is lost with it.
 - `files` are paths on the daemon's machine. A picture is shown to the agent. To
   send one from elsewhere, write it with `fs.save` into the directory `files` from
-  `agent.open` first.
+  `agent.open` first. That is there before `status.can` has `send_files`, for a view
+  that opens early. What is in there stays for as long as the session.
 - A message can start with a command, such as `/compact`. `agent.commands` lists
-  them. After one with `terminal`, a client shows the terminal.
+  them. After one with `terminal`, a client shows the terminal. While Claude Code
+  carries out `/compact` there is a turn that is `compacting`.
 
 `agent.interrupt` ends the turn in `status.now`. The messages that wait follow then.
 It is a `conflict` when that turn is over, and `busy` while the terminal waits for an
-answer. Nothing ends one subagent or one command alone: the user tells the agent to,
+answer. When a hook of the user's still kept the prompt from the agent, it goes back
+into the terminal's input, and `status.draft` tells of it. Nothing ends one subagent or one command alone: the user tells the agent to,
 by the `name` or the title of the task. A message waits for a turn and not for tasks.
 
 `agent.setMode` takes one of `status.modes`, and `agent.setModel` a name that the
@@ -1566,7 +1597,8 @@ does not fill), its `tokens`, and `items` where it is known what it consists of.
 Claude Code the daemon runs `claude -p /context` for it, on a copy of the conversation
 that is not saved and without hooks. That takes a second or more and starts the MCP
 servers once more, so a client asks when its user wants to see it. It is
-`unavailable` while there is no conversation yet, or when Claude does not say.
+`unavailable` while there is no conversation yet, when Claude does not say, or when it
+listens to a channel, whose messages the other one would take.
 
 ## Optional desktop methods
 
@@ -1577,7 +1609,7 @@ authenticated connection and paths on that host.
 
 | Method | Input | Result |
 | --- | --- | --- |
-| `host.info` | Empty object | `programs` maps detected CLI names to paths. `shell` is the default shell. Optional `claudeStatusLine` gives the local command for session-only Claude usage. `sleepAfter` is what `session.sleepAfter` sets. Optional `models` lists by CLI name what it can use, each with an optional default `effort`. Optional `defaults` gives by CLI name the `model` and `effort` that the user's own settings name, and `efforts` by model where the CLI keeps one for each. Discovery does not run the programs. |
+| `host.info` | Empty object | `programs` maps detected CLI names to paths. `shell` is the default shell. Optional `claudeStatusLine` gives the local command for session-only Claude usage. `sleepAfter` is what `session.sleepAfter` sets. Optional `taskAgents` is `hello.taskAgents` as it is now, with agents that were installed since. It is absent when there are none, and from a daemon that only tells it in `hello`. Optional `models` lists by CLI name what it can use, each with an optional default `effort`. Optional `defaults` gives by CLI name the `model` and `effort` that the user's own settings name, and `efforts` by model where the CLI keeps one for each. Discovery does not run the programs. |
 | `project.inspect` | `path` | `root`, `worktree`, nullable `branch` and worktree `count`. Does not register the project. |
 | `project.init` | `path`, `branch`, `existing` | Registered project. An existing folder requires an explicit opt-in. |
 | `project.clone` | `source`, `path` | Registered project in a new folder. HTTPS, SSH or an absolute local path. Git on the host handles credentials. |

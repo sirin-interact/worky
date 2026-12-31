@@ -17,6 +17,7 @@ import { prefs, showsUsage } from "../lib/preferences.ts";
 import { geminiQuota } from "../lib/usage.ts";
 import { recordGemini } from "../lib/usageFeed.ts";
 import { clientOf, markSeen, theme, type Host } from "../lib/store.ts";
+import { openLink } from "../lib/ui.ts";
 import { debounce } from "../lib/util.ts";
 
 const EMPTY = new Uint8Array(0);
@@ -60,9 +61,11 @@ const contrast = () => (theme.value === "paper" ? 4.5 : 1);
 interface Props {
   host: Host;
   session: Session;
+  /** Whether it gets the focus once it is drawn, where there can be another one for it. */
+  takes?: () => boolean;
 }
 
-export function TerminalView({ host, session }: Props) {
+export function TerminalView({ host, session, takes }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   const mount = useRef<HTMLDivElement>(null);
   // The newest props, for callbacks that outlive a render.
@@ -84,6 +87,12 @@ export function TerminalView({ host, session }: Props) {
       cursorStyle: prefs.peek().cursorStyle as "bar" | "underline" | "block",
       theme: palette(),
       minimumContrastRatio: contrast(),
+      // A link that a program wrote can say something else than where it leads.
+      linkHandler: {
+        activate: (_event, address) => openLink(address),
+        hover: (_event, address) => { if (mount.current) mount.current.title = address; },
+        leave: () => mount.current?.removeAttribute("title"),
+      },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -196,6 +205,8 @@ export function TerminalView({ host, session }: Props) {
 
     let attachedTo = "";
     let turn = 0; // what an attachment before this one still brings is not for us
+    /** Whether the channel is one of this connection. The number of an earlier one can be anybody's. */
+    const linked = () => channel >= 0 && attachedTo === client.hello?.clientId;
     const attach = () => {
       const connection = client.hello?.clientId ?? "";
       if (disposed || document.hidden || client.state !== "open" || attachedTo === connection) return;
@@ -250,7 +261,7 @@ export function TerminalView({ host, session }: Props) {
     const takeSize = (starting = false) => {
       // A program that asked for it is told that the focus is gone, also when
       // that is because this view goes away.
-      if (!mount.current || channel < 0 || (!starting && latest.current.session.status !== "running")) return;
+      if (!mount.current || !linked() || (!starting && latest.current.session.status !== "running")) return;
       // What fits is measured without the scaling a borrowed size needs.
       mount.current.style.transform = "";
       mount.current.style.width = "";
@@ -292,7 +303,7 @@ export function TerminalView({ host, session }: Props) {
     ];
 
     const send = (bytes: Uint8Array) => {
-      if (channel < 0) return;
+      if (!linked()) return;
       if (answering) {
         client.reply(channel, inflight[0] ?? Math.max(processed, 0), bytes);
         return;
@@ -347,7 +358,8 @@ export function TerminalView({ host, session }: Props) {
       if (size) onResize();
     });
 
-    control.current = { attach };
+    // After what is still to be parsed, which would come a second time otherwise.
+    control.current = { attach: () => term.write(EMPTY, attach) };
     const view = {
       // Before a program runs, so that this terminal answers whatever the
       // program asks first.
@@ -356,7 +368,7 @@ export function TerminalView({ host, session }: Props) {
     };
     terminals.set(session.id, view);
     attach();
-    term.focus();
+    if (!takes || takes()) term.focus();
     markSeen(session.id);
 
     return () => {
@@ -376,10 +388,11 @@ export function TerminalView({ host, session }: Props) {
     };
   }, [host.config.id, session.id]);
 
-  // A new connection has no channels: attach again and carry on.
+  // A new connection has no channels: attach again and carry on, once it is known
+  // which sessions there still are and whose size they have.
   useEffect(() => {
-    if (host.state === "open") control.current?.attach();
-  }, [host.clientId]);
+    if (host.ready) control.current?.attach();
+  }, [host.clientId, host.ready]);
 
   // The user is looking at this session, so what it does is seen at once.
   useEffect(() => {

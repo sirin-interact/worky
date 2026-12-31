@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Run, RunTask } from "@worky/protocol";
 import type { DaemonClient } from "./daemon.ts";
 import { canRequest } from "./requests.ts";
-import { needsAnswer, RunFeed } from "./runs.ts";
+import { cancelRun, needsAnswer, RunFeed } from "./runs.ts";
 
 test("direct tasks require support for exactly the chosen launcher", () => {
   const old = { taskAgents: ["codex"] };
@@ -83,4 +83,34 @@ test("the feed skips released history and does not show a superseded question", 
   next({ id: "r", seq: 3, released: true } as Run);
   await Promise.resolve();
   assert.deepEqual(seen, [2, -1]);
+});
+
+test("a run is stopped whatever has come of it since the menu was opened", async () => {
+  const conflict = () => Object.assign(new Error("run has changed; reload before continuing"), { code: "conflict" });
+  /** A daemon whose run goes on with each look at it, until it stands still or ends. */
+  const daemon = (seq: number, moves: number, status = "running") => {
+    const sent: number[] = [];
+    const client = { async request(method: string, params: { expectedSeq?: number }) {
+      if (method === "run.get") { if (moves-- > 0) seq++; return { id: "r", seq, status } as Run; }
+      sent.push(params.expectedSeq!);
+      if (params.expectedSeq !== seq || moves > 0) throw conflict();
+      return { runId: "r", seq: seq + 1 };
+    } } as Pick<DaemonClient, "request">;
+    return { client, sent };
+  };
+  const still = daemon(4, 0);
+  assert.deepEqual(await cancelRun(still.client, "s", { id: "r", seq: 4 }), { runId: "r", seq: 5 });
+  assert.deepEqual(still.sent, [4]);
+
+  const going = daemon(6, 2);
+  assert.deepEqual(await cancelRun(going.client, "s", { id: "r", seq: 4 }), { runId: "r", seq: 9 });
+  assert.deepEqual(going.sent, [4, 7, 8]);
+
+  // There is nothing left to stop.
+  const over = daemon(9, 0, "succeeded");
+  assert.deepEqual(await cancelRun(over.client, "s", { id: "r", seq: 4 }), { runId: "r", seq: 9 });
+
+  await assert.rejects(cancelRun(daemon(1, 100).client, "s", { id: "r", seq: 1 }), { code: "conflict" });
+  const refused = { request: () => Promise.reject(Object.assign(new Error(), { code: "not_found" })) } as Pick<DaemonClient, "request">;
+  await assert.rejects(cancelRun(refused, "s", { id: "r", seq: 1 }), { code: "not_found" });
 });

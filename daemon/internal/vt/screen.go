@@ -2,6 +2,7 @@ package vt
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -196,8 +197,9 @@ func (s *Screen) scroll(from, n int) {
 }
 
 func (s *Screen) put(r rune) {
-	size := width(r)
+	size := Width(r)
 	if size == 0 {
+		s.join(r)
 		return
 	}
 	if s.wrap || s.X+size > s.Cols {
@@ -217,6 +219,23 @@ func (s *Screen) put(r rune) {
 		s.X, s.wrap = s.Cols-1, true
 	} else {
 		s.X += size
+	}
+}
+
+// join puts a part of a Korean syllable to the character before it.
+func (s *Screen) join(r rune) {
+	x := s.X
+	if !s.wrap {
+		x--
+	}
+	row := s.Row(s.Y)
+	if x > 0 && row[x].Rune == 0 && wide(row[x-1].Rune) {
+		x--
+	}
+	if x >= 0 {
+		if whole, ok := Join(row[x].Rune, r); ok {
+			row[x].Rune = whole
+		}
 	}
 }
 
@@ -362,14 +381,31 @@ func (s *Screen) mode(mode int, on bool) {
 	}
 }
 
-// width returns how many places a character takes, about as a terminal has it.
-func width(r rune) int {
+// Join returns the Korean syllable that a character is with the vowel or the end
+// that comes after it. There are two ways to write one, which look the same.
+func Join(before, r rune) (whole rune, ok bool) {
+	const first, vowel, end, syllable = 0x1100, 0x1161, 0x11a7, 0xac00
+	switch {
+	case before >= first && before < first+19 && r >= vowel && r < vowel+21:
+		return syllable + ((before-first)*21+r-vowel)*28, true
+	case before >= syllable && before <= 0xd7a3 && (before-syllable)%28 == 0 && r > end && r < end+28:
+		return before + r - end, true
+	}
+	return 0, false
+}
+
+// Width returns how many places a character takes, about as a terminal has it.
+// One that takes none belongs to the one before it, and is not on a Screen.
+func Width(r rune) int {
 	switch {
 	case r < 0x300:
 		return 1
-	case r <= 0x36f, r >= 0x200b && r <= 0x200f, r >= 0x2060 && r <= 0x2064, r >= 0xfe00 && r <= 0xfe0f, r == 0xfeff,
-		r >= 0x20d0 && r <= 0x20ff, r >= 0xe0000 && r <= 0xe0fff:
+	case r >= 0x1160 && r <= 0x11ff, r >= 0x200b && r <= 0x200f, r >= 0x2060 && r <= 0x2064, r == 0xfeff, r >= 0xe0000 && r <= 0xe0fff:
+		// The first are the vowels and ends of Korean syllables that are written
+		// in parts, as a Mac does in the names of files.
 		return 0
+	case unicode.In(r, unicode.Mn, unicode.Me):
+		return 0 // accents, and the vowels of some scripts
 	case wide(r):
 		return 2
 	}

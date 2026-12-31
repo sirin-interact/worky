@@ -34,15 +34,21 @@ type Source struct {
 
 	mu      sync.Mutex
 	closed  bool
-	over    bool               // the program has ended
-	main    *thread            // the conversation of the terminal
-	threads map[string]*thread // it and those of its subagents, by Codex's ID
-	others  map[string]bool    // conversations that are none of the terminal's
-	asks    map[string]*asked  // by the ID of the ask
-	cmds    map[string]*task   // commands in the background, by the ID of the task
-	sent    []protocol.AgentMessage
+	over    bool                // the program has ended, or its server for good
+	main    *thread             // the conversation of the terminal
+	threads map[string]*thread  // it and those of its subagents, by Codex's ID
+	others  map[string]bool     // conversations that are none of the terminal's
+	asks    map[string]*asked   // by the ID of the ask
+	cmds    map[string]*task    // commands in the background, by the ID of the task
+	sent    []agentview.Message // that Codex has and has not read
+	cut     string              // the turn that went on when the connection was lost
 	is      settings
 	models  []model
+
+	// says is what Codex said last that it does in this turn. retries is set
+	// while it says instead that it tries to reach the model again.
+	says    string
+	retries bool
 }
 
 // thread is a conversation.
@@ -54,7 +60,10 @@ type thread struct {
 	// that is asked for. again has it asked at once.
 	follows, trying bool
 	again           chan struct{}
-	open            bool // the server has it open, so that messages can be sent
+	// open is set once messages can be sent: the server has it open, and it is
+	// known whether a turn goes on. awaited is set as long as the terminal has
+	// it still to open. See join.
+	open, awaited bool
 
 	turn  string // that goes on, or ""
 	began string // when a subagent did
@@ -67,11 +76,10 @@ type thread struct {
 	size  int64 // of the conversation
 
 	// last is the item that was settled last. extras are steps that Codex does
-	// not list among the items, or not in their place, by the item before them.
-	// hidden are the items that are among the extras.
+	// not list among the items, or not in their place, the oldest first. hidden
+	// are the items that are among the extras.
 	last      string
-	extras    map[string][]protocol.AgentStep
-	extrasN   int
+	extras    []extra
 	hidden    map[string]bool
 	compacted map[string][2]int64 // the size before and after, by the item
 
@@ -79,6 +87,14 @@ type thread struct {
 	watched   bool
 	pos       map[string]float64
 	low, high float64
+}
+
+// extra is a step of our own, the nth behind an item. That number stays, also
+// when the ones before it are dropped.
+type extra struct {
+	after string
+	n     int
+	step  protocol.AgentStep
 }
 
 // work is an item that has begun and not ended.
@@ -102,7 +118,8 @@ type usage struct {
 }
 
 const (
-	// The most of these steps that are kept of a conversation.
+	// The most of these steps that are kept of a conversation. With more, the
+	// oldest goes.
 	maxExtras = 300
 	// firstPos is the place of the last item when the first view opens. Older
 	// ones are below it.
@@ -133,25 +150,37 @@ func (s *Servers) New(sess *session.Session, a *agentview.Agent) agentview.Sourc
 		c.askTrust()
 	}
 	srv.attach(c)
-	if id := srv.asks.conversation; id != "" {
-		c.mu.Lock()
-		c.turnTo(id)
-		c.mu.Unlock()
-		// The terminal opens it, with the options that it was given. Its sign of
-		// that can fail to come.
+	switch id := srv.asks.conversation; {
+	case id == "":
+	case srv.gate == nil:
+		c.await(id)
+	default:
+		// Not before the question about the folder has its answer: it is all there
+		// is until then, and with a no the terminal never opens the conversation.
 		c.wg.Go(func() {
 			select {
-			case <-time.After(openLimit):
-				c.mu.Lock()
-				defer c.mu.Unlock()
-				if t := c.known(id); t != nil {
-					c.follow(t)
+			case <-srv.gate.Done():
+				if choice := srv.gate.Choice(); choice == trustIt || choice == startOnly {
+					c.await(id)
 				}
 			case <-c.ctx.Done():
 			}
 		})
 	}
 	return c
+}
+
+// await has the session be in the conversation that its terminal was started
+// with, and is about to open.
+func (c *Source) await(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.over || c.main != nil {
+		return
+	}
+	c.turnTo(id)
+	c.main.awaited = true
+	c.join(c.main)
 }
 
 // Close ends the source.
@@ -193,7 +222,7 @@ func (c *Source) known(id string) *thread { return c.threads[id] }
 
 func newThread(id, agent string) *thread {
 	return &thread{
-		id: id, agent: agent, works: make(map[string]*work), extras: make(map[string][]protocol.AgentStep), hidden: make(map[string]bool),
+		id: id, agent: agent, works: make(map[string]*work), hidden: make(map[string]bool),
 		compacted: make(map[string][2]int64), again: make(chan struct{}, 1),
 	}
 }
@@ -233,7 +262,15 @@ func (c *Source) hear(m message) {
 		_ = json.Unmarshal(m.Params, &is)
 		c.started(is.Thread)
 		return
-	case "thread/status/changed", "thread/goal/cleared":
+	case "thread/status/changed":
+		// Codex puts a conversation away some time after everybody has left it.
+		// That is no sign of the terminal.
+		var is status
+		if _ = json.Unmarshal(p.Status, &is); is.Type != "notLoaded" {
+			c.perhaps(p.Thread)
+		}
+		return
+	case "thread/goal/cleared":
 		c.perhaps(p.Thread)
 		return
 	case "serverRequest/resolved":
@@ -254,8 +291,9 @@ func (c *Source) hear(m message) {
 		_ = json.Unmarshal(m.Params, &is)
 		c.end(t, is.Turn)
 	case "item/started":
+		// It does not say that its turn goes on: that a subagent is done is told
+		// as an item of the turn that started it, which can be over for long.
 		if it, ok := readItem(p.Item); ok {
-			c.begin(t, p.Turn)
 			c.start(t, p.Turn, it)
 		}
 	case "item/completed":
@@ -298,6 +336,7 @@ func (c *Source) hear(m message) {
 		_ = json.Unmarshal(m.Params, &is)
 		if p.WillRetry {
 			if t == c.main {
+				c.retries = true
 				c.a.Doing(protocol.DoingThink, agentview.Line(is.Error.Message))
 			}
 			return
@@ -308,7 +347,7 @@ func (c *Source) hear(m message) {
 	case "hook/completed":
 		c.hook(t, m.Params)
 	case "thread/reverted":
-		t.last, t.extras, t.hidden, t.extrasN = "", make(map[string][]protocol.AgentStep), make(map[string]bool), 0
+		t.last, t.extras, t.hidden = "", nil, make(map[string]bool)
 		c.a.StartOver(t.agent)
 	}
 }
@@ -317,6 +356,7 @@ type threadInfo struct {
 	ID        string          `json:"id"`
 	Ephemeral bool            `json:"ephemeral"`
 	Parent    string          `json:"parentThreadId"`
+	Attached  string          `json:"attachedToThreadId"` // to the one it was begun beside
 	For       string          `json:"threadSource"`
 	Model     string          `json:"model"`
 	Effort    string          `json:"reasoningEffort"`
@@ -348,9 +388,10 @@ func (e turnError) limited() bool {
 }
 
 // own reports whether a conversation is one that a user has in a terminal.
-// Codex makes others, such as for the title of one.
+// Codex makes others, such as for the title of one. A chat on the side belongs
+// to another as well: that one goes on meanwhile, and is what stays.
 func (t threadInfo) own() bool {
-	return t.ID != "" && !t.Ephemeral && t.Parent == "" && t.For != "thread_title"
+	return t.ID != "" && !t.Ephemeral && t.Parent == "" && t.Attached == "" && t.For != "thread_title"
 }
 
 // started notes a conversation that is new.
@@ -425,17 +466,12 @@ func (c *Source) turnTo(id string) {
 	for _, task := range c.cmds {
 		c.closeTask(task, protocol.AgentStopped, nil)
 	}
-	for _, t := range c.threads {
-		if t.agent != "" && t.turn != "" {
-			t.turn = ""
-			c.tellAgent(t, protocol.AgentStopped)
-		}
-	}
+	c.stopAgents()
 	if old != nil {
 		c.a.End(false)
 	}
 	delete(c.others, id)
-	c.main, c.sent = newThread(id, ""), nil
+	c.main, c.sent, c.cut = newThread(id, ""), nil, ""
 	c.threads = map[string]*thread{id: c.main}
 	c.a.Fixed(nil)
 	c.a.Converse(id)
@@ -458,9 +494,42 @@ const (
 	followSoon  = 50 * time.Millisecond
 	followLate  = time.Second
 	followLimit = time.Minute
-	// How long the terminal gets to open a conversation.
-	openLimit = 5 * time.Second
+	// How often it is looked at the most whether the terminal has opened one.
+	joinLate = 5 * time.Second
 )
+
+// join follows a conversation once the terminal has opened it, which can take
+// as long as its user needs to answer what it asks first. Codex opens one with
+// the options that it is given then, and later takes no others. So if it was
+// opened from here, what the user has set for the terminal would not hold. The
+// terminal's sign can fail to come, so it is looked for as well.
+func (c *Source) join(t *thread) {
+	c.run(func(ctx context.Context, s *conn) {
+		for wait := followSoon; ; wait = min(2*wait, joinLate) {
+			var is struct {
+				Data []string `json:"data"`
+			}
+			if err := s.ask(ctx, "thread/loaded/list", object{}, &is); err != nil && !refused(err) {
+				return // with the next connection it goes on
+			}
+			c.mu.Lock()
+			waits := c.known(t.id) == t && t.awaited && !c.closed && !c.over
+			if waits && slices.Contains(is.Data, t.id) {
+				c.follow(t)
+				waits = false
+			}
+			c.mu.Unlock()
+			if !waits {
+				return
+			}
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return
+			}
+		}
+	})
+}
 
 // follow has the server tell what happens in a conversation. It begins with
 // what goes on, and with the questions that wait.
@@ -488,7 +557,7 @@ func (c *Source) follow(t *thread) {
 				if c.known(t.id) != t {
 					return
 				}
-				t.follows, t.open = true, true
+				t.follows, t.awaited = true, false
 				if t == c.main {
 					c.setSettings(is.settings)
 				}
@@ -526,7 +595,7 @@ func (c *Source) present(ctx context.Context, s *conn, t *thread) {
 	var items struct {
 		Data []entry `json:"data"`
 	}
-	_ = s.call(ctx, "thread/items/list", object{"threadId": t.id, "limit": pageItems, "sortDirection": "desc"}, func(result json.RawMessage) {
+	err := s.call(ctx, "thread/items/list", object{"threadId": t.id, "limit": pageItems, "sortDirection": "desc"}, func(result json.RawMessage) {
 		_ = json.Unmarshal(result, &items)
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -540,19 +609,23 @@ func (c *Source) present(ctx context.Context, s *conn, t *thread) {
 			if i == 0 && ok && t.last == "" {
 				// So that what is told from now on comes behind it.
 				t.last = it.ID
-				t.extras[it.ID] = append(t.extras[""], t.extras[it.ID]...)
-				delete(t.extras, "")
+				for i := range t.extras {
+					t.extras[i].after = it.ID // there was no item before
+				}
 			}
 			if it.Type == "userMessage" && t == c.main {
 				c.unsent(&it)
 			}
 		}
 	})
+	if err != nil && !refused(err) {
+		return // the connection is gone, and with it what there was to read
+	}
 	c.a.StartOver(t.agent) // all that was said before is there to read now
 	var is struct {
 		Data []turnInfo `json:"data"`
 	}
-	_ = s.call(ctx, "thread/turns/list", object{"threadId": t.id, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded"}, func(result json.RawMessage) {
+	err = s.call(ctx, "thread/turns/list", object{"threadId": t.id, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded"}, func(result json.RawMessage) {
 		_ = json.Unmarshal(result, &is)
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -568,7 +641,29 @@ func (c *Source) present(ctx context.Context, s *conn, t *thread) {
 			}
 			c.end(t, last)
 		}
+		// What runs was told already, before it was known whose turn goes on.
+		for _, w := range t.left() {
+			if w.turn == t.turn {
+				c.does(t, w)
+			} else if w.item.Type == "commandExecution" {
+				c.background(t, w)
+			}
+		}
 	})
+	if err != nil && !refused(err) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.known(t.id) != t || !t.follows {
+		return
+	}
+	// Not before, or a message that waits for the end of a turn would come into
+	// one that goes on.
+	t.open = true
+	if t == c.main {
+		c.show()
+	}
 }
 
 // lost is for when the connection is.
@@ -586,31 +681,70 @@ func (c *Source) lost() {
 	for _, task := range c.cmds {
 		c.closeTask(task, protocol.AgentStopped, nil)
 	}
+	c.stopAgents()
+	if c.main != nil {
+		c.cut = c.main.turn
+	}
 	for _, t := range c.threads {
 		ids := slices.Collect(maps.Keys(t.works))
 		t.drop()
 		c.a.Gone(t.agent, ids...)
-		t.follows, t.open = false, false
-		if t.turn != "" {
-			t.turn = ""
-			if t.agent != "" {
-				c.tellAgent(t, protocol.AgentStopped)
-			}
-		}
+		t.follows, t.open, t.turn = false, false, ""
 	}
 	c.a.End(false)
 	c.a.Set(func(s *agentview.State) { s.Can = nil })
 }
 
-// back is for when there is another one.
-func (c *Source) back() {
+// broken says what the end of the server has cost: the turn that went on, and
+// the messages that it had not read. Without a word the turn would look as if
+// it was done.
+func (c *Source) broken() {
+	if c.main == nil {
+		return
+	}
+	if c.cut != "" {
+		c.failed(c.main, turnError{Message: "Codex's server has ended, and this turn with it."})
+	}
+	for _, m := range c.sent {
+		c.unread(c.main, m, errGone)
+	}
+	c.cut = ""
+	c.unsent(nil)
+}
+
+// gone is for when the server has ended and does not come back. The terminal is
+// all that is left then, and clients show it once there is no conversation.
+func (c *Source) gone() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.over {
+		return
+	}
+	c.broken()
+	for ask := range c.asks {
+		c.settle(ask)
+	}
+	c.over = true
+	c.a.Converse("")
+}
+
+// back is for when there is another one. anew says that the server is another
+// one as well.
+func (c *Source) back(anew bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.over || c.main == nil {
 		return
 	}
+	if anew {
+		c.broken()
+	}
 	c.show()
-	c.follow(c.main)
+	if c.main.awaited {
+		c.join(c.main)
+	} else {
+		c.follow(c.main)
+	}
 	// Its subagents may go on as well.
 	for _, t := range c.threads {
 		if t.agent == "" {
@@ -672,7 +806,20 @@ func (c *Source) begin(t *thread, id string) {
 			c.settle(id)
 		}
 	}
+	c.says, c.retries = "", false
 	c.a.Begin(id)
+}
+
+// left returns the items that go on in a turn, in their order.
+func (t *thread) left() []*work {
+	var out []*work
+	for _, w := range t.works {
+		if w.task == nil {
+			out = append(out, w)
+		}
+	}
+	slices.SortFunc(out, func(a, b *work) int { return a.n - b.n })
+	return out
 }
 
 // end notes that a turn is over.
@@ -680,14 +827,7 @@ func (c *Source) end(t *thread, is turnInfo) {
 	if is.ID != t.turn && t.turn != "" {
 		return
 	}
-	var left []*work
-	for _, w := range t.works {
-		if w.task == nil {
-			left = append(left, w)
-		}
-	}
-	slices.SortFunc(left, func(a, b *work) int { return a.n - b.n })
-	for _, w := range left {
+	for _, w := range t.left() {
 		if w.item.Type == "commandExecution" {
 			c.background(t, w) // it goes on, also after an interrupt
 			continue
@@ -715,8 +855,23 @@ func (c *Source) end(t *thread, is turnInfo) {
 			c.settle(id)
 		}
 	}
-	c.a.End(limited)
+	// Codex forgets what an interrupted turn has not read. What was said into the
+	// turn goes on in the next one, as from the terminal. What began the turn is
+	// what its user did not want.
+	var next []agentview.Message
+	for _, m := range c.sent {
+		if m.Now && is.Status == "interrupted" {
+			next = append(next, m)
+		} else if is.Status == "interrupted" {
+			c.unread(t, m, errStopped)
+		}
+	}
 	c.unsent(nil)
+	if len(next) > 0 {
+		c.sendOn(t, next)
+		return
+	}
+	c.a.End(limited)
 	if t.plan != "" && is.Status == "completed" && c.is.plans() {
 		c.askPlan(t)
 	}
@@ -765,12 +920,24 @@ func (c *Source) start(t *thread, turn string, it item) {
 	}
 	w.add(it.text(partText, c.in))
 	c.look(t, w)
-	if t.agent != "" {
+	if t == c.main && it.Type == "userMessage" {
+		c.unsent(&it)
+	}
+	c.does(t, w)
+}
+
+// does says what the agent does with an item.
+func (c *Source) does(t *thread, w *work) {
+	if t != c.main {
 		return
 	}
-	switch it.Type {
+	if c.retries {
+		// The model answers again. In the terminal it says this as well then.
+		c.retries = false
+		c.a.Doing(protocol.DoingThink, cmp.Or(c.says, "Working"))
+	}
+	switch w.item.Type {
 	case "userMessage":
-		c.unsent(&it)
 	case "agentMessage", "plan":
 		c.a.Doing(protocol.DoingWrite, "")
 	case "reasoning":
@@ -798,7 +965,7 @@ func (w *work) add(text string) {
 
 // look tells how an item that goes on looks now.
 func (c *Source) look(t *thread, w *work) {
-	step, ok := w.item.step(c.in, c.cutter(t, w.turn, w.item.ID))
+	step, ok := c.stepOf(t, w.turn, &w.item)
 	if !ok {
 		return
 	}
@@ -825,7 +992,7 @@ func (c *Source) finish(t *thread, turn string, it item) {
 	if w != nil && w.out != nil {
 		w.out.end()
 	}
-	step, ok := it.step(c.in, c.cutter(t, turn, it.ID))
+	step, ok := c.stepOf(t, turn, &it)
 	switch it.Type {
 	case "contextCompaction":
 		sizes := t.compacted[it.ID]
@@ -835,6 +1002,7 @@ func (c *Source) finish(t *thread, turn string, it item) {
 	case "reasoning":
 		if t == c.main {
 			if says := title(it.text(partText, c.in)); says != "" {
+				c.says, c.retries = says, false
 				c.a.Doing(protocol.DoingThink, says)
 			}
 		}
@@ -883,31 +1051,33 @@ func title(text string) string {
 
 // extra settles a step that Codex does not list.
 func (c *Source) extra(t *thread, s protocol.AgentStep) {
-	if t.extrasN >= maxExtras {
-		return
+	if len(t.extras) >= maxExtras {
+		// Never the news, which can say why a turn has failed. If Codex lists the
+		// old one as well, it is shown from there again.
+		delete(t.hidden, t.extras[0].step.ID)
+		t.extras = slices.Delete(t.extras, 0, 1)
 	}
-	t.extrasN++
-	t.extras[t.last] = append(t.extras[t.last], s)
+	e := extra{after: t.last, n: 1, step: s}
+	if n := len(t.extras); n > 0 && t.extras[n-1].after == e.after {
+		e.n = t.extras[n-1].n + 1
+	}
+	t.extras = append(t.extras, e)
 	if t.watched {
-		s.Pos = t.extraPos(t.last, len(t.extras[t.last]))
+		s.Pos = t.extraPos(e)
 		c.a.Settle(t.agent, "", s)
 	}
 }
 
 // change puts another step in the place of an extra one.
 func (c *Source) change(t *thread, s protocol.AgentStep) {
-	for after, list := range t.extras {
-		for i := range list {
-			if list[i].ID != s.ID {
-				continue
-			}
-			list[i] = s
-			if t.watched {
-				s.Pos = t.extraPos(after, i+1)
-				c.a.Settle(t.agent, "", s)
-			}
-			return
-		}
+	i := slices.IndexFunc(t.extras, func(e extra) bool { return e.step.ID == s.ID })
+	if i < 0 {
+		return
+	}
+	t.extras[i].step = s
+	if t.watched {
+		s.Pos = t.extraPos(t.extras[i])
+		c.a.Settle(t.agent, "", s)
 	}
 }
 
@@ -1001,7 +1171,8 @@ func (c *Source) spent(t *thread, params json.RawMessage) {
 		w.spent = true
 	}
 	if t.agent != "" {
-		if t.turn != "" {
+		// The start of its turn can have come before anything named the agent.
+		if t.turn != "" || slices.ContainsFunc(c.a.Tasks(), func(o protocol.AgentTask) bool { return o.ID == t.agent && !settledState(o.State) }) {
 			c.tellAgent(t, protocol.AgentRunning)
 		}
 		return
@@ -1034,11 +1205,16 @@ type task struct {
 // agents notes the subagents that an item is about.
 func (c *Source) agents(t *thread, it item) {
 	name, ids, prompt := taskName(it.AgentPath), []string{it.AgentThread}, ""
-	if it.Type == "collabAgentToolCall" {
+	switch {
+	case it.Type == "collabAgentToolCall":
 		if it.Tool != "spawnAgent" {
 			return
 		}
 		name, ids, prompt = "agent", it.Receivers, it.Prompt
+	case it.Kind != "started" && it.Kind != "interacted":
+		// One that is done or was stopped may not be known here, when it began
+		// before this conversation was followed. It has no turn that would end.
+		return
 	}
 	for _, id := range ids {
 		if id == "" || c.known(id) != nil {
@@ -1077,6 +1253,16 @@ func (c *Source) tellAgent(t *thread, state protocol.AgentState) {
 	}
 	now.State, now.EndedAt, now.Tools, now.Tokens = state, "", t.tools, t.total.Input+t.total.Output
 	c.a.Task(kindOf(t.name), now)
+}
+
+// stopAgents has all subagents be over that run, also one whose turn was never
+// told.
+func (c *Source) stopAgents() {
+	for _, k := range c.a.Tasks() {
+		if t := c.shownThread(k.ID); k.Type == protocol.TaskAgent && t != nil && !settledState(k.State) {
+			c.tellAgent(t, protocol.AgentStopped)
+		}
+	}
 }
 
 // moved has the commands go on in the background that the model does not wait
@@ -1155,9 +1341,17 @@ func (c *Source) unsent(it *item) {
 	if it == nil {
 		c.sent = nil
 	} else {
-		c.sent = slices.DeleteFunc(slices.Clone(c.sent), func(m protocol.AgentMessage) bool { return m.ID == it.Client })
+		c.sent = slices.DeleteFunc(slices.Clone(c.sent), func(m agentview.Message) bool { return m.ID == it.Client })
 	}
-	c.a.Fixed(c.sent)
+	c.tellSent()
+}
+
+func (c *Source) tellSent() {
+	var fixed []protocol.AgentMessage
+	for _, m := range c.sent {
+		fixed = append(fixed, protocol.AgentMessage{ID: m.ID, Text: m.Text, Files: len(m.Files), Fixed: true})
+	}
+	c.a.Fixed(fixed)
 }
 
 // show tells what holds for the agent.

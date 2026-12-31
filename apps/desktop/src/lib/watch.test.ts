@@ -47,6 +47,44 @@ test("a directory is watched once for all who care, and again on a new connectio
   stops.forEach((stop) => stop());
 });
 
+test("a directory that went away is watched again once it is back", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+  let there = true;
+  let asked = 0;
+  const request = async (method: string) => {
+    if (method !== "fs.watch") return {};
+    asked++;
+    if (!there) throw Object.assign(new Error("gone"), { code: "not_found" });
+    return { watch: 10 + asked };
+  };
+  const heard: string[] = [];
+  const stop = watchDir({ request } as unknown as DaemonClient, "local", "/d", (names, ended) => heard.push(ended ? "ended" : names?.join() ?? "look"));
+  await settle();
+  there = false;
+  changed("local", { watch: 11, ended: true });
+  assert.deepEqual(heard, ["look", "ended"]);
+  // It is asked for less and less often.
+  for (const ms of [300, 600, 1200]) { context.mock.timers.tick(ms); await settle(); }
+  assert.equal(asked, 4);
+  context.mock.timers.tick(1000);
+  await settle();
+  assert.equal(asked, 4);
+  there = true;
+  context.mock.timers.tick(5000);
+  await settle();
+  assert.deepEqual([asked, heard.at(-1)], [5, "look"]);
+  changed("local", { watch: 15, names: ["new.ts"] });
+  assert.equal(heard.at(-1), "new.ts");
+  // Nobody cares any more, so nobody asks.
+  there = false;
+  changed("local", { watch: 15, ended: true });
+  stop();
+  context.mock.timers.tick(60000);
+  await settle();
+  assert.equal(asked, 5);
+});
+
 test("a watch nobody waits for any more is given back", async () => {
   const { client, asked } = daemon(4);
   let calls = 0;

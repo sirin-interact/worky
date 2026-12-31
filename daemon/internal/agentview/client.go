@@ -195,7 +195,14 @@ func (a *Agent) Send(ctx context.Context, p protocol.AgentSendParams) (queued bo
 	if perr != nil {
 		return false, perr
 	}
-	ctx, cancel := context.WithTimeout(ctx, sendLimit)
+	if r, ok := src.(Refuser); ok {
+		if err := r.Refuses(Message{ID: p.ID, Text: p.Text, Files: p.Files}); err != nil {
+			return false, failure(err)
+		}
+	}
+	// Once it is on its way it goes to an end, also when who sent it is gone. They
+	// send it again under its id, which has to be known then.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendLimit)
 	defer cancel()
 	if err := a.free(ctx, src, p.Clear); err != nil {
 		return false, failure(err)
@@ -252,7 +259,8 @@ var (
 // pump passes on the messages whose time has come.
 func (a *Agent) pump() {
 	a.mu.Lock()
-	idle := len(a.queue) == 0
+	idle := len(a.queue) == 0 || a.pumping
+	a.pumping = a.pumping || !idle
 	a.wait = retryFirst
 	a.mu.Unlock()
 	if !idle {
@@ -265,6 +273,7 @@ func (a *Agent) deliver() {
 	defer a.pumpMu.Unlock()
 	for {
 		a.mu.Lock()
+		a.pumping = false
 		sender, ok := a.src.(Sender)
 		if !ok || len(a.queue) == 0 || a.turn != nil || a.blocked() || !a.can(protocol.CanSend) {
 			a.mu.Unlock()
@@ -278,6 +287,15 @@ func (a *Agent) deliver() {
 			err = sender.Send(ctx, *m)
 		}
 		cancel()
+		if r, ok := src.(Refuser); ok && errors.Is(err, ErrRefused) && m.refusedAgain() {
+			a.mu.Lock()
+			a.drop(m.ID)
+			a.wait = retryFirst // the next one begins anew
+			a.mu.Unlock()
+			r.Unsent(*m, err)
+			a.changed()
+			continue
+		}
 		if err != nil {
 			// It stays, and can be taken back.
 			a.mu.Lock()
@@ -299,13 +317,40 @@ func (a *Agent) deliver() {
 	}
 }
 
+// mostRefused is how often the agent can say no to a message before it leaves
+// the queue.
+const mostRefused = 4
+
+// refusedAgain counts that the agent said no, and reports whether that was
+// often enough. Tries at almost the same time are one: each message that joins
+// the queue has the first one tried.
+func (m *Message) refusedAgain() bool {
+	if time.Since(m.refusedAt) >= retryFirst/2 {
+		m.refused, m.refusedAt = m.refused+1, time.Now()
+	}
+	return m.refused >= mostRefused
+}
+
+// drop takes a message out of the queue, and returns it. It can be sent again
+// under the same ID. The caller holds a.mu.
+func (a *Agent) drop(id string) *Message {
+	i := slices.IndexFunc(a.queue, func(m *Message) bool { return m.ID == id })
+	if i < 0 {
+		return nil
+	}
+	m := a.queue[i]
+	a.queue = slices.Delete(a.queue, i, i+1)
+	a.sent = slices.DeleteFunc(a.sent, func(d done) bool { return d.id == id })
+	return m
+}
+
 // TakeBack takes a message out of the queue.
 func (a *Agent) TakeBack(id string) (out protocol.AgentTakeBackResult, perr *protocol.Error) {
 	a.pumpMu.Lock() // it may be on its way
 	defer a.pumpMu.Unlock()
 	a.mu.Lock()
-	i := slices.IndexFunc(a.queue, func(m *Message) bool { return m.ID == id })
-	if i < 0 {
+	m := a.drop(id)
+	if m == nil {
 		_, sent := find(a.sent, id)
 		sent = sent || slices.ContainsFunc(a.fixed, func(m protocol.AgentMessage) bool { return m.ID == id })
 		a.mu.Unlock()
@@ -314,12 +359,9 @@ func (a *Agent) TakeBack(id string) (out protocol.AgentTakeBackResult, perr *pro
 		}
 		return out, protocol.Errorf(protocol.ErrNotFound, "no message %q waits", id)
 	}
-	m := a.queue[i]
-	a.queue = slices.Delete(a.queue, i, i+1)
-	// It can be sent again under the same ID.
-	a.sent = slices.DeleteFunc(a.sent, func(d done) bool { return d.id == id })
 	a.mu.Unlock()
 	a.changed()
+	a.pump() // it can have been in the way of the others
 	out.Text, out.Files = m.Text, m.Files
 	if out.Files == nil {
 		out.Files = []string{}
@@ -337,7 +379,7 @@ func (a *Agent) Interrupt(ctx context.Context, turn string) *protocol.Error {
 		perr = refuse("ending a turn")
 	case a.turn == nil || a.turn.id != turn || turn == "":
 		perr = protocol.Errorf(protocol.ErrConflict, "that turn is over")
-	case slices.ContainsFunc(a.asks, func(ask *protocol.AgentAsk) bool { return !ask.Optional && (ask.TaskID == "" || !ask.Here) }):
+	case a.blocked(): // whether the terminal asks for a subagent is for the source to see
 		perr = protocol.Errorf(protocol.ErrBusy, "the agent waits for an answer")
 	}
 	a.mu.Unlock()
@@ -428,12 +470,19 @@ func (a *Agent) Read(ctx context.Context, ref string) (protocol.AgentReadResult,
 	return protocol.AgentReadResult{Text: text, Next: next}, nil
 }
 
-// Files returns the directory for what is sent to the agent, and makes it.
+// Files returns the directory for what is sent to the agent, and makes it. It is
+// told once, when a view opens. An agent that is not ready then can be soon.
 func (a *Agent) Files() string {
-	a.mu.Lock()
-	ok := a.can(protocol.CanSendFiles)
-	a.mu.Unlock()
-	if !ok || a.hub.dir == "" {
+	if _, ok := a.source().(Sender); !ok {
+		return ""
+	}
+	return a.folder()
+}
+
+// folder returns the directory of the session, and makes it. It is removed with
+// the session.
+func (a *Agent) folder() string {
+	if a.hub.dir == "" {
 		return ""
 	}
 	dir := filepath.Join(a.hub.dir, a.sess.Info().ID)

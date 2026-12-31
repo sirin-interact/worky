@@ -130,6 +130,10 @@ function baseExtensions(key: string): Extension {
     highlightSelectionMatches(),
     syntaxHighlighting(classHighlighter),
     language.of([]),
+    // Only what docs.ts takes for the end of a line is one. A lone carriage return,
+    // as logs have them, is a letter, or the text would differ from the file at once.
+    EditorState.lineSeparator.of("\n"),
+    EditorView.clipboardInputFilter.of((text) => text.replace(/\r\n?/g, "\n")),
     look,
     EditorView.domEventHandlers({
       keydown(event) {
@@ -143,7 +147,8 @@ function baseExtensions(key: string): Extension {
       ...closeBracketsKeymap,
       ...defaultKeymap,
       ...historyKeymap,
-      ...searchKeymap,
+      // With Shift, Ctrl+G opens the changes. Shift+F3 goes back as well.
+      ...searchKeymap.map((binding) => (binding.key === "Mod-g" ? { ...binding, shift: undefined } : binding)),
       indentWithTab,
     ]),
   ];

@@ -2,7 +2,6 @@
 // one. What is typed on the page goes back into the text.
 
 import DOMPurify from "dompurify";
-import { marked } from "marked";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { currentText, docKey, editText, rememberScroll, restoreScroll } from "../lib/docs.ts";
@@ -11,10 +10,13 @@ import { highlight, languageNamed, type Token } from "../lib/highlight.ts";
 import { t } from "../lib/i18n.ts";
 import { dirName, join } from "../lib/paths.ts";
 import { arrange, compose, cut, reading, type Unit } from "../lib/prose.ts";
+import { reader } from "../lib/reader.ts";
 import { clientOf, openFile, report, type Workspace } from "../lib/store.ts";
+import { drawFormulas } from "../lib/tex.ts";
 import { openLink } from "../lib/ui.ts";
 import { fromBase64 } from "../lib/util.ts";
 import { viewerOf } from "../lib/viewers.ts";
+import { ALERTS } from "./alerts.ts";
 import { paths, type IconName } from "./iconPaths.ts";
 
 /** A file in a repository is not trusted: its HTML is cleaned before use. */
@@ -26,7 +28,7 @@ const elsewhere = (address: string) => /^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(addr
 export function markdown(text: string): string {
   // Facts about the file at its top, as many tools keep them, are not text.
   const page = document.createElement("template");
-  page.innerHTML = clean(marked.parse(text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ""), { gfm: true, async: false }) as string);
+  page.innerHTML = clean(reader.parse(text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ""), { async: false }) as string);
   beside(page.content);
   return page.innerHTML;
 }
@@ -84,6 +86,13 @@ async function paint(block: HTMLElement, name: string): Promise<void> {
   }
 }
 
+/** A page of Markdown that is only shown. */
+export function Page({ html, name }: { html: string; name: string }) {
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => drawFormulas(root.current!), [html]);
+  return <div class={name} ref={root} dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
 /** A line of code in its colours, or plain until they are known. */
 export function Line({ text, tokens }: { text: string; tokens?: Token[] }) {
   return <>{tokens ? tokens.map((piece, i) => <span key={i} class={piece.cls || undefined}>{piece.text}</span>) : text}</>;
@@ -101,15 +110,6 @@ export function Code({ text, language }: { text: string; language: string }) {
   }, [text, language]);
   return <pre class="code mono">{lines ? lines.map((line, i) => <div key={i}>{line.length ? <Line text="" tokens={line} /> : "\n"}</div>) : text}</pre>;
 }
-
-// What GitHub's alerts look like: a quote that starts with its kind.
-const ALERTS: Record<string, { icon: IconName; color: string; label: () => string }> = {
-  NOTE: { icon: "info", color: "sky", label: () => t("Note", "참고") },
-  TIP: { icon: "circle-check", color: "mint", label: () => t("Tip", "도움말") },
-  IMPORTANT: { icon: "info", color: "lilac", label: () => t("Important", "중요") },
-  WARNING: { icon: "triangle-alert", color: "apricot", label: () => t("Warning", "주의") },
-  CAUTION: { icon: "triangle-alert", color: "del", label: () => t("Caution", "경고") },
-};
 
 function alerts(root: HTMLElement): void {
   for (const quote of root.querySelectorAll<HTMLElement>("blockquote")) {
@@ -239,6 +239,7 @@ export function MarkdownView({ workspace, path, text, onEdit }: Props) {
     index.current = () => { again(); updateHeading(); };
     scroll.addEventListener("scroll", updateHeading, { passive: true });
     alerts(root);
+    drawFormulas(root);
     for (const box of root.querySelectorAll<HTMLInputElement>("li > input[type=checkbox], li > p > input[type=checkbox]")) {
       box.closest("li")!.classList.add("task-item");
       box.closest("ul")?.classList.add("task-list");
@@ -326,7 +327,8 @@ export function MarkdownView({ workspace, path, text, onEdit }: Props) {
   // Only the words come along: what they looked like elsewhere is not Markdown.
   const onPaste = (event: ClipboardEvent) => {
     event.preventDefault();
-    const words = event.clipboardData?.getData("text/plain");
+    // Windows ends the lines of a clipboard with two characters, of which the page would keep one.
+    const words = event.clipboardData?.getData("text/plain").replace(/\r\n?/g, "\n");
     if (words) document.execCommand("insertText", false, words);
   };
 

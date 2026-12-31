@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,10 +49,14 @@ func (s *server) trust(ctx context.Context) error {
 		return err
 	}
 	top, root := repository(s.start.Cwd)
+	var known []string
 	for path, project := range is.Config.Projects {
-		if project.Level != "" && (samePath(path, s.start.Cwd) || samePath(path, top) || samePath(path, root)) {
-			return nil
+		if project.Level != "" {
+			known = append(known, path)
 		}
+	}
+	if among(known, s.start.Cwd, top, root) {
+		return nil
 	}
 	if err := s.sandboxed(ctx); err != nil {
 		return err
@@ -148,18 +153,56 @@ func repository(dir string) (top, root string) {
 	}
 }
 
-// samePath compares paths the way Codex writes and reads them.
-func samePath(a, b string) bool {
-	if a == "" || b == "" {
-		return false
+// resolve follows the links in a path. It takes as long as the drive that the
+// path is on, and cannot be ended. Tests change it and its limit.
+var (
+	resolve      = filepath.EvalSymlinks
+	resolveLimit = time.Second
+)
+
+// among reports whether one of some folders is among the paths that Codex knows.
+// It compares them the way Codex writes and reads them. The folders are where
+// the session works, but the paths can be anywhere, also on a share that is
+// away. They are not waited for: at worst the user is asked once more.
+func among(known []string, folders ...string) bool {
+	var at []string
+	for _, folder := range folders {
+		if folder != "" {
+			at = append(at, plainPath(folder), plainPath(where(resolve, folder)))
+		}
 	}
-	return plainPath(a) == plainPath(b)
+	is := func(path string) bool { return slices.Contains(at, plainPath(path)) }
+	if slices.ContainsFunc(known, is) {
+		return true // Codex writes down where the links lead
+	}
+	// One that was written by hand can go through a link. Each of these ends when
+	// the system has an answer, and nobody has to take it.
+	found, resolve := make(chan bool, len(known)), resolve
+	for _, path := range known {
+		go func() { found <- is(where(resolve, path)) }()
+	}
+	limit := time.After(resolveLimit)
+	for range known {
+		select {
+		case yes := <-found:
+			if yes {
+				return true
+			}
+		case <-limit:
+			return false
+		}
+	}
+	return false
+}
+
+func where(resolve func(string) (string, error), path string) string {
+	if real, err := resolve(path); err == nil {
+		return real
+	}
+	return path
 }
 
 func plainPath(path string) string {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	}
 	path = strings.TrimPrefix(filepath.Clean(path), `\\?\`)
 	if runtime.GOOS == "windows" {
 		return strings.ToLower(path)

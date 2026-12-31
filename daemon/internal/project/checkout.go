@@ -42,7 +42,7 @@ func (m *Manager) CreateCheckout(ctx context.Context, projectID string, c Checko
 	if c.Branch != "" {
 		args = []string{"worktree", "add", "--no-track", "-b", c.Branch}
 	}
-	if _, err := gitContext(ctx, changeLimit, c.Repo, append(args, c.Path, sha)...); err != nil {
+	if _, err := gitContext(ctx, changeLimit, c.Repo, append(args, c.Path, sha)...); err != nil && !made(c.Repo, c.Path, c.Branch, err) {
 		return err
 	}
 	m.refresh(p)
@@ -141,7 +141,12 @@ func (c Checkout) Collect(ctx context.Context, input, expected string, parents, 
 // CheckWhitespace reads two committed trees. No project program runs and
 // no checkout, index or interactive terminal is needed for this comparison.
 func CheckWhitespace(ctx context.Context, repo, input, output string, timeout time.Duration) (string, error) {
-	out, cut, err := (gitRun{limit: timeout, max: 4096}).runContext(ctx, repo,
+	// Lines that end with CRLF are what some repositories have, and no mistake.
+	rules := "cr-at-eol"
+	if own, err := gitContext(ctx, queryLimit, repo, "config", "--get", "core.whitespace"); err == nil && strings.TrimSpace(own) != "" {
+		rules = strings.TrimSpace(own) + "," + rules
+	}
+	out, cut, err := (gitRun{limit: timeout, max: 4096}).runContext(ctx, repo, "-c", "core.whitespace="+rules,
 		"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--check", input, output, "--")
 	if cut {
 		return out, errors.New("whitespace check exceeded its diagnostic limit")

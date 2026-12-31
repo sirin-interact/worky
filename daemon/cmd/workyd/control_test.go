@@ -59,6 +59,10 @@ func TestCommands(t *testing.T) {
 	if want, err := os.ReadFile(filepath.Join(dir, "elsewhere")); err != nil || out.String() != string(want) {
 		t.Errorf("the token is %q, want %q, %v", out.String(), want, err)
 	}
+	// The app reads this file, and leaves a daemon alone that no app has started.
+	if data, err := os.ReadFile(filepath.Join(dir, runName)); err != nil || !strings.Contains(string(data), `"service": true`) || !strings.Contains(string(data), `"addr": "127.0.0.1:`) {
+		t.Errorf("the daemon wrote %s, %v", data, err)
+	}
 
 	out.Reset()
 	if err := stop(flags, &out); err != nil {

@@ -56,6 +56,16 @@ func TestSleep(t *testing.T) {
 	c.v.Close()
 	c = d.open(s)
 	c.says("text done You said:|hello")
+	// Who only looks does not keep it awake for good.
+	c.v.Close()
+	until(t, "it sleeps again", func() bool {
+		d.sessions.DozeOff(time.Nanosecond)
+		return s.Info().Asleep
+	})
+	if _, perr := d.sessions.Restart(protocol.SessionRestartParams{SessionID: s.Info().ID, Resume: true}); perr != nil {
+		t.Fatal(perr)
+	}
+	c = d.open(s)
 	c.wait("it takes messages", func(st *protocol.AgentStatus, _ []protocol.AgentStep, _ []protocol.AgentTask) bool {
 		return len(st.Can) > 0
 	})
@@ -71,4 +81,45 @@ func TestSleep(t *testing.T) {
 	c.idle()
 	c.v.Close()
 	d.awake(s, "a command was sent to it")
+}
+
+// What the user has allowed for as long as this Claude runs would be asked again
+// by the next one.
+func TestSleepAfterLeave(t *testing.T) {
+	for _, tt := range []struct {
+		message, choice string
+		inTerminal      bool
+		sleeps          bool
+	}{
+		{"ask", "allow", false, true}, {"ask", "allow-1", false, true}, // which is in the settings
+		{"ask", "allow-2", false, true}, // the mode is saved
+		{"ask session", "allow-1", false, false}, {"plan", "allow-ask", false, false}, {"plan", "", true, false},
+	} {
+		t.Run(tt.message+" "+tt.choice, func(t *testing.T) {
+			d := start(t)
+			defer d.hub.Subscribe()()
+			s := d.launch(nil)
+			c := d.open(s)
+			c.send(tt.message)
+			ask := c.asked(1)[0]
+			if tt.inTerminal {
+				screen(t, s, "1. Yes")
+				s.Typed([]byte("1"))
+				s.Input([]byte("1"))
+			} else {
+				c.answer(protocol.AgentAnswerParams{AskID: ask.ID, Choice: tt.choice})
+			}
+			c.asked(0)
+			c.idle()
+			c.v.Close()
+			if !tt.sleeps {
+				d.awake(s, "it has leave that another start does not know of")
+				return
+			}
+			until(t, "it sleeps", func() bool {
+				d.sessions.DozeOff(time.Nanosecond)
+				return s.Info().Asleep
+			})
+		})
+	}
 }

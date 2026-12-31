@@ -22,6 +22,7 @@ on:
       - "apps/desktop/src-tauri/tauri*.json"
       - "apps/desktop/src-tauri/installer.nsh"
       - "apps/desktop/src-tauri/Cargo.lock"
+      - "apps/desktop/src-tauri/src/daemon.rs"
       - "apps/desktop/src-tauri/src/update.rs"
       - "apps/desktop/src/lib/updates.ts"
       - "apps/desktop/tests/update.mjs"

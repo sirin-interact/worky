@@ -61,6 +61,8 @@ type HostInfo struct {
 	ClaudeStatusLine string                  `json:"claudeStatusLine,omitempty"`
 	Programs         map[string]string       `json:"programs"`
 	Shell            string                  `json:"shell"`
+	// TaskAgents is what hello says, as it is now.
+	TaskAgents []string `json:"taskAgents,omitempty"`
 	// SleepAfter is how many minutes an agent rests before it is put to sleep.
 	SleepAfter *int `json:"sleepAfter,omitempty"`
 }

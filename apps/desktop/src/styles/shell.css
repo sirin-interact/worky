@@ -34,9 +34,10 @@
 .resize-handle:focus-visible { outline: none; }
 
 /* ---- Tasks ---- */
-.side { position: relative; display: flex; flex-direction: column; flex: none; min-width: 0; border-right: 1px solid var(--edge); }
-.side + * { padding-left: 8px; }
-.side > .bar { padding: 0 10px; }
+/* The list on the left. A group of tabs can be called side as well. */
+aside.side { position: relative; display: flex; flex-direction: column; flex: none; min-width: 0; border-right: 1px solid var(--edge); }
+aside.side + * { padding-left: 8px; }
+aside.side > .bar { padding: 0 10px; }
 .side-find { display: flex; align-items: center; gap: 4px; flex: none; padding: 0 10px 8px; }
 .side-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 10px; scrollbar-gutter: stable; margin-right: 0; }
 .side-list { scrollbar-width: none; }
@@ -106,10 +107,14 @@
 .workbench { position: relative; display: flex; flex: 1; min-width: 0; }
 .workbench:first-child { padding-left: 8px; }
 .workbench:last-child { padding-right: 8px; }
-.group { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.column { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.group { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .group > .bar { padding-left: 2px; }
 .divider { position: relative; flex: none; width: 8px; }
 .divider .resize-handle { right: 0; }
+/* In the room under the sheet above it. */
+.row-divider { position: relative; flex: none; height: 0; }
+.row-divider .resize-handle.vertical { top: -8px; }
 .tabs { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; height: 100%; }
 .tabs-list { display: flex; gap: 2px; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .tab { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; height: 32px; border-radius: var(--r); color: var(--muted); transition: background 0.1s var(--ease), color 0.1s var(--ease); }
@@ -118,11 +123,14 @@
 .tab:is(.slot-before, .slot-after) { position: relative; }
 .tab:is(.slot-before, .slot-after)::after { content: ""; position: absolute; top: 5px; bottom: 5px; left: 0; width: 2px; border-radius: 1px; background: var(--sky); }
 .tab.slot-after::after { left: auto; right: 0; }
-/* With the padding of the workbench it is as wide as the groups are. */
-.drop-zones { position: absolute; z-index: 6; inset: 48px 0 8px; padding: inherit; }
+/* With the padding of the workbench it is as wide as the groups are. The tabs of a
+   group below stay free, as something can be dropped among them too. */
+.drop-zones { position: absolute; z-index: 6; inset: 0; padding: inherit; pointer-events: none; }
+.drop-room { position: relative; height: 100%; }
+.drop-target { position: absolute; pointer-events: auto; }
 .drop-zone {
-  height: 100%; pointer-events: none; border-radius: var(--r3); background: color-mix(in oklab, var(--sky) 16%, transparent);
-  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--sky) 70%, transparent); transition: margin 0.12s var(--ease), width 0.12s var(--ease); animation: fade 0.1s var(--ease);
+  position: absolute; pointer-events: none; border-radius: var(--r3); background: color-mix(in oklab, var(--sky) 16%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--sky) 70%, transparent); transition: left 0.12s var(--ease), top 0.12s var(--ease), width 0.12s var(--ease), height 0.12s var(--ease); animation: fade 0.1s var(--ease);
 }
 .tab.front { flex: none; background: var(--sel); color: var(--text); }
 .tab-main { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 64px; height: 100%; max-width: 230px; padding: 0 12px; border-radius: var(--r); font-size: 13.5px; }
