@@ -218,12 +218,10 @@ one off at once. Removing a device leaves its files and processes as they are.
 With the app closed, the daemon stays as long as a device may come in. After the
 computer was started again, the app has to be opened once.
 
-The computers have to be in a network with each other, or meet at a
-[relay](../../daemon/README.md#through-a-relay). *Add relay* takes the address of
-one, on the computer that the others are to reach. It can be done before or after
-they were connected: they hear of it by themselves, as long as they are connected
-once afterwards. There is no relay in the list to begin with, and a device that
-comes through one says so.
+Computers that are in no network with each other meet at a
+[relay](../../daemon/README.md#through-a-relay) of Worky's. It is only used when no
+direct way works, and a device that comes through one says so. *Connect from other
+networks* turns that off for this computer, and cuts off at once who came that way.
 
 Devices that an earlier version connected to by address and token stay in the list
 and need a link once. Their tokens are deleted from the OS credential store then,

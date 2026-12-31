@@ -11,14 +11,14 @@ const (
 	MethodDeviceConnect = "device.connect"
 	MethodDeviceRename  = "device.rename"
 	MethodDeviceRemove  = "device.remove"
-	MethodDeviceRelays  = "device.setRelays"
+	MethodDeviceRelay   = "device.setRelay"
 
 	EventDeviceChanged = "device.changed"
 	EventDeviceJoined  = "device.joined"
 )
 
 var DeviceMethods = []string{
-	MethodDeviceList, MethodDeviceLink, MethodDeviceUnlink, MethodDeviceConnect, MethodDeviceRename, MethodDeviceRemove, MethodDeviceRelays,
+	MethodDeviceList, MethodDeviceLink, MethodDeviceUnlink, MethodDeviceConnect, MethodDeviceRename, MethodDeviceRemove, MethodDeviceRelay,
 }
 
 // DeviceSide is one of the two lists of devices.
@@ -46,35 +46,36 @@ type Device struct {
 	Relayed bool `json:"relayed,omitempty"`
 }
 
-// RelayState is what this daemon does about a relay.
+// RelayState is what this daemon does about its relays.
 type RelayState string
 
 const (
+	RelayOff        RelayState = "off"
 	RelayIdle       RelayState = "idle" // nobody may come in, so it does not wait there
 	RelayConnecting RelayState = "connecting"
 	RelayConnected  RelayState = "connected"
 )
 
-// DeviceRelay is a relay at which this daemon waits for those that are in no
-// network with it.
+// DeviceRelay is about the relays at which this daemon waits for those that are
+// in no network with it. They are Worky's own, or those that the daemon was
+// started with.
 type DeviceRelay struct {
-	Name  string     `json:"name"`
+	Names []string   `json:"names"`
 	State RelayState `json:"state"`
+	// Set says that it was started so. Then device.setRelay does not change it.
+	Set bool `json:"set,omitempty"`
 }
 
 type DeviceListResult struct {
 	Known   []Device `json:"known"`
 	Allowed []Device `json:"allowed"`
 	// LinkUntil is when the link that is good at the moment ends, or "".
-	LinkUntil string        `json:"linkUntil"`
-	Relays    []DeviceRelay `json:"relays"`
-	// RelaysSet says that they were set when the daemon was started. Then
-	// device.setRelays does not change them.
-	RelaysSet bool `json:"relaysSet,omitempty"`
+	LinkUntil string      `json:"linkUntil"`
+	Relay     DeviceRelay `json:"relay"`
 }
 
-type DeviceRelaysParams struct {
-	Relays []string `json:"relays"`
+type DeviceRelayParams struct {
+	On bool `json:"on"`
 }
 
 // DeviceLinkResult is a link that lets one device in, once.

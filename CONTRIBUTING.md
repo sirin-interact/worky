@@ -28,8 +28,8 @@ A change is likely to be declined if it:
 
 - Is out of scope: chat, issue tracker or messaging integrations, an embedded
   browser, a plugin marketplace, accounts, cloud sync or telemetry. Teams share a
-  to-do list and nothing more. Other devices reach the daemon
-  over a network their user already has, such as Tailscale, or through a relay
+  to-do list and nothing more. Other devices reach the daemon over a network their
+  user already has, or through a relay that only passes on what is encrypted
 - Adds a background process, a long-running worker or a heavy dependency
 - Adds a second way to do something the app already does
 - Only works for one agent CLI

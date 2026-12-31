@@ -70,10 +70,10 @@ type Options struct {
 	// one with a private address. Without any it is this machine only.
 	Share []string
 	// Relays has the names of the relays through which others reach this
-	// daemon when they are in no network with it. They stay as they are then.
+	// daemon when they are in no network with it.
 	Relays []string
-	// RelayFile keeps the ones that SetRelays was given, if there is a file for
-	// that. Relays goes before it.
+	// RelayFile keeps whether the user wants them. Without a file they are used,
+	// and stay so.
 	RelayFile string
 }
 
@@ -92,35 +92,45 @@ type Port struct {
 	closed    bool
 	serve     map[Kind]func(*Guest)
 	strangers map[string]int // by address
-	// inside ends when those who came in have to come again.
-	inside context.Context
-	again  context.CancelFunc
+	// direct ends for those who came in directly when they have to come again,
+	// and far for those who came through a relay.
+	direct, far stay
 
 	netMu  sync.Mutex
 	users  map[Kind]bool // who needs the port to be open
 	ln     net.Listener
 	sharer *share.Sharer
-	names  []string // of the relays
+	alone  bool     // without the relays
 	relays []*relay // while the port is open
 	told   func()   // hears when it begins or ceases to wait at a relay
 }
 
+// stay is how long those who came in may be there.
+type stay struct {
+	context.Context
+	end context.CancelFunc
+}
+
+func (p *Port) stay() stay {
+	ctx, end := context.WithCancel(p.ctx)
+	return stay{ctx, end}
+}
+
 // New returns a Port with the identity in the options' file. It is closed.
 func New(o Options) (*Port, error) {
-	names := o.Relays
-	if len(names) == 0 {
-		names = savedRelays(o.RelayFile)
-	}
-	if err := CheckRelays(names); err != nil {
+	if err := CheckRelays(o.Relays); err != nil {
 		return nil, err
 	}
 	id, err := LoadIdentity(o.File)
 	if err != nil {
 		return nil, err
 	}
-	p := &Port{Options: o, serve: make(map[Kind]func(*Guest)), strangers: make(map[string]int), users: make(map[Kind]bool), names: names}
+	p := &Port{Options: o, serve: make(map[Kind]func(*Guest)), strangers: make(map[string]int), users: make(map[Kind]bool), alone: savedAlone(o.RelayFile)}
 	p.ctx, p.cancel = context.WithCancel(context.Background())
-	p.inside, p.again = context.WithCancel(p.ctx)
+	p.direct, p.far = p.stay(), p.stay()
+	if p.alone {
+		p.far.end()
+	}
 	if id != nil {
 		p.id.Store(id)
 	}
@@ -429,14 +439,12 @@ func (p *Port) receive(raw net.Conn) {
 	defer known()
 	defer raw.Close()
 	p.mu.Lock()
-	inside := p.inside
+	stay := p.direct
+	if _, ok := raw.(overRelay); ok {
+		stay = p.far
+	}
 	p.mu.Unlock()
-	defer context.AfterFunc(p.ctx, func() { raw.Close() })()
-	defer context.AfterFunc(inside, func() {
-		if !p.stranded(raw) {
-			raw.Close()
-		}
-	})()
+	defer context.AfterFunc(stay, func() { raw.Close() })()
 
 	conn := tls.Server(raw, p.Self().config(""))
 	_ = raw.SetDeadline(time.Now().Add(greeting))

@@ -34,6 +34,9 @@ import (
 // A route through a relay is "relay://" and the name of the relay.
 const relayScheme = "relay"
 
+// OwnRelays are those of the project. They let in everyone.
+var OwnRelays = []string{"worky-kr.sirin.ing", "worky-us.sirin.ing"}
+
 const (
 	// MaxRelays is how many relays a daemon waits at.
 	MaxRelays = 4
@@ -102,24 +105,21 @@ func CheckRelays(names []string) error {
 }
 
 type storedRelays struct {
-	Relays []string `json:"relays"`
+	Off bool `json:"off"`
 }
 
-// savedRelays returns the relays in a file. It does without them when they
-// make no sense: there are other ways to this daemon.
-func savedRelays(file string) []string {
+// savedAlone reports whether the user does not want the relays. They do not come
+// back by themselves when the file cannot be read.
+func savedAlone(file string) bool {
 	if file == "" {
-		return nil
+		return false
 	}
-	saved, err := statefile.Load[storedRelays](file)
-	if err == nil {
-		err = CheckRelays(saved.Relays)
+	var saved storedRelays
+	if err := statefile.Read(file, &saved); err != nil {
+		slog.Error("whether to use a relay could not be read, so none is", "err", err)
+		return true
 	}
-	if err != nil {
-		slog.Error("the relays could not be read", "err", err)
-		return nil
-	}
-	return saved.Relays
+	return saved.Off
 }
 
 // relayClient makes the connections to relays. A redirect is not followed: the
@@ -168,7 +168,7 @@ func dialRelay(ctx context.Context, name, key string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newStream(c, name, name), nil
+	return newStream(c, name), nil
 }
 
 // ThroughRelay reports whether a route leads through a relay.
@@ -183,107 +183,73 @@ type relay struct {
 	far atomic.Int64
 }
 
-// SetRelays has this daemon wait at these relays from now on, and at no other.
-// Connections through one that it leaves go on. When there is a new one, all
-// who are connected have to come again, if they can: they are told of the ways
-// to this daemon when they come in, and could not find it later from another
-// network.
-func (p *Port) SetRelays(names []string) error {
-	if len(p.Options.Relays) > 0 {
+// UseRelays has this daemon wait at its relays, or not any more. Whoever came
+// through one goes when it does not. When it does, all the others come again:
+// they are told of the ways to this daemon when they come in, and could not find
+// it later from another network.
+func (p *Port) UseRelays(yes bool) error {
+	if p.RelayFile == "" {
 		return ErrRelaysSet
-	}
-	if err := CheckRelays(names); err != nil {
-		return err
 	}
 	p.netMu.Lock()
 	defer p.netMu.Unlock()
-	if err := statefile.Write(p.RelayFile, storedRelays{names}); err != nil {
+	if yes != p.alone {
+		return nil
+	}
+	if err := statefile.Write(p.RelayFile, storedRelays{Off: !yes}); err != nil {
 		return err
 	}
-	more := slices.ContainsFunc(names, func(name string) bool { return !slices.Contains(p.names, name) })
-	p.names = slices.Clone(names)
-	p.wait()
-	if more {
-		p.mu.Lock()
-		p.again()
-		p.inside, p.again = context.WithCancel(p.ctx)
-		p.mu.Unlock()
+	p.alone = !yes
+	p.mu.Lock()
+	if yes {
+		p.direct.end()
+		p.direct, p.far = p.stay(), p.stay()
+	} else {
+		p.far.end() // also for one that is just coming
 	}
+	p.mu.Unlock()
+	p.wait()
 	return nil
 }
 
 // wait has this daemon wait at its relays while the port is open. The caller
 // holds netMu.
 func (p *Port) wait() {
-	old, next := p.relays, []*relay(nil)
-	for _, name := range p.names {
-		if p.ln == nil {
-			break
-		}
-		i := slices.IndexFunc(p.relays, func(r *relay) bool { return r.name == name })
-		if i >= 0 {
-			next = append(next, p.relays[i])
-			continue
-		}
-		r := &relay{name: name}
-		ctx, leave := context.WithCancel(p.ctx)
-		r.leave = leave
-		next = append(next, r)
-		p.start(func() { p.attend(ctx, r) })
+	use := p.ln != nil && !p.alone
+	if use == (len(p.relays) > 0) || len(p.Relays) == 0 {
+		return
 	}
 	for _, r := range p.relays {
-		if !slices.Contains(next, r) {
-			r.leave()
+		r.leave()
+	}
+	p.relays = nil
+	if use {
+		for _, name := range p.Relays {
+			ctx, leave := context.WithCancel(p.ctx)
+			r := &relay{name: name, leave: leave}
+			p.relays = append(p.relays, r)
+			p.start(func() { p.attend(ctx, r) })
 		}
 	}
-	p.relays = next
-	if !slices.Equal(old, next) {
-		p.start(p.tell) // beside the caller, as it may ask
-	}
+	p.start(p.tell) // beside the caller, as it may ask
 }
 
-// ChooseRelay waits a moment for one of several relays, for Routes to begin
-// with one that works. The port may just have been opened.
-func (p *Port) ChooseRelay(limit time.Duration) {
-	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		relays, _ := p.Waits()
-		if len(relays) < 2 || slices.ContainsFunc(relays, func(w Waiting) bool { return w.There || !w.Open }) {
-			return
-		}
-	}
-}
-
-// stranded reports whether a connection came through a relay at which this
-// daemon does not wait any more. Whoever is there could not come again.
-func (p *Port) stranded(c net.Conn) bool {
-	o, ok := c.(overRelay)
-	p.netMu.Lock()
-	defer p.netMu.Unlock()
-	return ok && !slices.Contains(p.names, o.relay)
-}
-
-// Waiting is a relay of this daemon's.
-type Waiting struct {
-	Name string
-	// Open says that it waits there as long as it can, and There that it does.
+// Waits is what this daemon does about its relays.
+type Waits struct {
+	// On says that they are used, and Set that this was said at the start.
+	On, Set bool
+	// Open says that it waits there as long as it can, and There that it does at
+	// one of them at least.
 	Open, There bool
 }
 
-// Waits returns the relays of this daemon, and whether they were set at the
-// start.
-func (p *Port) Waits() (relays []Waiting, set bool) {
+func (p *Port) Waits() Waits {
 	p.netMu.Lock()
 	defer p.netMu.Unlock()
-	for _, name := range p.names {
-		w := Waiting{Name: name}
-		for _, r := range p.relays {
-			if r.name == name {
-				w.Open, w.There = true, r.far.Load() != 0
-			}
-		}
-		relays = append(relays, w)
+	return Waits{
+		On: !p.alone && len(p.Relays) > 0, Set: p.RelayFile == "", Open: len(p.relays) > 0,
+		There: slices.ContainsFunc(p.relays, func(r *relay) bool { return r.far.Load() != 0 }),
 	}
-	return relays, len(p.Options.Relays) > 0
 }
 
 // OnWaits has fn called when this daemon begins or ceases to wait at a relay.
@@ -300,22 +266,6 @@ func (p *Port) tell() {
 	if fn != nil && !closed {
 		fn()
 	}
-}
-
-// TryRelay finds out whether there is a relay of this name.
-func TryRelay(ctx context.Context, name string) error {
-	ctx, cancel := context.WithTimeout(ctx, DialLimit)
-	defer cancel()
-	c, err := openRelay(ctx, name, "/v1/host", "", "")
-	if err != nil {
-		return err
-	}
-	defer c.cut()
-	c.SetReadLimit(maxRelayWord)
-	if w, err := hear(ctx, c.Conn); err != nil || !relayTicket.MatchString(w.Nonce) {
-		return errRelay
-	}
-	return nil
 }
 
 // nearest puts the relays that work first, and the quickest of them before the
@@ -472,7 +422,7 @@ func (p *Port) answer(relay string, w relayWord) {
 	if relayTag.MatchString(w.From) {
 		from = w.From
 	}
-	if s := newStream(c, relayedFrom+from, relay); !p.take(s) {
+	if s := newStream(c, relayedFrom+from); !p.take(s) {
 		s.cut() // so that no more of them are there than calls are answered
 	}
 }
@@ -491,7 +441,6 @@ func (a relayAddr) String() string { return string(a) + ":0" }
 type overRelay struct {
 	net.Conn
 	other relayAddr
-	relay string
 	cut   func()
 }
 
@@ -506,7 +455,7 @@ func (l *Link) Relayed() bool {
 	return ok
 }
 
-func newStream(c relayConn, other, relay string) overRelay {
+func newStream(c relayConn, other string) overRelay {
 	near, far := net.Pipe()
 	c.SetReadLimit(maxRelayMessage)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -546,7 +495,7 @@ func newStream(c relayConn, other, relay string) overRelay {
 		}
 	}()
 	go keep(ctx, c.Conn, streamPong, func(time.Duration) {})
-	return overRelay{Conn: near, other: relayAddr(other), relay: relay, cut: c.cut}
+	return overRelay{Conn: near, other: relayAddr(other), cut: c.cut}
 }
 
 // keep has a connection stay open while nothing is said, and ends it when the

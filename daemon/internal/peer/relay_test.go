@@ -177,8 +177,9 @@ func waitsAt(t *testing.T, names ...string) *Port {
 }
 
 func (p *Port) waiting(name string) bool {
-	relays, _ := p.Waits()
-	return slices.ContainsFunc(relays, func(w Waiting) bool { return w.Name == name && w.There })
+	p.netMu.Lock()
+	defer p.netMu.Unlock()
+	return slices.ContainsFunc(p.relays, func(r *relay) bool { return r.name == name && r.far.Load() != 0 })
 }
 
 func realRelay(t *testing.T) string {
@@ -311,14 +312,13 @@ func TestAnotherRelay(t *testing.T) {
 	eventually(t, "it is back", func() bool { return host.waiting(one) })
 }
 
-// The relays can be changed while others are connected, and are there again when
-// the daemon starts the next time.
-func TestSetRelays(t *testing.T) {
-	first, firstAt := startRelay(t)
+// The user can do without the relays, and that holds for the next time as well.
+func TestUseRelays(t *testing.T) {
+	_, firstAt := startRelay(t)
 	_, secondAt := startRelay(t)
 	relays := useRelays(t, map[string]string{one: firstAt, two: secondAt})
 	dir := t.TempDir()
-	options := Options{File: filepath.Join(dir, "identity.json"), RelayFile: filepath.Join(dir, "relays.json")}
+	options := Options{File: filepath.Join(dir, "identity.json"), Relays: []string{one, two}, RelayFile: filepath.Join(dir, "relays.json")}
 	host, err := New(options)
 	if err != nil {
 		t.Fatal(err)
@@ -329,113 +329,124 @@ func TestSetRelays(t *testing.T) {
 	}
 	relays.ids = []string{host.ID()}
 	greets(host, Devices)
-	told := make(chan struct{}, 20)
-	host.OnWaits(func() { _, _ = host.Waits(); told <- struct{}{} })
-
-	// While the port is closed, nobody waits anywhere.
-	if err := host.SetRelays([]string{one}); err != nil {
-		t.Fatal(err)
+	told := make(chan struct{}, 50)
+	host.OnWaits(func() { host.Waits(); told <- struct{}{} })
+	is := func(what string, want Waits) {
+		t.Helper()
+		if got := host.Waits(); got != want {
+			t.Errorf("%s: %+v", what, got)
+		}
 	}
-	if all, set := host.Waits(); set || !slices.Equal(all, []Waiting{{Name: one}}) || len(host.Routes()) != 0 {
-		t.Errorf("a closed port has %+v, %v", all, host.Routes())
-	}
+	is("while nobody may come in", Waits{On: true})
 	if err := host.Open(Devices); err != nil {
 		t.Fatal(err)
 	}
-	for !host.waiting(one) {
+	for !host.waiting(one) || !host.waiting(two) {
 		select {
 		case <-told:
 		case <-time.After(waitLimit):
 			t.Fatal("nobody is told that it waits")
 		}
 	}
-	guest := start(t)
-	l, err := guest.Self().Dial(t.Context(), host.ID(), host.Routes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	if err := l.WriteFrame(map[Kind]string{Devices: "hi"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.ReadFrame(new(any), MaxFrame, waitLimit); err != nil {
-		t.Fatal(err)
-	}
+	is("open", Waits{On: true, Open: true, There: true})
 
-	// Who is connected comes again to hear of a new one, and the first goes on.
-	first.mu.Lock()
-	waits := len(first.conns)
-	first.mu.Unlock()
-	if err := host.SetRelays([]string{two, one}); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.ReadFrame(new(any), MaxFrame, waitLimit); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Errorf("it is still connected: %v", err)
-	}
-	eventually(t, "it waits at both", func() bool { return host.waiting(one) && host.waiting(two) })
-	first.mu.Lock()
-	if len(first.conns) != waits {
-		t.Error("it came to the first relay again")
-	}
-	first.mu.Unlock()
-	if l, err = guest.Self().Dial(t.Context(), host.ID(), []string{"relay://" + two}); err != nil {
-		t.Fatal(err)
-	}
-	if !l.Relayed() {
-		t.Error("it is not said to go through a relay")
-	}
-	if err := l.WriteFrame(map[Kind]string{Devices: "hi"}); err != nil {
-		t.Fatal(err)
-	}
-
-	// One that it leaves is no way any more, and nobody has to go for that.
-	if err := host.SetRelays([]string{one}); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.ReadFrame(new(any), MaxFrame, waitLimit); err != nil {
-		t.Errorf("the connection has ended with the relay: %v", err)
-	}
-	l.Close()
-	if routes := host.Routes(); slices.Contains(routes, "relay://"+two) || host.waiting(two) {
-		t.Errorf("it still leads through %v", routes)
-	}
-	for _, bad := range [][]string{{"nothing"}, {one, one}, {one, two, "a.relay.test", "b.relay.test", "c.relay.test"}} {
-		if host.SetRelays(bad) == nil {
-			t.Errorf("it takes %v", bad)
+	come := func(route string) *Link {
+		t.Helper()
+		l, err := start(t).Self().Dial(t.Context(), host.ID(), []string{route})
+		if err == nil {
+			err = l.WriteFrame(map[Kind]string{Devices: "hi"})
 		}
+		if err == nil {
+			err = l.ReadFrame(new(any), MaxFrame, waitLimit)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+		return l
+	}
+	stays := func(l *Link) bool {
+		err := l.ReadFrame(new(any), MaxFrame, 300*time.Millisecond)
+		return errors.Is(err, os.ErrDeadlineExceeded)
+	}
+	gone := func(l *Link) bool {
+		err := l.ReadFrame(new(any), MaxFrame, waitLimit)
+		return err != nil && !errors.Is(err, os.ErrDeadlineExceeded)
+	}
+	direct := host.Routes()[0]
+	near, far := come(direct), come("relay://"+two)
+	if near.Relayed() || !far.Relayed() {
+		t.Error("it is not said who goes through a relay")
 	}
 
-	host.Close()
-	again, err := New(options)
-	if err != nil {
+	// Without them, those go who came through one.
+	if err := host.UseRelays(false); err != nil {
 		t.Fatal(err)
 	}
-	again.Close()
-	if all, set := again.Waits(); set || !slices.Equal(all, []Waiting{{Name: one}}) {
-		t.Errorf("the next time it has %+v", all)
+	is("off", Waits{})
+	if !gone(far) || !stays(near) {
+		t.Error("the wrong one was sent away")
 	}
-	// What it was started with goes first, and stays.
-	options.Relays = []string{two}
-	fixed, err := New(options)
-	if err != nil {
+	if routes := host.Routes(); len(routes) != 1 {
+		t.Errorf("the ways are %v", routes)
+	}
+	eventually(t, "nobody gets in through a relay", func() bool {
+		l, err := start(t).Self().Dial(t.Context(), host.ID(), []string{"relay://" + one})
+		if err == nil {
+			l.Close()
+		}
+		return err != nil
+	})
+
+	// With them again, the others come again to hear of it.
+	if err := host.UseRelays(true); err != nil {
 		t.Fatal(err)
 	}
-	fixed.Close()
-	if all, set := fixed.Waits(); !set || !slices.Equal(all, []Waiting{{Name: two}}) || !errors.Is(fixed.SetRelays(nil), ErrRelaysSet) {
-		t.Errorf("with a flag it has %+v", all)
+	if !gone(near) || len(host.Routes()) != 3 {
+		t.Error("who is connected does not hear of the relays")
 	}
-	// Nonsense in the file keeps nobody out.
-	options.Relays = nil
-	if err := os.WriteFile(options.RelayFile, []byte(`{"relays": ["no name"]}`), 0o600); err != nil {
+	eventually(t, "it waits again", func() bool { return host.waiting(one) })
+	if again := come("relay://" + one); !stays(again) {
+		t.Error("who comes through a relay does not stay")
+	}
+
+	next := func() Waits {
+		t.Helper()
+		p, err := New(options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+		return p.Waits()
+	}
+	if got := next(); got != (Waits{On: true}) {
+		t.Errorf("the next time: %+v", got)
+	}
+	if err := host.UseRelays(false); err != nil {
 		t.Fatal(err)
 	}
-	broken, err := New(options)
-	if err != nil {
+	if got := next(); got != (Waits{}) {
+		t.Errorf("the next time without them: %+v", got)
+	}
+	// They do not come back because a file is broken.
+	if err := os.WriteFile(options.RelayFile, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	broken.Close()
-	if all, _ := broken.Waits(); len(all) != 0 {
-		t.Errorf("it waits at %+v", all)
+	if got := next(); got != (Waits{}) {
+		t.Errorf("with a broken file: %+v", got)
+	}
+	options.RelayFile = ""
+	if got := next(); got != (Waits{On: true, Set: true}) {
+		t.Errorf("when it was set at the start: %+v", got)
+	}
+	if err := waitsAt(t, one).UseRelays(false); !errors.Is(err, ErrRelaysSet) {
+		t.Errorf("what was set at the start is changed: %v", err)
+	}
+}
+
+func TestOwnRelays(t *testing.T) {
+	if err := CheckRelays(OwnRelays); err != nil || len(OwnRelays) == 0 {
+		t.Error(OwnRelays, err)
 	}
 }
 
@@ -491,99 +502,6 @@ func TestHostileRelay(t *testing.T) {
 	})
 	if !host.waiting(one) {
 		t.Error("it has left the relay")
-	}
-}
-
-// Whoever came through a relay that is gone from the list cannot come again, and
-// is not sent away for another one.
-func TestAnotherRelayInItsPlace(t *testing.T) {
-	_, firstAt := startRelay(t)
-	_, secondAt := startRelay(t)
-	relays := useRelays(t, map[string]string{one: firstAt, two: secondAt})
-	dir := t.TempDir()
-	host, err := New(Options{File: filepath.Join(dir, "identity.json"), RelayFile: filepath.Join(dir, "relays.json")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer host.Close()
-	if err := host.Identify(); err != nil {
-		t.Fatal(err)
-	}
-	relays.ids = []string{host.ID()}
-	in := make(chan struct{}, 2)
-	host.Serve(Devices, func(g *Guest) {
-		in <- struct{}{}
-		_ = g.ReadFrame(new(any), MaxFrame, waitLimit) // until it has gone
-	})
-	if err := errors.Join(host.SetRelays([]string{one}), host.Open(Devices)); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "it waits at the first", func() bool { return host.waiting(one) })
-	come := func(route string) *Link {
-		l, err := start(t).Self().Dial(t.Context(), host.ID(), []string{route})
-		if err == nil {
-			err = l.WriteFrame(map[Kind]string{Devices: "hi"})
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		<-in
-		return l
-	}
-	far, near := come("relay://"+one), come(host.Routes()[0])
-	defer far.Close()
-	defer near.Close()
-	if err := host.SetRelays([]string{two}); err != nil {
-		t.Fatal(err)
-	}
-	if err := near.ReadFrame(new(any), MaxFrame, waitLimit); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Errorf("who can come again is still there: %v", err)
-	}
-	if err := far.ReadFrame(new(any), MaxFrame, 300*time.Millisecond); !errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Errorf("who cannot come again was sent away: %v", err)
-	}
-}
-
-// With several relays, a link has one that works, also when the port was closed.
-func TestChooseRelay(t *testing.T) {
-	first, firstAt := startRelay(t)
-	_, secondAt := startRelay(t)
-	first.set(true)
-	useRelays(t, map[string]string{one: firstAt, two: secondAt})
-	host := waitsAt(t, one, two)
-	host.ChooseRelay(waitLimit) // nobody waits for a closed port
-	if err := host.Open(Devices); err != nil {
-		t.Fatal(err)
-	}
-	host.ChooseRelay(waitLimit)
-	if routes := host.Routes(); routes[1] != "relay://"+two {
-		t.Errorf("the ways are %v", routes)
-	}
-	alone := waitsAt(t, one)
-	if err := alone.Open(Devices); err != nil {
-		t.Fatal(err)
-	}
-	began := time.Now()
-	alone.ChooseRelay(waitLimit)
-	if time.Since(began) > time.Second {
-		t.Error("it waits although there is nothing to choose")
-	}
-}
-
-func TestTryRelay(t *testing.T) {
-	small, at := startRelay(t)
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "hello") }))
-	defer other.Close()
-	useRelays(t, map[string]string{one: at, two: other.Listener.Addr().String()})
-	if err := TryRelay(t.Context(), one); err != nil {
-		t.Error(err)
-	}
-	if TryRelay(t.Context(), two) == nil {
-		t.Error("another website is taken for a relay")
-	}
-	small.set(true)
-	if TryRelay(t.Context(), one) == nil {
-		t.Error("one that is down is taken for a relay")
 	}
 }
 

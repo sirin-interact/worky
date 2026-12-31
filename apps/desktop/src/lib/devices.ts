@@ -40,21 +40,8 @@ export function linkProblem(detail: string): string {
   if (detail.includes("the workyd of the device is too old")) return t("The device's workyd needs an update", "기기의 workyd를 업데이트해야 합니다");
   if (detail.includes("lets in as many as it can") || detail.includes("devices are the most")) return t("There are too many devices already", "등록된 기기가 너무 많습니다");
   if (detail.includes("in no network that others could reach it over")) return t("This computer isn't connected to a network", "연결된 네트워크가 없습니다");
-  if (detail.includes("is not the host name of a relay")) return t("This isn't the address of a relay", "릴레이 주소가 아닙니다");
-  if (detail.includes("the relay does not answer")) return t("The relay doesn't respond", "릴레이가 응답하지 않습니다");
-  if (detail.includes("relays are the most")) return t(`${MOST_RELAYS} relays are the most`, `릴레이는 ${MOST_RELAYS}개까지 추가할 수 있습니다`);
   if (detail.includes("the device could not save it")) return t("The device couldn't save it", "기기에서 저장하지 못했습니다");
   return "";
-}
-
-/** The most relays that a daemon waits at. */
-export const MOST_RELAYS = 4;
-
-/** The relay that a pasted text names, or what is wrong with it. An address of a website will do. */
-export function readRelay(text: string, known: readonly string[]): { name: string } | { problem: string } {
-  const name = text.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/\/.*$/, "").replace(/\.$/, "");
-  if (name.length > 60 || !/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(name)) return { problem: linkProblem("is not the host name of a relay") };
-  return known.includes(name) ? { problem: t("This relay is already on the list", "이미 있는 릴레이입니다") } : { name };
 }
 
 /** Minutes and seconds until a time, or "" when it is over. */

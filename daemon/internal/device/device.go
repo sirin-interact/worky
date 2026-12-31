@@ -13,6 +13,7 @@ package device
 import (
 	"cmp"
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -35,8 +36,6 @@ const (
 	// How many links that were used or have ended are remembered, to say which
 	// of the two it was.
 	maxSpent = 32
-	// How long a link waits for a relay that works. It has room for one.
-	relayTime = 3 * time.Second
 	// The least time between two notes on disk of when a device was seen.
 	seenGap = 10 * time.Minute
 )
@@ -126,8 +125,6 @@ type Manager struct {
 	portMu sync.Mutex
 	// linkMu is held while a link is made.
 	linkMu sync.Mutex
-	// relayMu is held while the relays are changed.
-	relayMu sync.Mutex
 	// emitMu is held while an event is sent, so subscribers get events in the
 	// order things happened.
 	emitMu sync.Mutex
@@ -325,18 +322,20 @@ func (m *Manager) describe(r record, side protocol.DeviceSide) protocol.Device {
 
 // List returns the devices of both sides.
 func (m *Manager) List() protocol.DeviceListResult {
-	relays, set := m.Port.Waits()
+	waits, state := m.Port.Waits(), protocol.RelayOff
+	switch {
+	case waits.There:
+		state = protocol.RelayConnected
+	case waits.Open:
+		state = protocol.RelayConnecting
+	case waits.On:
+		state = protocol.RelayIdle
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := protocol.DeviceListResult{Known: []protocol.Device{}, Allowed: []protocol.Device{}, Relays: []protocol.DeviceRelay{}, RelaysSet: set}
-	for _, r := range relays {
-		state := protocol.RelayIdle
-		if r.There {
-			state = protocol.RelayConnected
-		} else if r.Open {
-			state = protocol.RelayConnecting
-		}
-		out.Relays = append(out.Relays, protocol.DeviceRelay{Name: r.Name, State: state})
+	out := protocol.DeviceListResult{
+		Known: []protocol.Device{}, Allowed: []protocol.Device{},
+		Relay: protocol.DeviceRelay{Names: append([]string{}, m.Port.Relays...), State: state, Set: waits.Set},
 	}
 	for _, r := range m.lists.Known {
 		out.Known = append(out.Known, m.describe(r, protocol.DeviceKnown))
@@ -381,7 +380,6 @@ func (m *Manager) Link() (protocol.DeviceLinkResult, *protocol.Error) {
 		if err := m.settle(); err != nil {
 			return protocol.Errorf(protocol.ErrIO, "%v", err)
 		}
-		m.Port.ChooseRelay(relayTime)
 		routes := m.Port.Routes()
 		if len(routes) == 0 {
 			return protocol.Errorf(protocol.ErrUnavailable, "this device is in no network that others could reach it over")
@@ -407,31 +405,11 @@ func (m *Manager) Link() (protocol.DeviceLinkResult, *protocol.Error) {
 	return protocol.DeviceLinkResult{Link: next.link, ExpiresAt: expiry(next.until), QR: code.Rows()}, nil
 }
 
-// SetRelays has this device wait at these relays, and at no other. One that is
-// new has to answer.
-func (m *Manager) SetRelays(ctx context.Context, p protocol.DeviceRelaysParams) *protocol.Error {
-	m.relayMu.Lock()
-	defer m.relayMu.Unlock()
-	now, set := m.Port.Waits()
-	if set {
-		return protocol.Errorf(protocol.ErrConflict, "%v", peer.ErrRelaysSet)
-	}
-	if len(p.Relays) > peer.MaxRelays {
-		return protocol.Errorf(protocol.ErrLimit, "%d relays are the most", peer.MaxRelays)
-	}
-	if err := peer.CheckRelays(p.Relays); err != nil {
-		return protocol.Errorf(protocol.ErrInvalidRequest, "%v", err)
-	}
-	for _, name := range p.Relays {
-		if slices.ContainsFunc(now, func(w peer.Waiting) bool { return w.Name == name }) {
-			continue
-		}
-		if err := peer.TryRelay(ctx, name); err != nil {
-			slog.Info("a relay does not answer", "relay", name, "err", err)
-			return protocol.Errorf(protocol.ErrUnavailable, "the relay does not answer")
-		}
-	}
-	if err := m.Port.SetRelays(p.Relays); err != nil {
+// SetRelay has this device wait at its relays, or not any more.
+func (m *Manager) SetRelay(p protocol.DeviceRelayParams) *protocol.Error {
+	if err := m.Port.UseRelays(p.On); errors.Is(err, peer.ErrRelaysSet) {
+		return protocol.Errorf(protocol.ErrConflict, "%v", err)
+	} else if err != nil {
 		return protocol.Errorf(protocol.ErrIO, "%v", err)
 	}
 	m.changed()

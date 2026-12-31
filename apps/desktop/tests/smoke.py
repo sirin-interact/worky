@@ -55,7 +55,7 @@ def daemon(binary, origin, config, env):
         probe.bind(("127.0.0.1", 0))
         addr = f"127.0.0.1:{probe.getsockname()[1]}"
     proc = subprocess.Popen(
-        [binary, "-addr", addr, "-config-dir", config, "-allow-origin", origin, "-team-share", "none", "-search", "home"],
+        [binary, "-addr", addr, "-config-dir", config, "-allow-origin", origin, "-team-share", "none", "-relay", "none", "-search", "home"],
         cwd=config.parent, env=env, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     try:

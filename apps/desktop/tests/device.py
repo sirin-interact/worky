@@ -106,46 +106,38 @@ def check_qr(page, modules):
     assert inner == [row[1:-1] for row in want[1:-1]], "the code on the screen is not the one that was sent"
 
 
-def relays(page):
-    return section(page, "릴레이").locator(".setting-row")
-
-
-def check_relays(page, daemon):
-    """The relays of a computer. There is none that answers, so a file says that there was one."""
-    expect(relays(page)).to_have_text(["없음"])
-    page.get_by_role("button", name="릴레이 추가").click()
-    field = page.locator(".dialog").get_by_role("combobox", name="릴레이 주소")
-    field.fill("127.0.0.1")
-    expect(page.locator(".dialog [role=alert]")).to_have_text("릴레이 주소가 아닙니다")
-    field.fill("https://Relay.invalid/")
-    expect(page.locator(".dialog [role=option]")).to_have_text("relay.invalid 추가")
-    shot(page, "device-relay-add")
-    page.keyboard.press("Enter")
-    expect(page.locator(".dialog [role=alert]")).to_have_text("릴레이가 응답하지 않습니다")
-    page.keyboard.press("Escape")
-    page.locator(".dialog").wait_for(state="hidden")
-    expect(relays(page)).to_have_text(["없음"])
-
-    daemon.kill()
-    (daemon.config / "relays.json").write_text(json.dumps({"relays": ["relay.invalid", "relay-2.invalid"]}), encoding="utf-8")
-    daemon.start()
-    # Nobody may come in, so it waits at neither.
-    expect(relays(page)).to_have_text(["relay.invalid", "relay-2.invalid"])
+def check_relay(page, daemon):
+    """Whether this computer waits at the relays. No test gets as far as to one of them."""
+    row = section(page, "릴레이").locator(".setting-row")
+    switch = row.get_by_role("switch", name="다른 네트워크에서 접속")
+    # It is on to begin with, and waits while somebody may come in.
+    expect(row).to_have_text("다른 네트워크에서 접속Worky 릴레이")
+    expect(switch).to_be_checked()
     make_link(page)
-    expect(relays(page)).to_have_text(["relay.invalid연결 중…", "relay-2.invalid연결 중…"])
+    expect(row).to_have_text("다른 네트워크에서 접속Worky 릴레이 · 연결 중…")
+    shot(page, "device-relay-link")
     page.keyboard.press("Escape")
     page.locator(".dialog").wait_for(state="hidden")
-    expect(relays(page)).to_have_text(["relay.invalid", "relay-2.invalid"])
-    relays(page).first.get_by_role("button", name="relay.invalid 삭제").click()
-    expect(page.locator(".dialog h1")).to_have_text("relay.invalid 릴레이를 삭제할까요?")
-    page.locator(".dialog button[type=submit]").click()
-    expect(relays(page)).to_have_text(["relay-2.invalid"])
-    shot(page, "device-relays")
-    relays(page).first.get_by_role("button", name="relay-2.invalid 삭제").click()
-    page.locator(".dialog button[type=submit]").click()
-    expect(relays(page)).to_have_text(["없음"])
-    assert json.loads((daemon.config / "relays.json").read_text(encoding="utf-8")) == {"relays": []}
-    print("Relays are added, kept and removed")
+    expect(row).to_have_text("다른 네트워크에서 접속Worky 릴레이")
+    switch.click()
+    expect(switch).not_to_be_checked()
+    shot(page, "device-relay-off")
+    for on in (False, True):
+        daemon.kill()
+        daemon.start()
+        page.reload()
+        open_devices(page)
+        expect(switch).to_be_checked(checked=on)
+        if not on:
+            assert not [r for r in content(make_link(page))["r"] if r.startswith("relay:")], "the link leads through a relay"
+            page.keyboard.press("Escape")
+            page.locator(".dialog").wait_for(state="hidden")
+            switch.click()
+            expect(switch).to_be_checked()
+            assert len([r for r in content(make_link(page))["r"] if r.startswith("relay:")]) == 2, "the link does not lead through the relays"
+            page.keyboard.press("Escape")
+            page.locator(".dialog").wait_for(state="hidden")
+    print("The relay is turned off and on, and stays so")
 
 
 def lock_out(page, name):
@@ -170,7 +162,7 @@ def check(studio, laptop, there, here, root, codes):
     expect(known(laptop).nth(1)).to_contain_text("연결되지 않음")
     assert "an-old-token" not in laptop.evaluate("JSON.stringify(localStorage)")
     shot(laptop, "device-old")
-    check_relays(laptop, here)
+    check_relay(laptop, here)
 
     # What is pasted is looked at before anything is asked.
     laptop.get_by_role("button", name="기기 추가").click()
@@ -181,7 +173,10 @@ def check(studio, laptop, there, here, root, codes):
 
     open_devices(studio)
     expect(allowed(studio)).to_have_text(["없음"])
-    expect(studio.get_by_role("switch")).to_have_count(0)
+    # It was started without a relay, and that is not for the window to change.
+    expect(studio.get_by_role("switch")).to_have_count(1)
+    expect(studio.get_by_role("switch")).to_be_disabled()
+    expect(studio.get_by_role("switch")).not_to_be_checked()
     shot(studio, "device-nobody")
     link = make_link(studio)
     expect(studio.locator(".device-wait")).to_contain_text("기기를 기다리는 중")
@@ -445,7 +440,9 @@ def main():
 
             try:
                 for name in ("studio", "laptop"):
-                    d = Daemon(binary, origin, root / name, env)
+                    # The laptop has its relays, and a proxy that is not there in front of them.
+                    d = Daemon(binary, origin, root / name, env) if name == "studio" else \
+                        Daemon(binary, origin, root / name, {**env, "HTTPS_PROXY": "http://127.0.0.1:9"}, relay=())
                     daemons.append(d)
                     context = browser.new_context(locale="ko-KR", viewport={"width": 1180, "height": 760})
                     context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
