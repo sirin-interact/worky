@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -45,12 +46,19 @@ func (i invitation) link() string {
 		_, last := utf8.DecodeLastRuneInString(i.Name)
 		i.Name = i.Name[:len(i.Name)-last]
 	}
-	routes := make([]string, 0, maxLinkRoutes)
-	for _, route := range i.Routes[:min(len(i.Routes), maxLinkRoutes)] {
-		routes = append(routes, brief(route))
+	// The best relay is always in it: it works when none of the others does.
+	var routes, relays []string
+	for _, route := range i.Routes {
+		if peer.ThroughRelay(route) {
+			relays = append(relays, route)
+		} else {
+			routes = append(routes, brief(route))
+		}
 	}
+	relays = relays[:min(len(relays), 1)]
+	routes = routes[:min(len(routes), maxLinkRoutes-len(relays))]
 	for {
-		i.Routes = routes
+		i.Routes = append(slices.Clone(routes), relays...)
 		data, err := json.Marshal(i)
 		if err != nil {
 			panic(err) // it is a plain struct

@@ -1284,9 +1284,9 @@ over by itself: two hosts would be two lists.
 
 What the daemons say to each other is not part of this protocol. They use TLS
 1.3 with a key for each daemon, on the port that [devices](#devices) use as well.
-A way to a host is written as `tcp://address:port`. A daemon ignores the
-kinds it does not know. A relay can become another kind: it would pass on the
-encrypted bytes and could neither read a list nor pass for a host.
+A way to a host is written as `tcp://address:port`, or as `relay://name` for a
+relay at which it waits. A daemon ignores the kinds it does not know. A relay
+passes on the encrypted bytes and can neither read a list nor pass for a host.
 
 ## Devices
 

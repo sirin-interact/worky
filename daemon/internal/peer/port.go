@@ -28,6 +28,8 @@ const (
 	maxStrangers = 16
 	// So many of them from one address, for others to get in as well.
 	maxFromOne = 6
+	// So many of them through relays, where they can come from anywhere.
+	maxRelayed = 8
 	// The most that is read from someone who is not known yet.
 	maxGreeting = 4 << 10
 	// How long each step may take until someone is known.
@@ -67,6 +69,9 @@ type Options struct {
 	// Share has the network interfaces the port is open on, or "all" for every
 	// one with a private address. Without any it is this machine only.
 	Share []string
+	// Relays has the names of the relays through which others reach this
+	// daemon when they are in no network with it.
+	Relays []string
 }
 
 // Port is where other daemons reach this one. It is not the port the app uses.
@@ -89,10 +94,20 @@ type Port struct {
 	users  map[Kind]bool // who needs the port to be open
 	ln     net.Listener
 	sharer *share.Sharer
+	relays []*relay
+	leave  context.CancelFunc // ends the waiting at the relays
 }
 
 // New returns a Port with the identity in the options' file. It is closed.
 func New(o Options) (*Port, error) {
+	if len(o.Relays) > MaxRelays {
+		return nil, fmt.Errorf("%d relays are the most", MaxRelays)
+	}
+	for _, name := range o.Relays {
+		if err := CheckRelay(name); err != nil {
+			return nil, err
+		}
+	}
 	id, err := LoadIdentity(o.File)
 	if err != nil {
 		return nil, err
@@ -190,8 +205,9 @@ func (p *Port) shut() {
 	}
 	if p.ln != nil {
 		p.ln.Close()
+		p.leave()
 	}
-	p.sharer, p.ln = nil, nil
+	p.sharer, p.ln, p.relays = nil, nil, nil
 }
 
 // listen opens the port. The caller holds netMu.
@@ -232,6 +248,13 @@ func (p *Port) listen() error {
 	}
 	p.ln = ln
 	p.start(func() { _ = p.accept(ln) })
+	ctx, leave := context.WithCancel(p.ctx)
+	p.leave = leave
+	for _, name := range p.Relays {
+		r := &relay{name: name}
+		p.relays = append(p.relays, r)
+		p.start(func() { p.attend(ctx, r) })
+	}
 	slog.Info("open to other daemons", "port", addr.Port())
 	return nil
 }
@@ -255,19 +278,21 @@ func (p *Port) keepPort(port uint16) error {
 
 // Routes returns the ways others can reach this daemon, the likeliest first:
 // a VPN works from anywhere, a network only for who is in it, and a network of
-// containers for nobody else.
+// containers for nobody else. The relays come last, as they are a detour.
 func (p *Port) Routes() []string {
 	p.netMu.Lock()
-	ln, sharer := p.ln, p.sharer
+	ln, sharer, relays := p.ln, p.sharer, nearest(p.relays)
 	p.netMu.Unlock()
 	routes := []string{}
-	if ln == nil {
+	switch {
+	case ln == nil:
 		return routes
+	case sharer == nil:
+		routes = append(routes, "tcp://"+ln.Addr().String())
+	default:
+		routes = arrange(sharer.Shared(), outbound(), sharer.Addr.Port())
 	}
-	if sharer == nil {
-		return append(routes, "tcp://"+ln.Addr().String())
-	}
-	return arrange(sharer.Shared(), outbound(), sharer.Addr.Port())
+	return append(routes[:min(len(routes), maxRoutes-len(relays))], relays...)
 }
 
 // arrange puts the addresses of interfaces in the order of Routes. Each
@@ -344,15 +369,21 @@ func (p *Port) accept(ln net.Listener) error {
 			}
 			return err
 		}
-		if !p.greet(raw) {
-			raw.Close()
-			continue
-		}
-		if !p.start(func() {
-			guard.Do("a connection of another daemon", func() { p.receive(raw) })
-		}) {
-			raw.Close()
-		}
+		p.take(raw)
+	}
+}
+
+// take has a new connection served, when there is room for a stranger.
+func (p *Port) take(raw net.Conn) {
+	if !p.greet(raw) {
+		raw.Close()
+		return
+	}
+	if !p.start(func() {
+		guard.Do("a connection of another daemon", func() { p.receive(raw) })
+	}) {
+		p.met(raw)
+		raw.Close()
 	}
 }
 
@@ -366,11 +397,13 @@ func addressOf(c net.Conn) string {
 func (p *Port) greet(c net.Conn) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	from, all := addressOf(c), 0
-	for _, n := range p.strangers {
-		all += n
+	from, all, far := addressOf(c), 0, 0
+	for who, n := range p.strangers {
+		if all += n; relayed(who) {
+			far += n
+		}
 	}
-	if p.closed || all >= maxStrangers || p.strangers[from] >= maxFromOne {
+	if p.closed || relayed(from) && far >= maxRelayed || all >= maxStrangers || p.strangers[from] >= maxFromOne {
 		return false
 	}
 	p.strangers[from]++

@@ -77,9 +77,8 @@ pnpm dev
 
 ### Use another machine
 
-Worky has no relay server. Machines reach each other over a network they are both
-in: the one at home, or one you already have such as
-[Tailscale](https://tailscale.com). On the other machine, in `daemon/`:
+Machines reach each other over a network they are both in: the one at home, or one
+you already have such as [Tailscale](https://tailscale.com). On the other machine, in `daemon/`:
 
 ```sh
 go run ./cmd/workyd          # in one terminal
