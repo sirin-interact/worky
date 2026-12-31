@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { abilities, argumentsFor, describeOptions, fit, inEffect } from "./options.ts";
+import { abilities, argumentsFor, CLAUDE_VERSIONS, describeOptions, fit, inEffect, NEWEST } from "./options.ts";
 import { joinCommand, splitCommand } from "./util.ts";
 
 const known = { codex: [
@@ -47,7 +47,22 @@ test("what is not picked is as the agent's own settings have it", () => {
   assert.equal(inEffect("codex", { model: "gpt-c" }, { models: { codex: [{ id: "gpt-c", name: "C", efforts: ["low"], effort: "low", fast: false }] } }).effort, "low");
   // Nothing is made up for what is not known.
   assert.equal(describeOptions(inEffect("claude", {}, {}), []), "");
-  assert.equal(inEffect("claude", { model: "claude-opus-4-8" }, {}).effort, undefined);
+  assert.equal(inEffect("claude", { model: "claude-opus-4-1" }, {}).effort, undefined);
+});
+
+test("a version of a Claude model can be picked, with what that one can do", () => {
+  const { models } = abilities("claude");
+  for (const [id, name] of [["claude-opus-4-7", "Opus 4.7"], ["claude-opus-4-8", "Opus 4.8"], ["claude-opus-5-5", "Opus 5.5"], ["claude-opus-5-6", "Opus 5.6"]]) {
+    assert.equal(models.find((m) => m.id === id)?.name, name);
+    assert.deepEqual(argumentsFor("claude", { model: id }), ["--model", id]);
+  }
+  assert.equal(new Set(models.map((m) => m.id)).size, models.length);
+  for (const id of NEWEST) assert.ok(CLAUDE_VERSIONS.some((m) => m.id === id), id);
+  assert.equal(inEffect("claude", { model: "claude-opus-4-7" }).effort, "xhigh");
+  const old = abilities("claude", {}, "claude-opus-4-6");
+  assert.deepEqual(fit({ effort: "xhigh", fast: true, ultracode: true }, old), { options: { effort: "high" }, lowered: { from: "xhigh", to: "high" } });
+  assert.deepEqual(fit({ effort: "high", fast: true }, abilities("claude", {}, "claude-haiku-4-5")).options, {});
+  assert.equal(abilities("claude", {}, "claude-opus-5-5").fast, true);
 });
 
 test("a model of Antigravity that names its effort takes no other", () => {

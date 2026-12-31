@@ -421,6 +421,7 @@ func run(ctx context.Context, o *options) error {
 	sessions.SetCodex(codexes.Start)
 	// The agents that the app can show, each by its own source.
 	agents := agentview.New(sessions, filepath.Join(dir, "sent"), claude.New, codexes.New)
+	sessions.SetFiles(filepath.Join(dir, "sent"))
 	defer agents.Close()
 	accounts, err := account.Open(account.Options{
 		File: filepath.Join(dir, "accounts.json"), Dir: filepath.Join(dir, "accounts"), Projects: projects,

@@ -308,9 +308,21 @@ func pickerTop(s *vt.Screen) int {
 	return y
 }
 
+// version is the whole name of one version of a model.
+var version = regexp.MustCompile(`^claude-[a-z]+-\d+(?:-\d{1,2})?$`)
+
 // find returns the row for a model: one with its name, or else the one that says
-// what Claude uses by itself, when that is the same.
+// what Claude uses by itself, when that is the same. A version of a model is only
+// in a row that is about this version.
 func (p picker) find(name string) int {
+	if version.MatchString(name) {
+		for i := range p.names {
+			if p.model(i) == name {
+				return i
+			}
+		}
+		return -1
+	}
 	kind := strings.TrimPrefix(strings.ToLower(name), "claude-")
 	kind, _, _ = strings.Cut(kind, "-")
 	if i := slices.IndexFunc(p.names, func(n string) bool { return strings.EqualFold(n, kind) }); i >= 0 {
@@ -388,6 +400,12 @@ func (c *Source) SetModel(ctx context.Context, name, effort string) error {
 		}
 	})
 	c.mu.Unlock()
+	if version.MatchString(name) && p.find(name) < 0 {
+		if !c.shut(ctx, look) {
+			return agentview.ErrDialog
+		}
+		return c.nameModel(ctx, look, name)
+	}
 	p, err = c.pick(keys, look, p, name, effort)
 	if err != nil {
 		c.shut(ctx, look)
@@ -407,6 +425,57 @@ func (c *Source) SetModel(ctx context.Context, name, effort string) error {
 	}
 	c.a.Set(func(s *agentview.State) { s.Effort = first(p.effort, s.Effort) })
 	return nil
+}
+
+// nameModel takes a version that the list does not have. Claude has no way to do
+// that for this session only: the sessions to come begin with it as well, which
+// the app says before. The effort is the one that Claude keeps for the model.
+func (c *Source) nameModel(ctx context.Context, look screen, name string) error {
+	keys, cancel := context.WithTimeout(ctx, keysLimit)
+	defer cancel()
+	command := "/model " + name
+	c.type_(pastes(command))
+	if _, err := c.see(keys, look, drawLimit, func(in input) bool { return in.holds(command) }); err != nil {
+		_ = c.undo(ctx, look, err)
+		return errModel
+	}
+	c.sess.Submits(command)
+	c.sess.Tuned()
+	c.type_(keySubmit)
+	if _, err := c.see(ctx, look, drawLimit, isEmpty); err != nil {
+		return err
+	}
+	// It asks its provider for the model first, and says what came of it.
+	if took, _ := await(ctx, c, look, modelLimit, func(s *vt.Screen) (took, ok bool) { return tookModel(s, command) }); !took {
+		return errNoModel
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.changes(name)
+	c.a.Set(func(s *agentview.State) { s.Effort = "" }) // which a hook tells
+	return nil
+}
+
+// modelLimit is how long Claude may take to find out about a model.
+const modelLimit = 12 * time.Second
+
+// tookModel reads under a command on the screen whether that has set the model.
+// ok is false while it says nothing. What is further up is about earlier ones.
+func tookModel(s *vt.Screen, command string) (took, ok bool) {
+	if s == nil {
+		return false, false
+	}
+	said := ""
+	for y := s.Rows - 1; y >= 0; y-- {
+		text := strings.TrimSpace(s.Text(y))
+		if strings.HasSuffix(text, command) {
+			return strings.Contains(said, "Set model to"), strings.HasPrefix(said, "⎿")
+		}
+		if text != "" {
+			said = text
+		}
+	}
+	return false, false
 }
 
 // shut closes the list of models if it is open. It has the focus then, so the key

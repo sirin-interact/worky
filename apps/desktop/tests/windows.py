@@ -262,8 +262,8 @@ class Tour:
         options = page.locator(".popover")
         expect(options.get_by_role("radio", name=t("Default model", "기본 모델"))).to_be_focused()
         self.press("ArrowDown", "ArrowDown", "Enter")
-        expect(options.get_by_role("radio", name="Opus")).to_be_checked()
-        for _ in range(10):
+        expect(options.get_by_role("radio", name="Opus", exact=True)).to_be_checked()
+        for _ in range(30):
             if page.evaluate("document.activeElement.closest('[aria-label=Effort]') !== null"):
                 break
             self.press("ArrowDown")

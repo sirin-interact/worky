@@ -19,9 +19,12 @@ var (
 		"auto": "⏵⏵ auto mode on (shift+tab to cycle)", "bypassPermissions": "⏵⏵ bypass permissions on (shift+tab to cycle)",
 		"dontAsk": "⏵⏵ don't ask on (shift+tab to cycle)",
 	}
-	modelIDs    = []string{"claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5"}
+	modelIDs    = []string{"claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-5"}
 	effortNames = []string{"low", "medium", "high", "xhigh", "max"}
 )
+
+// listed is how many of the models the list has. The others are there by name.
+const listed = 4
 
 // slowDraw is longer than the daemon waits before it goes back.
 const slowDraw = 2400 * time.Millisecond
@@ -62,7 +65,7 @@ func (l *models) move(key string) {
 	case "\x1b[A":
 		l.at = max(0, l.at-1)
 	case "\x1b[B":
-		l.at = min(len(modelIDs)-1, l.at+1)
+		l.at = min(listed-1, l.at+1)
 	case "\x1b[C":
 		l.effort = min(len(effortNames)-1, l.effort+1)
 	case "\x1b[D":
@@ -73,8 +76,12 @@ func (l *models) move(key string) {
 // takeModel changes to a model by its name, which opens no list and makes it the
 // default.
 func (s *standin) takeModel(name string, told func(string)) {
+	s.say("❯ /model " + name)
+	s.draw()
+	time.Sleep(700 * time.Millisecond) // it asks its provider
 	i := slices.IndexFunc(modelIDs, func(id string) bool { return strings.Contains(id, name) })
 	if i < 0 {
+		s.say("  ⎿  Model '" + name + "' not found")
 		told("Model '" + name + "' not found")
 		return
 	}
@@ -82,6 +89,7 @@ func (s *standin) takeModel(name string, told func(string)) {
 	s.model = i
 	s.mu.Unlock()
 	_ = os.WriteFile(filepath.Join(s.home, ModelFile), []byte(modelIDs[i]), 0o600)
+	s.say("  ⎿  Set model to " + modelIDs[i])
 	told("Set model to " + modelIDs[i])
 }
 
@@ -89,6 +97,9 @@ func (s *standin) takeModel(name string, told func(string)) {
 func (s *standin) chooseModel(told func(string)) {
 	s.mu.Lock()
 	l := &models{is: s.model, at: s.model, effort: s.effort, chosen: make(chan byte, 1)}
+	if l.at >= listed {
+		l.at = 0
+	}
 	s.list = l
 	s.mu.Unlock()
 	s.draw()

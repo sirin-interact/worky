@@ -31,7 +31,8 @@ const Version = "2.1.354"
 const (
 	// EnvSpeed makes everything go faster by this factor.
 	EnvSpeed = "WORKY_STANDIN_SPEED"
-	// EnvTrust has it ask first whether to trust the directory.
+	// EnvTrust has it ask first whether to trust the directory, or something else
+	// when it is a question.
 	EnvTrust = "WORKY_STANDIN_TRUST"
 	// EnvAuto gives it the auto mode.
 	EnvAuto = "WORKY_STANDIN_AUTO"
@@ -116,8 +117,9 @@ type dialog struct {
 	title   string
 	options []string
 	at      int
-	esc     int  // what Escape chooses
-	menu    bool // one that has nothing to do with a tool, and takes no paste
+	esc     int    // what Escape chooses
+	folder  string // that the question is about, which has no numbers then
+	menu    bool   // one that has nothing to do with a tool, and takes no paste
 	chosen  chan int
 }
 
@@ -150,6 +152,9 @@ func Main(args []string) int {
 				fmt.Fprintln(os.Stderr, "cannot read the settings:", err)
 				return 1
 			}
+		case "--model":
+			i++
+			s.model = max(0, slices.Index(modelIDs, args[i]))
 		case "--permission-mode":
 			i++
 			s.mode = args[i]
@@ -195,11 +200,20 @@ func Main(args []string) int {
 	}
 	keys := whole(read)
 	fmt.Print("\x1b[?2004h\x1b]0;Claude Code\a")
-	if os.Getenv(EnvTrust) != "" {
+	if asks := os.Getenv(EnvTrust); asks != "" {
 		d := &dialog{title: "Trust this folder?", options: []string{"No, exit", "Yes, I trust this folder"}, menu: true, chosen: make(chan int, 1)}
+		if strings.HasSuffix(asks, "?") {
+			d.title = asks
+		} else {
+			d.folder = s.cwd
+		}
 		s.open(d)
+		again := time.NewTicker(300 * time.Millisecond)
+		defer again.Stop()
 		for trusted := false; !trusted; {
 			select {
+			case <-again.C:
+				s.draw() // the size can have changed
 			case p, ok := <-keys:
 				if !ok {
 					return 0
@@ -219,7 +233,16 @@ func Main(args []string) int {
 		source = "resume"
 		s.last("")
 	}
-	go s.start(source)
+	go func() {
+		s.start(source)
+		// The task of a session, which has a guide in front of it.
+		if n := len(args); n > 0 && strings.Contains(args[n-1], "\n") {
+			s.mu.Lock()
+			s.box = args[n-1]
+			s.mu.Unlock()
+			s.submit(false)
+		}
+	}()
 	s.draw()
 	tick := time.NewTicker(300 * time.Millisecond)
 	defer tick.Stop()
@@ -297,10 +320,19 @@ func (s *standin) draw() {
 	if len(s.dialogs) > 0 {
 		d := s.dialogs[0]
 		bottom = append(bottom, rule, " "+d.title)
+		if d.folder != "" {
+			bottom = append(bottom, "")
+			bottom = append(bottom, wrap(" "+d.folder, s.cols-1)...)
+			bottom = append(bottom, "", " Files here can run code without asking.", "")
+		}
 		for i, o := range d.options {
 			mark := "   "
 			if i == d.at && (s.box == "" || d.menu) {
 				mark = " ❯ "
+			}
+			if d.folder != "" {
+				bottom = append(bottom, mark+o)
+				continue
 			}
 			bottom = append(bottom, fmt.Sprintf("%s%d. %s", mark, i+1, o))
 		}

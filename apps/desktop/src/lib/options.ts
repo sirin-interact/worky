@@ -26,9 +26,33 @@ const CLAUDE: AgentModel[] = [
   { id: "haiku", name: "Haiku", efforts: COMMON_EFFORTS, effort: "medium", fast: false },
 ];
 
+/** One version of a model. Those before Opus 4.7 have no xhigh, and Haiku 4.5 has no effort to set. */
+const version = (id: string, effort?: string, fast = false, efforts = COMMON_EFFORTS): AgentModel =>
+  ({ id, name: modelName(id), efforts, ...(effort ? { effort } : {}), fast });
+const WITHOUT_XHIGH = COMMON_EFFORTS.filter((step) => step !== "xhigh");
+
+/** The versions there are by their whole names, as Claude Code's documentation has them. */
+export const CLAUDE_VERSIONS: AgentModel[] = [
+  version("claude-opus-5-6", "medium"),
+  version("claude-opus-5-5", "medium", true),
+  version("claude-opus-5", "high", true),
+  version("claude-opus-4-8", "high"),
+  version("claude-opus-4-7", "xhigh"),
+  version("claude-opus-4-6", "high", false, WITHOUT_XHIGH),
+  version("claude-sonnet-5-6", "medium"),
+  version("claude-sonnet-5-5", "medium"),
+  version("claude-sonnet-5", "high"),
+  version("claude-sonnet-4-6", "high", false, WITHOUT_XHIGH),
+  version("claude-fable-5-2", "medium", true),
+  version("claude-fable-5-1", "high"),
+  version("claude-fable-5", "high"),
+  version("claude-haiku-5-5", "medium"),
+  version("claude-haiku-4-5", undefined, false, []),
+];
+
 // What those names stood for when this was written. Settings that know only older
 // models say nothing of the one that runs.
-const NEWEST = ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"];
+export const NEWEST = ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"];
 
 export interface Abilities {
   models: AgentModel[];
@@ -39,7 +63,7 @@ export interface Abilities {
 
 /** What can be set for an agent, given the model picked for it. */
 export function abilities(agent: string, known: Record<string, AgentModel[]> = {}, model?: string): Abilities {
-  const models = agent === "claude" ? CLAUDE : known[agent] ?? [];
+  const models = agent === "claude" ? [...CLAUDE, ...CLAUDE_VERSIONS] : known[agent] ?? [];
   const picked = models.find((m) => m.id === model);
   // The id of a model of Antigravity's can end in its effort, which is then set.
   if (agent === "agy") return { models, efforts: COMMON_EFFORTS.some((e) => model?.endsWith("-" + e)) ? [] : COMMON_EFFORTS, fast: false, ultracode: false };
@@ -48,7 +72,8 @@ export function abilities(agent: string, known: Record<string, AgentModel[]> = {
     models,
     efforts: picked?.efforts ?? COMMON_EFFORTS,
     fast: picked?.fast ?? true,
-    ultracode: agent === "claude",
+    // It works at xhigh.
+    ultracode: agent === "claude" && (picked?.efforts ?? COMMON_EFFORTS).includes("xhigh"),
   };
 }
 

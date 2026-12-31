@@ -3,11 +3,12 @@
 // here. How full its context is stands there too, see AgentContext.
 
 import type { AgentMode, AgentStatus } from "@worky/protocol";
+import { useRef } from "preact/hooks";
 
 import { modelName } from "../lib/agents.ts";
 import { modeLook, type Sign } from "../lib/agentWords.ts";
 import { t } from "../lib/i18n.ts";
-import { abilities, fit, type Told } from "../lib/options.ts";
+import { abilities, CLAUDE_VERSIONS, fit, NEWEST, type Told } from "../lib/options.ts";
 import { openMenu, type MenuItem } from "./Menu.tsx";
 
 /** The marks that Claude Code has for its modes. Fonts draw them as pictures of their own. */
@@ -42,15 +43,20 @@ export function ModeButton({ agent, status, waits, set }: Props & { set: (mode: 
   );
 }
 
-export function ModelButton({ agent, status, waits, told, set }: Props & { told: Told; set: (model: string, effort?: string) => void }) {
+export function ModelButton({ agent, status, waits, told, versions, set }: Props & { told: Told; /** Whether one version can be picked, and not only the newest of a kind. */ versions: boolean; set: (model: string, effort?: string) => void }) {
+  const button = useRef<HTMLButtonElement>(null);
   const all = abilities(agent, told.models);
   const model = status.model && modelName(status.model, all.models);
   const words = [model, status.effort].filter(Boolean).join(" · ");
   if (!status.can.includes("set_model") || !all.models.length) return words ? <span class="cut" title={inTerminal()}>{words}</span> : null;
-  // Claude Code tells the whole name of a model, and the list has only its kind.
-  const is = all.models.find((m) => m.id === status.model) ?? all.models.find((m) => status.model.startsWith(`claude-${m.id}-`));
-  const able = abilities(agent, told.models, is?.id);
-  const items: (MenuItem | null)[] = all.models.map((m) => ({
+  const whole = status.model.replace(/\[1m\]$/, "").replace(/-\d{8}$/, "");
+  const exact = all.models.find((m) => m.id === whole);
+  const older = agent === "claude" && !!exact && whole.startsWith("claude-") && !NEWEST.includes(whole);
+  // Claude Code tells the whole name of a model, and the first list has only its kind.
+  const kinds = agent === "claude" ? all.models.filter((m) => !CLAUDE_VERSIONS.includes(m)) : all.models;
+  const is = older ? undefined : kinds.find((m) => m.id === status.model) ?? kinds.find((m) => whole.startsWith(`claude-${m.id}-`));
+  const able = abilities(agent, told.models, exact?.id ?? is?.id);
+  const items: (MenuItem | null)[] = kinds.map((m) => ({
     label: modelName(m.id, all.models), checked: m === is,
     onPick: () => {
       if (m === is) return;
@@ -58,10 +64,18 @@ export function ModelButton({ agent, status, waits, told, set }: Props & { told:
       set(m.id, effort === status.effort ? undefined : effort);
     },
   }));
+  if (agent === "claude" && versions) items.push({
+    label: t("Other versions…", "다른 버전…"), hint: older ? modelName(whole) : undefined, checked: older,
+    // Claude Code takes them by their names only, and keeps the last one it was given so.
+    onPick: () => button.current && openMenu(button.current, [
+      { label: t("New sessions will start with it too", "새 세션의 기본 모델도 바뀝니다"), disabled: true, onPick: () => {} }, null,
+      ...CLAUDE_VERSIONS.filter((m) => !NEWEST.includes(m.id)).map((m) => ({ label: m.name, checked: m === exact, onPick: () => { if (m !== exact) set(m.id); } })),
+    ]),
+  });
   // The effort goes with a model, so that has to be known.
   if (status.model && able.efforts.length) {
     items.push(null, ...able.efforts.map((effort) => ({ label: effort, checked: effort === status.effort, onPick: () => { if (effort !== status.effort) set(status.model, effort); } })));
   }
-  return <button type="button" class="cut" aria-haspopup="menu" title={t("Model and effort", "모델과 effort")} disabled={waits}
+  return <button ref={button} type="button" class="cut" aria-haspopup="menu" title={t("Model and effort", "모델과 effort")} disabled={waits}
     onClick={(e) => openMenu(e.currentTarget, items)}><span class="cut">{words || t("Model", "모델")}</span></button>;
 }

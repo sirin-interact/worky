@@ -72,7 +72,8 @@ function About({ ask }: { ask: AgentAsk }) {
   const plan = useWhole(kind === "plan" ? text : undefined);
   useEffect(() => { if (plan.rest) void plan.load(); }, [plan.rest, plan.text.length]);
   if (kind === "plan") return <div class="cli-about scroll" tabIndex={0} role="region" aria-label={t("Plan", "계획")}><Talk text={plan.text} /></div>;
-  if (kind === "trust") return empty(text) ? null : <div class="cli-io"><span>{t("Folder", "폴더")}</span><pre>{text!.text}</pre></div>;
+  if (kind === "trust") return <>{!empty(text) && <div class="cli-io folder"><span>{t("Folder", "폴더")}</span><pre>{text!.text}</pre></div>}
+    <p class="cli-note">{t("What is in the folder can run commands without asking. Go on only if you know where it comes from.", "폴더 안의 설정이 확인 없이 명령을 실행할 수 있습니다. 출처를 아는 폴더일 때만 시작하세요.")}</p></>;
   if (!empty(tool?.patch)) return <div class="cli-about scroll" tabIndex={0} role="region" aria-label={t("Changes", "바뀌는 내용")}><Diff patch={tool!.patch!} limit={60} /></div>;
   if (empty(tool?.input)) return tool?.what && tool.type !== "edit" && tool.type !== "read" ? <div class="cli-io"><span>Input</span><pre>{tool.what}</pre></div> : null;
   return <div class="cli-io scroll" tabIndex={-1}><span>Input</span><pre><Output text={tool!.input!} limit={8} /></pre></div>;

@@ -18,8 +18,8 @@ import { closePopover, openPopover } from "./Popover.tsx";
 import { Switch } from "./SettingControls.tsx";
 
 const SHELLS = ["pwsh", "powershell", "cmd", "bash", "zsh", "fish", "nu", "sh"];
-/** The most rows that are in sight at once. */
-const ROWS = 8;
+/** The most rows that are in sight at once. Half a one tells that there are more. */
+const ROWS = 10.5;
 
 /** Up and down lead from line to line, left and right along one. */
 function step(event: KeyboardEvent & { currentTarget: HTMLElement }) {
@@ -72,7 +72,7 @@ export function StartOptions({ host, projectId, start, pick }: { host: Host; pro
   const ready = commandOf(host, start.value)?.length !== 0;
   const row = (key: string, name: string, on: boolean, choose: () => void, aside?: string) => <button key={key} type="button" data-line data-first={on || undefined} class={classes("row", on && "on")} tabIndex={on ? 0 : -1}
     role="radio" aria-checked={on} onClick={() => { choose(); setTyping(false); }} onDblClick={() => pick?.()}
-    onKeyDown={(e) => { if (e.key === "Enter" && on && pick) { e.preventDefault(); pick(); } }}><span class="cut grow">{name}</span>{aside && <span class="aside cut">{aside}</span>}{on && <Icon name="check" size={14} color="var(--muted)" />}</button>;
+    onKeyDown={(e) => { if (e.key === "Enter" && on && pick) { e.preventDefault(); pick(); } }}><span class="cut grow">{name}</span>{aside && <span class="aside cut" aria-hidden={key ? true : undefined}>{aside}</span>}{on && <Icon name="check" size={14} color="var(--muted)" />}</button>;
   const known = !options.model || able.models.some((m) => m.id === options.model);
   const naming = typing || !able.models.length || !known;
   const efforts = able.efforts.length ? able.efforts : COMMON_EFFORTS;
@@ -92,7 +92,7 @@ export function StartOptions({ host, projectId, start, pick }: { host: Host; pro
         {shells.map((id) => row(id, shellName(id), shell === id, () => set({ shell: id })))}
       </> : <>
         {row("", t("Default model", "기본 모델"), !options.model, () => change({ ...options, model: undefined }), own && modelName(own, able.models))}
-        {able.models.map((m) => row(m.id, m.name, m.id === options.model, () => change({ ...options, model: m.id })))}
+        {able.models.map((m) => row(m.id, m.name, m.id === options.model, () => change({ ...options, model: m.id }), agent === "claude" && !m.id.startsWith("claude-") ? t("Latest", "최신") : undefined))}
         {naming ? <label class="row naming" data-line><input class="mono" aria-label={t("Model name", "모델 이름")} placeholder={t("Model name", "모델 이름")} value={known && able.models.length ? "" : options.model ?? ""} spellcheck={false} autoComplete="off"
           ref={(el) => { if (el && typing && !el.dataset.met) { el.dataset.met = "1"; el.focus(); } }}
           onInput={(e) => change({ ...options, model: e.currentTarget.value.trim() || undefined })}
@@ -136,12 +136,12 @@ export function useStart(host?: Host, first?: Start): Signal<Start> {
 }
 
 /** Starts what is picked, with something to do if there is any. */
-export async function launch(ws: Workspace, start: Start, request = "", target: Pane = "main"): Promise<boolean> {
+export async function launch(ws: Workspace, start: Start, request = "", target: Pane = "main", files: string[] = []): Promise<boolean> {
   const command = commandOf(ws.host, start);
   if (start.written !== undefined && !command?.length) { report(t("Enter a command.", "명령을 입력하세요.")); return false; }
-  if (request && !takesRequest(ws.host, start)) { report(t("This one can't be started with a request.", "요청을 보낼 수 없는 에이전트입니다.")); return false; }
+  if ((request || files.length) && !takesRequest(ws.host, start)) { report(t("This one can't be started with a request.", "요청을 보낼 수 없는 에이전트입니다.")); return false; }
   rememberStart(ws.host, start);
-  return startLauncher(ws, start.agent, target, command, request, start.account);
+  return startLauncher(ws, start.agent, target, command, request, start.account, true, files);
 }
 
 function Launch({ ws, target }: { ws: Workspace; target: Pane }) {

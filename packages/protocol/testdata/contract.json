@@ -1487,7 +1487,8 @@
         "sleepAfter?": "number",
         "taskAgents?": [
           "string"
-        ]
+        ],
+        "uploads?": "string"
       }
     },
     "project.add": {
@@ -2023,6 +2024,9 @@
         "env?": {
           "map": "string"
         },
+        "files?": [
+          "string"
+        ],
         "name?": "string",
         "rows": "number",
         "task?": "string"
@@ -2067,6 +2071,7 @@
           },
           "model": "string",
           "name": "string",
+          "opening?": "boolean",
           "question?": {
             "id": "string",
             "message": "string",
@@ -2145,6 +2150,7 @@
             },
             "model": "string",
             "name": "string",
+            "opening?": "boolean",
             "question?": {
               "id": "string",
               "message": "string",
@@ -2227,6 +2233,7 @@
           },
           "model": "string",
           "name": "string",
+          "opening?": "boolean",
           "question?": {
             "id": "string",
             "message": "string",
@@ -2318,6 +2325,7 @@
           },
           "model": "string",
           "name": "string",
+          "opening?": "boolean",
           "question?": {
             "id": "string",
             "message": "string",
@@ -3441,6 +3449,7 @@
         },
         "model": "string",
         "name": "string",
+        "opening?": "boolean",
         "question?": {
           "id": "string",
           "message": "string",
@@ -3515,6 +3524,7 @@
         },
         "model": "string",
         "name": "string",
+        "opening?": "boolean",
         "question?": {
           "id": "string",
           "message": "string",

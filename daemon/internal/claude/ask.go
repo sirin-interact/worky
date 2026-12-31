@@ -314,7 +314,10 @@ type decision struct {
 }
 
 // Answer passes an answer on.
-func (c *Source) Answer(_ context.Context, ask protocol.AgentAsk, p protocol.AgentAnswerParams) error {
+func (c *Source) Answer(ctx context.Context, ask protocol.AgentAsk, p protocol.AgentAnswerParams) error {
+	if ask.Kind == protocol.AskTrust {
+		return c.answerTrust(ctx, p.Choice)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	a := c.asks[ask.ID]

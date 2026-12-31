@@ -65,6 +65,9 @@ type HostInfo struct {
 	TaskAgents []string `json:"taskAgents,omitempty"`
 	// SleepAfter is how many minutes an agent rests before it is put to sleep.
 	SleepAfter *int `json:"sleepAfter,omitempty"`
+	// Uploads is the directory for files that go along with the task of a new
+	// session.
+	Uploads string `json:"uploads,omitempty"`
 }
 
 type Repository struct {

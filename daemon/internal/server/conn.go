@@ -229,7 +229,7 @@ func (c *conn) handshake() bool {
 		ClientID:     c.clientID,
 		Daemon:       protocol.Program{Name: "workyd", Version: c.srv.Version},
 		Host:         protocol.Host{Hostname: hostname, OS: protocol.HostOS(runtime.GOOS)},
-		Capabilities: append(slices.Clone(protocol.DesktopMethods), protocol.TaskOptionsV1, protocol.MethodSessionAnswer),
+		Capabilities: append(slices.Clone(protocol.DesktopMethods), protocol.TaskOptionsV1, protocol.TaskFilesV1, protocol.MethodSessionAnswer),
 		TaskAgents:   session.TaskAgents(),
 	}
 	result.Capabilities = append(result.Capabilities, protocol.FolderMethods...)
@@ -238,6 +238,7 @@ func (c *conn) handshake() bool {
 	}
 	if c.srv.Agents != nil {
 		result.Capabilities = append(result.Capabilities, protocol.AgentMethods...)
+		result.Capabilities = append(result.Capabilities, protocol.AgentModelVersions)
 	}
 	if c.srv.Teams != nil {
 		result.Capabilities = append(result.Capabilities, protocol.TeamMethods...)

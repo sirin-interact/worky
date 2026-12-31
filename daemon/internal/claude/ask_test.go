@@ -281,22 +281,66 @@ func TestMenu(t *testing.T) {
 	}
 }
 
-// Before the user trusts the directory there is nothing to read, and no key may
-// go to the question.
+// Before the user trusts the directory there is only that question. It is passed
+// on, no key goes to it but for an answer, and it is over wherever that is given.
 func TestTrust(t *testing.T) {
 	d := start(t)
-	s := d.launch(map[string]string{claudetest.EnvTrust: "1"})
-	screen(t, s, "Trust this folder?")
-	time.Sleep(300 * time.Millisecond)
-	if s.Info().Readable {
-		t.Fatal("it can be read")
+	// The folder can have another name for Claude, as behind a link.
+	isWork := func(path string) bool {
+		is, err := os.Stat(path)
+		work, werr := os.Stat(d.work)
+		return err == nil && werr == nil && os.SameFile(is, work)
 	}
-	a, perr := d.hub.Agent(s.Info().ID)
-	if perr != nil {
-		t.Fatal(perr)
+	begin := func() (*session.Session, *client, protocol.AgentAsk) {
+		s := d.launch(map[string]string{claudetest.EnvTrust: "1"})
+		c := d.open(s)
+		ask := c.asked(1)[0]
+		if ask.Kind != protocol.AskTrust || !ask.Here || ask.Text == nil || !isWork(ask.Text.Text) || len(ask.Choices) != 2 || ask.Choices[0].Rule != ask.Text.Text {
+			t.Fatalf("it asks %+v", ask)
+		}
+		return s, c, ask
 	}
-	if _, perr := a.Send(context.Background(), protocol.AgentSendParams{ID: "message-x", Text: "2"}); perr == nil || perr.Code != protocol.ErrInvalidRequest {
+	s, c, ask := begin()
+	if _, perr := c.a.Send(context.Background(), protocol.AgentSendParams{ID: "message-x", Text: "2"}); perr == nil || perr.Code != protocol.ErrInvalidRequest {
 		t.Errorf("a message before that: %v", perr)
+	}
+	if perr := c.a.Answer(context.Background(), protocol.AgentAnswerParams{AskID: ask.ID, Choice: "nonsense"}); perr == nil {
+		t.Error("an answer that is none is taken")
+	}
+	until(t, "the session waits", func() bool { state := s.Info().State; return state != nil && *state == protocol.StateWaiting })
+	time.Sleep(300 * time.Millisecond)
+	screen(t, s, "❯ No, exit") // nobody has answered by itself
+	c.answer(protocol.AgentAnswerParams{AskID: ask.ID, Choice: "trust"})
+	c.asked(0)
+	until(t, "Claude is there", s.Heard)
+	c.send("hello")
+	c.says("text done You said:|hello")
+
+	// In the terminal.
+	s, c, _ = begin()
+	s.Input([]byte("\x1b[B\r"))
+	c.asked(0)
+	c.send("hello")
+	c.says("text done You said:|hello")
+
+	// With a no Claude ends.
+	s, c, ask = begin()
+	c.answer(protocol.AgentAnswerParams{AskID: ask.ID, Choice: "leave"})
+	until(t, "the session has ended", func() bool { return s.Info().Status == protocol.StatusExited })
+	c.asked(0)
+	if perr := c.a.Answer(context.Background(), protocol.AgentAnswerParams{AskID: ask.ID, Choice: "trust"}); perr == nil {
+		t.Error("it is answered twice")
+	}
+}
+
+// Something else that Claude asks first is for the terminal alone.
+func TestAsksSomethingElseFirst(t *testing.T) {
+	d := start(t)
+	s := d.launch(map[string]string{claudetest.EnvTrust: "Use this server?"})
+	screen(t, s, "Use this server?")
+	time.Sleep(500 * time.Millisecond)
+	if info := s.Info(); info.Readable || !info.Opening {
+		t.Fatalf("readable %v, opening %v", info.Readable, info.Opening)
 	}
 	s.Input([]byte("\x1b[B\r"))
 	c := d.open(s)

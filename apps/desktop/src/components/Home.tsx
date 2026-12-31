@@ -11,6 +11,7 @@ import {
   allWorkspaces, connectionDetail, counts, dialog, hosts, isAway, now, reconnectHost, select, showTab, startLauncher, type Workspace,
 } from "../lib/store.ts";
 import { ago } from "../lib/util.ts";
+import { Greeting } from "./Greeting.tsx";
 import { QuickTask } from "./QuickTask.tsx";
 import { openLaunch } from "./Options.tsx";
 import { Asked, isAsked } from "./Questions.tsx";
@@ -86,7 +87,7 @@ export function TaskStart({ ws }: { ws: Workspace }) {
   const asks = offered(ws.host).some((l) => installed(ws.host, l.id) && takesRequest(ws.host, startOf(ws.host, l.id)));
   // The folder of a worker says how it does, and has nothing else started in it.
   if (isAsked(ws)) return <section class="sheet"><div class="body" /><Asked ws={ws} /></section>;
-  if (asks) return <section class="sheet"><div class="body" /><QuickTask key={ws.key} ws={ws} /></section>;
+  if (asks) return <section class="sheet"><div class="body"><Greeting detail={ws.project.name + (ws.branch && " · " + ws.branch)} /></div><QuickTask key={ws.key} ws={ws} /></section>;
   return (
     <div class="home scroll"><div class="home-body">
       <h1 class="cut">{ws.title}</h1>

@@ -8,7 +8,7 @@ import { MAX_AGENT_MESSAGE, MAX_FILE_CHUNK, type AgentAnswerParams, type AgentCo
 import { t } from "./i18n.ts";
 import { sentName } from "./agentFiles.ts";
 import { join } from "./paths.ts";
-import { clientOf, hostOf, hosts, report, select, sessions, showTab, supports, type Host, type Workspace } from "./store.ts";
+import { clientOf, hostOf, hosts, report, say, select, sessions, showTab, supports, type Host, type Workspace } from "./store.ts";
 import { holdsUnsent } from "./unsent.ts";
 import { toBase64 } from "./util.ts";
 
@@ -40,6 +40,7 @@ export interface Draft {
 
 const EMPTY: Draft = { text: "", files: [] };
 const inTerminal = signal<Record<string, boolean>>({});
+const uncovered = signal<Record<string, boolean>>({});
 const unfolded = signal<Record<string, boolean>>({});
 const docks = signal<Record<string, Dock | undefined>>({});
 const drafts = signal<Record<string, Draft>>({});
@@ -55,6 +56,13 @@ export const saidFrom = (id: string): readonly string[] => said.get(id) ?? [];
 /** Whether the app can draw what the agent of a session does. */
 export const isReadable = (host: Host, session: Session): boolean => !!session.readable && supports(host, "agent.open");
 export const showsView = (host: Host, session: Session): boolean => isReadable(host, session) && !inTerminal.value[session.id];
+/** Whether it will be able to in a moment, and nobody has asked for the terminal meanwhile. */
+export const opensView = (host: Host, session: Session): boolean =>
+  !!session.opening && session.status === "running" && supports(host, "agent.open") && !inTerminal.value[session.id] && !uncovered.value[session.id];
+/** Has the terminal shown until the view is there. */
+export function uncover(session: Session): void {
+  uncovered.value = { ...uncovered.peek(), [session.id]: true };
+}
 export const isUnfolded = (id: string): boolean => !!unfolded.value[id];
 export const dockOf = (id: string): Dock | undefined => docks.value[id];
 export const draftOf = (id: string): Draft => drafts.value[id] ?? EMPTY;
@@ -101,7 +109,7 @@ holdsUnsent(() => {
 effect(() => {
   if (!hosts.value.length || hosts.value.some((host) => !host.ready)) return;
   const alive = new Set(Object.values(sessions.value).flat().map((session) => session.id));
-  for (const kept of [inTerminal, unfolded, docks, drafts, outgoing]) {
+  for (const kept of [inTerminal, uncovered, unfolded, docks, drafts, outgoing]) {
     const list = kept.peek() as Record<string, unknown>;
     if (Object.keys(list).every((id) => alive.has(id))) continue;
     (kept as { value: Record<string, unknown> }).value = Object.fromEntries(Object.entries(list).filter(([id]) => alive.has(id)));
@@ -154,14 +162,25 @@ export async function sendMessage(hostId: string, sessionId: string, text: strin
 
 /** Puts a message that waits back into the input, in front of what is there. */
 export async function takeBack(hostId: string, sessionId: string, id: string): Promise<void> {
+  const back = await recall(hostId, sessionId, id);
+  if (!back) return;
+  const draft = drafts.peek()[sessionId] ?? EMPTY;
+  setDraft(sessionId, { text: [back.text, draft.text].filter(Boolean).join("\n"), files: [...back.files, ...draft.files] });
+}
+
+/** The messages that were taken out of a queue, which the status may still have for a moment. */
+const recalled = signal<ReadonlySet<string>>(new Set());
+export const isRecalled = (id: string): boolean => recalled.value.has(id);
+
+/** Takes a message that waits out of the queue, and returns it if the agent has not read it yet. */
+export async function recall(hostId: string, sessionId: string, id: string): Promise<Draft | undefined> {
+  if (recalled.peek().has(id)) return undefined;
+  recalled.value = new Set([...recalled.peek(), id]);
   try {
     const { text, files } = await clientOf(hostId).request("agent.takeBack", { sessionId, id });
-    const draft = drafts.peek()[sessionId] ?? EMPTY;
-    setDraft(sessionId, {
-      text: [text, draft.text].filter(Boolean).join("\n"),
-      files: [...files.map((path) => ({ id: path, name: sentName(path), path })), ...draft.files],
-    });
+    return { text, files: files.map((path) => ({ id: path, name: sentName(path), path })) };
   } catch (error) {
+    recalled.value = new Set([...recalled.peek()].filter((other) => other !== id));
     // The agent has just read it.
     if (!["conflict", "not_found"].includes((error as { code?: string }).code ?? "")) report(error);
   }
@@ -223,6 +242,13 @@ async function bring(host: Host, folder: string, file: File, more: (part: number
     throw error;
   }
   return path;
+}
+
+/** The files that were dropped or pasted. A folder would come as an empty file. */
+export function filesIn(from: DataTransfer | null): File[] {
+  const folders = [...from?.items ?? []].filter((item) => item.kind === "file").map((item) => !!item.webkitGetAsEntry?.()?.isDirectory);
+  if (folders.includes(true)) say(t("Folders can't be attached.", "폴더는 첨부할 수 없습니다."));
+  return [...from?.files ?? []].filter((_, i) => !folders[i]);
 }
 
 const known = new Map<string, Promise<AgentCommand[]>>();

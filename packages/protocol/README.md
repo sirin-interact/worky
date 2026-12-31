@@ -394,6 +394,10 @@ agent. `agents` are the subagents that run in it, each with `id`, `name`, `title
 `startedAt` and, while it needs an answer, `waiting`. Both are left out otherwise.
 See Agent view.
 
+`opening` is `true` while an agent starts whose conversation can be shown once it
+has one. A client can cover the terminal until `readable` comes. It should lead to
+the terminal when that takes long, as the agent may ask something there.
+
 `asleep` is `true` when the daemon has put the session's agent to sleep. That
 is a Claude which has had nothing to do for a while, 30 minutes unless
 `session.sleepAfter` says otherwise. Its process has ended to give its memory
@@ -413,7 +417,7 @@ character as that worktree's entry in its project has it. It is `null` when
 | Method | Params | Result |
 |---|---|---|
 | `session.list` | none | `{ sessions }` |
-| `session.create` | `{ cwd, cols, rows, command?, task?, env?, name?, account?, claudeStatusLine? }` | `{ session }` |
+| `session.create` | `{ cwd, cols, rows, command?, task?, files?, env?, name?, account?, claudeStatusLine? }` | `{ session }` |
 | `session.rename` | `{ sessionId, name }` | `{}` |
 | `session.restart` | `{ sessionId, command?, account?, resume? }` | `{ session }` |
 | `session.close` | `{ sessionId }` | `{}` |
@@ -434,6 +438,13 @@ character as that worktree's entry in its project has it. It is `null` when
   agent's own history may still contain the prompt. A direct task is an
   ordinary session with no automatic retry, isolated checkout or run record.
   Restarting launches the agent without resending the prompt.
+- With `task.files.v1`, `files` go along with a direct task, whose `task` can then
+  be empty. They are up to 20 absolute paths of files that the client has written
+  into the directory `uploads` of `host.info`. The daemon moves them to the session
+  and names them in the prompt, or gives them to the agent as pictures. Any other
+  path is `invalid_request`, and one that is gone `not_found`. When nothing starts
+  the files are where they were. Those that are never used are removed when the
+  daemon starts.
 - With the `session.answer` capability, a live direct task can ask a question
   using the same local helper. Session snapshots expose the pending
   `question` as `{id, message, waiting}`. Send `session.answer` with
@@ -1388,7 +1399,7 @@ methods below in the `capabilities` of `hello`.
 
 Nothing here is about one agent. A session has `readable` when the daemon
 understands its agent and knows the conversation, which can take a moment after
-the start and does not happen while the agent asks whether to trust a folder.
+the start. While the agent asks whether to trust a folder it has only that ask.
 Without it a client shows the terminal. `status.can` says what works in a session.
 A client offers nothing else, and is refused with `invalid_request` when it asks.
 Methods that no agent of the daemon has are missing in `capabilities`.
@@ -1538,8 +1549,9 @@ Several can be open at a time, and be answered in any order.
   starts the agent without that, so that it leaves out what the directory brings along
   to run. With `deny` the program does not start, and the session ends. Until there is an
   answer the session is `running`, `readable` and `waiting`, `status.can` is empty, and
-  the terminal shows the same question and takes an answer too. Only Codex has this.
-  Claude Code asks in the terminal by itself.
+  the terminal shows the same question and takes an answer too. With Claude Code there is
+  no choice between the two, and the daemon reads the question off the terminal. When it
+  does not know it there, as with another version, only the terminal asks.
 - With `optional` the agent goes on without an answer, and messages can be sent
   meanwhile.
 - With some agents, an ask that was answered here can stay open in the terminal. An
@@ -1597,7 +1609,9 @@ by the `name` or the title of the task. A message waits for a turn and not for t
 
 `agent.setMode` takes one of `status.modes`, and `agent.setModel` a name that the
 agent's program knows. The status says when it has happened. Both hold for this
-session only. With Claude Code they go through its terminal, so like `agent.send`
+session only. The capability `agent.modelVersions` says that this can be one version
+of a model, such as `claude-opus-5-5`. When that is not in Claude Code's own list, new
+sessions begin with it as well, and `effort` is left to Claude. With Claude Code they go through its terminal, so like `agent.send`
 they are `busy` while that shows something else that takes keys, and `agent.setModel`
 is a `conflict` while text is there that was not sent. Claude Code can also ask in the
 terminal whether to change the model of a long conversation. That is `busy` as well.
@@ -1623,7 +1637,7 @@ authenticated connection and paths on that host.
 
 | Method | Input | Result |
 | --- | --- | --- |
-| `host.info` | Empty object | `programs` maps detected CLI names to paths. `shell` is the default shell. Optional `claudeStatusLine` gives the local command for session-only Claude usage. `sleepAfter` is what `session.sleepAfter` sets. Optional `taskAgents` is `hello.taskAgents` as it is now, with agents that were installed since. It is absent when there are none, and from a daemon that only tells it in `hello`. Optional `models` lists by CLI name what it can use, each with an optional default `effort`. Optional `defaults` gives by CLI name the `model` and `effort` that the user's own settings name, and `efforts` by model where the CLI keeps one for each. Discovery does not run the programs. |
+| `host.info` | Empty object | `programs` maps detected CLI names to paths. `shell` is the default shell. Optional `claudeStatusLine` gives the local command for session-only Claude usage. `sleepAfter` is what `session.sleepAfter` sets. Optional `uploads` is the directory for the `files` of `session.create`. Optional `taskAgents` is `hello.taskAgents` as it is now, with agents that were installed since. It is absent when there are none, and from a daemon that only tells it in `hello`. Optional `models` lists by CLI name what it can use, each with an optional default `effort`. Optional `defaults` gives by CLI name the `model` and `effort` that the user's own settings name, and `efforts` by model where the CLI keeps one for each. Discovery does not run the programs. |
 | `project.inspect` | `path` | `root`, `worktree`, nullable `branch` and worktree `count`. Does not register the project. |
 | `project.init` | `path`, `branch`, `existing` | Registered project. An existing folder requires an explicit opt-in. |
 | `project.clone` | `source`, `path` | Registered project in a new folder. HTTPS, SSH or an absolute local path. Git on the host handles credentials. |

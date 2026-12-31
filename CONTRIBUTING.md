@@ -110,6 +110,8 @@ discussing it first.
   with the agent view, and only while it sends a message there, stops a turn or
   changes the mode or the model for the user, it works out what the terminal
   shows, to see that the keys go into the agent's input and answer no question.
+  It also does while a Claude starts, to pass on the question whether to trust the
+  folder, which nothing else tells of.
   That screen is thrown away afterwards, and the app still gets the same bytes.
 - Record resize events in the same ordered stream as output.
 - The port of the protocol is on loopback, unless `-addr` says otherwise, and

@@ -483,11 +483,11 @@ class Tour:
         self.send("two")
         waiting = page.locator(".cli-queue")
         expect(waiting).to_have_count(2)
-        expect(waiting.first).to_contain_text(t("Next", "다음 차례"))
+        expect(waiting.first).to_contain_text(t("Sent when this is done", "지금 작업이 끝나면 보냅니다"))
         self.look("queue")
         # One is taken back, in front of what stands in the input.
         self.line.fill("and three")
-        waiting.nth(1).get_by_role("button", name=t("Don't send", "보내지 않기")).click()
+        waiting.nth(1).get_by_role("button", name=t("Edit", "고치기")).click()
         expect(self.line).to_have_value("two\nand three")
         expect(waiting).to_have_count(1)
         expect(self.line).to_be_focused()
@@ -496,6 +496,26 @@ class Tour:
         self.press("Control+Enter")
         expect(waiting).to_have_count(2)
         expect(waiting.filter(has_text="four").locator("button")).to_have_count(0)
+        # One that waits can still be read right away, with its file, and another is not sent at all.
+        self.line.fill("five")
+        self.hand("paste", ["note.txt", "text/plain", 5])
+        expect(page.locator(".carried").get_by_role("status")).to_have_count(0)
+        self.line.press("Enter")
+        five = waiting.filter(has_text="five")
+        expect(five).to_contain_text(t("1 file", "파일 1개"))
+        self.send("never")
+        never = waiting.filter(has_text="never")
+        never.get_by_role("button", name=t("Don't send", "보내지 않기")).click()
+        expect(never).to_have_count(0)
+        expect(self.line).to_have_value("")
+        five.get_by_role("button", name=t("Send now", "바로 보내기")).click()
+        expect(five).to_contain_text(t("Read soon", "곧 읽습니다"))
+        expect(five.locator("button")).to_have_count(0)
+        expect(self.line).to_have_value("")
+        expect(self.line).to_be_focused()
+        # The other one waits as before.
+        expect(waiting.filter(has_text="one").get_by_role("button")).to_have_count(3)
+        self.look("queue-now")
         # Escape ends the turn, and the ones that wait are read.
         self.press("Escape")
         expect(self.tool("Bash")).to_contain_text(t("Stopped", "멈춤"))
@@ -956,6 +976,129 @@ class Tour:
 
     # ---- More than one
 
+    def begins(self):
+        """A session that starts with a request and files, of which nobody sees a terminal."""
+        page, t = self.page, self.t
+        png = base64.b64encode(PNG).decode()
+        carried, tabs = page.locator(".carried"), page.locator(".group.main .tab")
+        there = lambda name: expect(carried.filter(has_text=name).get_by_role("status")).to_have_count(0)
+        page.locator(".project-head").hover()
+        page.get_by_role("button", name=t("New task in shop", "shop 새 작업")).click()
+        page.get_by_role("button", name=t("Open", "열기"), exact=True).click()
+        request = page.get_by_label(t("Request", "작업 요청"), exact=True)
+        expect(request).to_be_focused()
+        greeting = page.locator(".greeting")
+        expect(greeting.get_by_role("heading")).to_have_text(t("What shall we work on?", "무슨 일을 시작해 볼까요?"))
+        expect(greeting.locator(".logo")).to_be_visible()
+        self.look("begin")
+        # Pasted, dropped and chosen. One is left out, and is gone from the device.
+        self.hand("paste", ["first shot.png", "image/png", png])
+        there("first shot.png")
+        assert self.drawn(carried.locator("img")) == [3, 2]
+        self.hand("hold", ["a.txt", "text/plain", 5], at=".greeting")
+        expect(page.locator(".cli-drop")).to_be_visible()
+        self.hand("drop", ["note.txt", "text/plain", 5], ["not this.txt", "text/plain", 5], at=".greeting")
+        with page.expect_file_chooser() as chooser:
+            page.locator(".quick-task").get_by_role("button", name=t("Attach files", "파일 첨부")).click()
+        chooser.value.set_files([{"name": "report.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4"}])
+        expect(carried).to_have_count(4)
+        for name in ("note.txt", "not this.txt", "report.pdf"):
+            there(name)
+        waiting = self.world.root / "config/sent/new"
+        assert len(list(waiting.iterdir())) == 4
+        carried.filter(has_text="not this.txt").get_by_role("button", name=t("Leave out not this.txt", "not this.txt 빼기")).click()
+        expect(carried).to_have_count(3)
+        # A terminal takes none of them, and says so.
+        page.locator(".say-foot .chip").click()
+        options = page.locator(".popover")
+        options.get_by_role("radio", name=t("Terminal", "터미널"), exact=True).click()
+        expect(page.locator(".say button[type=submit]")).to_be_disabled()
+        options.get_by_role("radio", name="Claude Code", exact=True).click()
+        for name in ("Opus 5.6", "Opus 5.5", "Opus 4.8", "Opus 4.7"):
+            expect(options.get_by_role("radio", name=name, exact=True)).to_have_count(1)
+        options.get_by_role("radio", name="Opus 5.5", exact=True).click()
+        self.look("begin-files")
+        self.press("Escape")
+        request.fill("look at this")
+        # From here on every picture is looked at for a terminal that is not covered.
+        page.evaluate("""() => { window.bare = 0; const look = () => {
+          for (const term of document.querySelectorAll(".group.main .term")) if (!term.closest(".body").querySelector(".cover")) window.bare++;
+          window.looks = requestAnimationFrame(look); }; look(); }""")
+        request.press("Enter")
+        expect(tabs).to_have_count(2)
+        expect(self.lines.last).to_contain_text("You said:")
+        self.idle()
+        assert page.evaluate("cancelAnimationFrame(window.looks), window.bare") == 0, "a terminal was to be seen"
+        mine = self.lines.filter(has=page.locator(".cli-me")).filter(has_text="look at this").last
+        expect(mine.locator(".chip-file")).to_have_text([re.compile("^first shot.png"), re.compile("^note.txt"), re.compile("^report.pdf")])
+        expect(mine).not_to_contain_text("@")
+        assert not list(waiting.iterdir()), "files are left behind"
+        session = self.world.call(page, "session.list")["sessions"][-1]
+        assert session["command"][:3] == ["claude", "--model", "claude-opus-5-5"], session
+        assert len(list((waiting.parent / session["id"]).iterdir())) == 3
+        self.look("begun")
+        # One without a word is greeted as well, and can be given another version.
+        page.locator(".project-head").hover()
+        page.get_by_role("button", name=t("New task in shop", "shop 새 작업")).click()
+        page.get_by_role("button", name=t("Open", "열기"), exact=True).click()
+        request.press("Enter")
+        expect(tabs).to_have_count(3)
+        expect(self.line).to_be_visible()
+        expect(page.locator(".cli-fresh")).to_be_visible()
+        self.look("fresh")
+        self.greet("good day")
+        expect(page.locator(".cli-fresh")).to_have_count(0)
+        model, menu = page.locator(".cli-status button.cut"), page.locator(".menu")
+        self.pick(model, "Sonnet")
+        model.click()
+        menu.get_by_role("menuitemradio", name=t("Other versions…", "다른 버전…")).click()
+        expect(menu).to_contain_text(t("New sessions will start with it too", "새 세션의 기본 모델도 바뀝니다"))
+        self.look("versions")
+        menu.get_by_role("menuitemradio", name="Opus 5.5", exact=True).click()
+        expect(model).to_contain_text("Opus 5.5")
+        model.click()
+        expect(menu.get_by_role("menuitemradio", name=t("Other versions…", "다른 버전…"))).to_have_attribute("aria-checked", "true")
+        self.press("Escape")
+        (self.world.root / "claude-home/default-model").unlink()
+        # One that asks something first stays covered, and gets no key from who types meanwhile. The terminal is a button away.
+        self.world.call(page, "session.create", cwd=str(self.world.repo), cols=100, rows=30, command=["claude"], env={"WORKY_STANDIN_TRUST": "Use this server?"})
+        expect(tabs).to_have_count(4)
+        tabs.last.click()
+        cover = page.locator(".greeting.cover")
+        expect(cover).to_contain_text(t("Claude Code is starting…", "Claude Code 시작하는 중…"))
+        expect(page.locator(".xterm-screen")).to_have_count(1)
+        assert not page.evaluate("!!document.activeElement.closest('.term')"), "the covered terminal has the keys"
+        self.press("2")
+        show = cover.get_by_role("button", name=t("Show the terminal", "터미널로 보기"))
+        expect(show).to_be_visible()
+        shot(page, "agent-covered-" + t("en", "ko"))  # the terminal under it is not laid out by the app
+        show.click()
+        expect(cover).to_have_count(0)
+        expect(page.locator(".xterm-helper-textarea")).to_be_focused()
+        self.press("2")
+        expect(self.line).to_be_visible()
+        expect(page.locator(".xterm-screen")).to_have_count(0)
+        # Whether to trust the folder is asked here, and no terminal is to be seen for it.
+        page.evaluate("""() => { window.bare = 0; const look = () => {
+          for (const term of document.querySelectorAll(".group.main .term")) if (!term.closest(".body").querySelector(".cover")) window.bare++;
+          window.looks = requestAnimationFrame(look); }; look(); }""")
+        self.world.call(page, "session.create", cwd=str(self.world.repo), cols=100, rows=30, command=["claude"], env={"WORKY_STANDIN_TRUST": "1"})
+        expect(tabs).to_have_count(5)
+        tabs.last.click()
+        expect(self.ask).to_contain_text(t("May the agent start in this folder?", "이 폴더에서 에이전트를 시작할까요?"))
+        expect(self.ask).to_contain_text(str(self.world.repo))
+        expect(self.picks).to_have_count(2)
+        self.look("trust")
+        page.wait_for_timeout(700)
+        self.press("1")
+        expect(self.ask).to_have_count(0)
+        expect(self.button("Send", "보내기")).to_be_enabled()
+        assert page.evaluate("cancelAnimationFrame(window.looks), window.bare") == 0, "a terminal was to be seen"
+        for left in (4, 3, 2, 1):
+            self.press("Control+w")
+            page.locator(".dialog .btn").last.click()
+            expect(tabs).to_have_count(left)
+
     def several(self):
         """More agents on one branch. Each has a line in the sidebar."""
         page, t = self.page, self.t
@@ -1304,7 +1447,7 @@ class Tour:
         other.close()
 
 
-PARTS = ("works", "fails", "asks", "questions", "agents", "background", "queue", "commands", "settings", "terminal", "files", "shows", "names", "several", "drags", "menus")
+PARTS = ("works", "fails", "asks", "questions", "agents", "background", "queue", "commands", "settings", "terminal", "files", "shows", "names", "begins", "several", "drags", "menus")
 
 
 def go_through(language, size, agent, parts):
