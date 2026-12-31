@@ -254,7 +254,7 @@ func askCodex(parent context.Context, login Login, request string) (json.RawMess
 }
 
 func codexRPC(in io.Writer, out io.Reader, request string) (json.RawMessage, error) {
-	if _, err := fmt.Fprintln(in, `{"id":1,"method":"initialize","params":{"clientInfo":{"name":"worky","version":"0.2.4"}}}`); err != nil {
+	if _, err := fmt.Fprintln(in, `{"id":1,"method":"initialize","params":{"clientInfo":{"name":"worky","version":"0.2.5"}}}`); err != nil {
 		return nil, err
 	}
 	scanner := bufio.NewScanner(out)
