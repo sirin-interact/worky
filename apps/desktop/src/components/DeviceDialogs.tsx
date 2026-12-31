@@ -3,7 +3,7 @@
 import type { DeviceLink as Link } from "@worky/protocol";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
-import { devices, qrPath, readLink, timeLeft } from "../lib/devices.ts";
+import { devices, qrPath, readLink, readRelay, timeLeft } from "../lib/devices.ts";
 import { t } from "../lib/i18n.ts";
 import { clientOf, connectDevice, dialog, report, say } from "../lib/store.ts";
 import { messageFor } from "../lib/validation.ts";
@@ -40,6 +40,36 @@ export function AddDevice({ hostId }: { hostId?: string }) {
   return <Frame title={t("Add device", "기기 추가")} header={false} width={500} line busy={busy}>
     <Line field={field} label={t("Link", "링크")} placeholder="worky://device/…" mono value={link} busy={busy} bad={!!problem} icon={<Icon name="link" size={15} color={read ? "var(--sky)" : "var(--dim)"} />}
       change={(text) => { setLink(text); setError(""); }} items={rows} />
+  </Frame>;
+}
+
+/** The same for the address of a relay. It is only added when it answers. */
+export function AddRelay() {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const known = devices.value?.relays?.map((relay) => relay.name) ?? [];
+  const read = text.includes(".") ? readRelay(text, known) : undefined;
+  const name = read && "name" in read ? read.name : "";
+  const problem = error || (read && "problem" in read ? read.problem : "");
+  const submit = async () => {
+    if (!name || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await clientOf("local").request("device.setRelays", { relays: [...known, name] });
+      close();
+    } catch (e) {
+      setError(messageFor(e));
+      setBusy(false);
+    }
+  };
+  const rows: LineRow[] = !read ? [] : problem ? [{ key: "problem", tone: "problem", icon: <Icon name="waypoints" size={15} />, text: problem }]
+    : [{ key: "add", icon: busy ? <StateMark status="run" size={15} /> : <Icon name="waypoints" size={15} color="var(--lilac)" />,
+      text: busy ? t(`Connecting to ${name}…`, `${name}에 연결하는 중…`) : t(`Add ${name}`, `${name} 추가`), onPick: () => void submit() }];
+  return <Frame title={t("Add relay", "릴레이 추가")} header={false} width={500} line busy={busy}>
+    <Line label={t("Address of the relay", "릴레이 주소")} placeholder="relay.example.com" mono value={text} busy={busy} bad={!!problem} icon={<Icon name="waypoints" size={15} color={read ? "var(--sky)" : "var(--dim)"} />}
+      change={(next) => { setText(next); setError(""); }} items={rows} />
   </Frame>;
 }
 

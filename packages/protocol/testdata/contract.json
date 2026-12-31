@@ -915,6 +915,7 @@
               "windows"
             ]
           },
+          "relayed?": "boolean",
           "seenAt": "string"
         }
       }
@@ -945,6 +946,7 @@
                 "windows"
               ]
             },
+            "relayed?": "boolean",
             "seenAt": "string"
           }
         ],
@@ -961,10 +963,24 @@
                 "windows"
               ]
             },
+            "relayed?": "boolean",
             "seenAt": "string"
           }
         ],
-        "linkUntil": "string"
+        "linkUntil": "string",
+        "relays": [
+          {
+            "name": "string",
+            "state": {
+              "oneOf": [
+                "connected",
+                "connecting",
+                "idle"
+              ]
+            }
+          }
+        ],
+        "relaysSet?": "boolean"
       }
     },
     "device.remove": {
@@ -989,6 +1005,14 @@
             "known"
           ]
         }
+      },
+      "result": {}
+    },
+    "device.setRelays": {
+      "params": {
+        "relays": [
+          "string"
+        ]
       },
       "result": {}
     },
@@ -3257,6 +3281,7 @@
               "windows"
             ]
           },
+          "relayed?": "boolean",
           "seenAt": "string"
         }
       ],
@@ -3273,10 +3298,24 @@
               "windows"
             ]
           },
+          "relayed?": "boolean",
           "seenAt": "string"
         }
       ],
-      "linkUntil": "string"
+      "linkUntil": "string",
+      "relays": [
+        {
+          "name": "string",
+          "state": {
+            "oneOf": [
+              "connected",
+              "connecting",
+              "idle"
+            ]
+          }
+        }
+      ],
+      "relaysSet?": "boolean"
     },
     "device.joined": {
       "device": {
@@ -3291,6 +3330,7 @@
             "windows"
           ]
         },
+        "relayed?": "boolean",
         "seenAt": "string"
       }
     },
