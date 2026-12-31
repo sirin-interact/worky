@@ -111,7 +111,11 @@ func (m *Manager) sleep(s *Session, after time.Duration) {
 // long, and nothing that would be lost with it. The caller holds s.mu.
 func (s *Session) rests(after time.Duration) bool {
 	if s.closed || s.dozing || s.info.Status != protocol.StatusRunning || !isClaude(s.info.Command[0]) ||
-		s.info.State == nil || !s.settled || s.info.Limited || s.viewers > 0 || s.typing.alone(s.info.Command) {
+		s.info.Limited || s.viewers > 0 || s.typing.alone(s.info.Command) {
+		return false
+	}
+	// One that has slept had nothing left to do, and has not begun anything since.
+	if !(s.info.State != nil && s.settled) && !(s.woken && s.run.heard) {
 		return false
 	}
 	if _, perr := s.carries(false); perr != nil {
@@ -156,20 +160,35 @@ func (s *Session) Moded() {
 	s.typing.mode, s.typing.moded = true, true
 }
 
-// Tuned notes that the daemon is about to change a setting that only this Claude
-// will know of.
+// Remoded notes that an answer has changed the mode. Claude saves that at once.
+func (s *Session) Remoded() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.typing.moded = true
+}
+
+// Tuned notes that something was set or allowed, or is about to be, that only
+// this Claude will know of.
 func (s *Session) Tuned() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.typing.tuned = true
 }
 
-// remoteControlled reports whether a Claude can be used from its user's phone,
-// where nobody could wake it.
+// remoteControlled reports whether a Claude can be reached from elsewhere, as
+// from its user's phone, where nobody could wake it.
 func remoteControlled(command []string, home string) bool {
-	return slices.ContainsFunc(command, func(arg string) bool {
+	return hasChannels(command) || slices.ContainsFunc(command, func(arg string) bool {
 		return arg == "--rc" || strings.HasPrefix(arg, "--remote-control")
 	}) || readSettings(home, "settings.json").RemoteControl
+}
+
+// hasChannels reports whether a Claude hears messages from a chat, say.
+func hasChannels(command []string) bool {
+	return slices.ContainsFunc(command, func(arg string) bool {
+		name, _, _ := strings.Cut(arg, "=")
+		return name == "--channels" || name == "--dangerously-load-development-channels"
+	})
 }
 
 // quietCommands are those of Claude that change nothing which it would not know

@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "preact/hooks";
 
-import { discard, isGone, sides, stage } from "../lib/changes.ts";
+import { discard, inConflict, isGone, sides, stage } from "../lib/changes.ts";
 import { highlight, languageOf, type Token } from "../lib/highlight.ts";
 import { t } from "../lib/i18n.ts";
 import { readPatch, signOf, type Hunk } from "../lib/patch.ts";
@@ -153,7 +153,7 @@ export function Review({ ws }: { ws: Workspace }) {
       {shown?.error ? <div class="blank"><Icon name="triangle-alert" size={22} /><span>{shown.error}</span>
           <button type="button" class="btn s" onClick={() => void refreshGit(ws)}>{t("Try again", "다시 시도")}</button></div>
         : shown?.binary ? <div class="blank"><Icon name="file" size={22} /><span>{t("A binary file can't be compared line by line.", "바이너리 파일은 줄 단위로 비교할 수 없습니다.")}</span></div>
-        : shown && !shown.hunks.length ? <div class="blank"><Icon name="file" size={22} /><span>{t("Its lines are the same.", "바뀐 줄이 없습니다.")}</span></div>
+        : shown && !shown.hunks.length ? <div class="blank"><Icon name="file" size={22} /><span>{inConflict(file) ? t("This conflict has no lines to compare.", "줄로 비교할 내용이 없는 충돌입니다.") : t("Its lines are the same.", "바뀐 줄이 없습니다.")}</span></div>
         : shown && <DiffView key={id} hunks={shown.hunks} path={file.path} />}
     </div>
     {shown?.truncated && <p class="note">{t("The change is too long to show whole.", "변경 내용이 길어 일부만 표시합니다.")}</p>}

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import type { AgentAsk, AgentChoice, AgentQuestion } from "@worky/protocol";
 
-import { answersHere, answersOf, askTitle, askToShow, choiceWords, nextOpen, noOf } from "./agentAsks.ts";
+import { answersHere, answersOf, askTitle, askToShow, choiceWords, holdsUp, nextOpen, noOf } from "./agentAsks.ts";
 import { setLang } from "./i18n.ts";
 
 const ask = (more: Partial<AgentAsk> = {}): AgentAsk => ({ id: "a", kind: "permission", at: "", here: true, choices: [{ id: "1", decision: "allow" }], ...more });
@@ -21,6 +21,18 @@ test("an ask stays where it is until it is answered", () => {
   assert.equal(askToShow([later, one], "later"), one, "what the agent waits for comes first");
   assert.equal(askToShow([later], "later"), later);
   assert.equal(askToShow([], "one"), undefined);
+  const aside = ask({ id: "aside", taskId: "t", here: false });
+  assert.equal(askToShow([aside], "aside"), aside);
+  assert.equal(askToShow([aside, one], "aside"), one, "it may have its answer already");
+  assert.equal(askToShow([later, aside], "aside"), aside);
+});
+
+test("only what the agent waits for holds up a message", () => {
+  assert.ok(holdsUp(ask()));
+  assert.ok(holdsUp(ask({ here: false })));
+  assert.ok(holdsUp(ask({ taskId: "t" })));
+  assert.ok(!holdsUp(ask({ taskId: "t", here: false })), "its answer may have been given in the terminal");
+  assert.ok(!holdsUp(ask({ optional: true })));
 });
 
 test("only what this app understands is answered here", () => {

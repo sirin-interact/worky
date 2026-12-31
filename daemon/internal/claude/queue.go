@@ -30,6 +30,7 @@ type waiting struct {
 	// nothing. But if the turn before had just ended, Claude queued it first,
 	// and what the conversation says of that must not be taken for another one.
 	begun bool
+	typed string // the text of such a one as Claude got it
 }
 
 var (
@@ -70,19 +71,35 @@ func (c *Source) waits(id, text string) {
 func (c *Source) beginsWith(text string) {
 	// With anything else that waited it would have begun before.
 	c.unwait(func(m *waiting) bool { return !m.begun })
-	m := &waiting{text: session.Asked(strings.TrimSpace(text)), prompt: true, begun: true}
+	m := &waiting{text: session.Asked(strings.TrimSpace(text)), prompt: true, begun: true, typed: text}
 	c.wait(m)
+	turn := c.turns
 	c.later(missedLimit, func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		c.unwait(func(o *waiting) bool { return o == m }) // if nothing was said of it
+		if !slices.Contains(c.queue, m) {
+			return
+		}
+		c.unwait(func(o *waiting) bool { return o == m }) // nothing was said of it
+		if c.turns == turn {
+			c.notBegun()
+		}
 		c.quiet()
 	})
 }
 
+// notBegun ends a turn that Claude never had: a hook of the user's kept the
+// prompt from it, or the user stopped it before all of the hooks were through.
+// Claude tells of neither.
+func (c *Source) notBegun() {
+	if c.over != nil && !c.proved {
+		c.end(false)
+	}
+}
+
 func (c *Source) wait(m *waiting) {
 	if c.tails[""] == nil {
-		c.asking() // from here on, before Claude writes more
+		c.asking("") // from here on, before Claude writes more
 	}
 	defer c.tellQueue()
 	if len(c.queue) >= 100 {
@@ -191,7 +208,9 @@ func (c *Source) read(r *record, s *protocol.AgentStep) {
 	at, _ := time.Parse(time.RFC3339, r.Time)
 	switch s.Kind {
 	case protocol.StepPrompt:
-		text = s.Text.Text
+		if s.Text != nil {
+			text = s.Text.Text
+		}
 		if r.Type == "user" {
 			c.goesOn(at, false)
 		}
@@ -202,7 +221,7 @@ func (c *Source) read(r *record, s *protocol.AgentStep) {
 	if len(c.queue) == 0 {
 		return
 	}
-	all := strings.Join(strings.Fields(text), "")
+	all := strings.Join(strings.Fields(joined(text)), "")
 	for _, is := range []func(m *waiting) bool{
 		func(m *waiting) bool { return m.taken && same(m.text, text) },
 		// Another one can have said the same before this came.
@@ -227,6 +246,7 @@ func (c *Source) goesOn(at time.Time, begins bool) {
 	if at.Before(c.endedAt) {
 		return
 	}
+	c.proved = true
 	if c.over == nil && begins {
 		c.begin()
 		c.due = true

@@ -25,6 +25,7 @@ type record struct {
 	Parent    *string         `json:"parentUuid"`
 	Time      string          `json:"timestamp"`
 	Meta      bool            `json:"isMeta"`
+	Source    string          `json:"promptSource"`
 	Side      bool            `json:"isSidechain"`
 	Summary   bool            `json:"isCompactSummary"`
 	APIError  bool            `json:"isApiErrorMessage"`
@@ -33,6 +34,7 @@ type record struct {
 	Denial    string          `json:"toolDenialKind"`
 	Ended     string          `json:"toolCallEnded"`
 	ToolUse   string          `json:"toolUseId"`
+	Input     json.RawMessage `json:"input"`
 	Thought   int64           `json:"thinkingDurationMs"`
 	Content   json.RawMessage `json:"content"`
 	Result    json.RawMessage `json:"toolUseResult"`
@@ -78,6 +80,7 @@ type block struct {
 	ToolUse  string          `json:"tool_use_id"`
 	Content  json.RawMessage `json:"content"`
 	Failed   bool            `json:"is_error"`
+	Source   *source         `json:"source"`
 }
 
 // The kinds of lines that can hold a step. Most lines are others, and some of
@@ -299,6 +302,7 @@ func items(r *record, w where) []item {
 		text, blocks := texts(r.Message.Content)
 		var out []item
 		images := 0
+		pictures := w.pictures(blocks, func(i int) (int, int) { return i, 0 })
 		for i, b := range blocks {
 			switch b.Type {
 			case "tool_result":
@@ -310,7 +314,7 @@ func items(r *record, w where) []item {
 		if len(out) > 0 || r.Meta {
 			return out
 		}
-		return r.prompt(text, images, step, w)
+		return pictured(r.prompt(text, images, step, w), pictures)
 
 	case "system":
 		text, _ := texts(r.Content)
@@ -352,7 +356,7 @@ func items(r *record, w where) []item {
 			if r.Meta {
 				return nil
 			}
-			return r.prompt(text, images, step, w)
+			return pictured(r.prompt(text, images, step, w), w.pictures(blocks, func(i int) (int, int) { return i, 0 }))
 		}
 		return r.hook(step, w)
 	}
@@ -427,10 +431,11 @@ func said(text string) string {
 
 // result returns what ends a call.
 func (r *record) result(b block, i int, w where) item {
-	text, _ := texts(b.Content)
+	text, parts := texts(b.Content)
 	if strings.Contains(text, "<system-reminder>") {
 		text = reminder.ReplaceAllString(text, "")
 	}
+	pictures := w.pictures(parts, func(n int) (int, int) { return i, n + 1 })
 	raw, denial, ended, at := r.Result, r.Denial, r.Ended, r.Time
 	return item{result: b.ToolUse, finish: func(s *protocol.AgentStep) {
 		if s.Tool == nil {
@@ -451,6 +456,7 @@ func (r *record) result(b block, i int, w where) item {
 			s.Ms = between(s.At, at)
 		}
 		finish(&t, toolName(s), text, raw, b.Failed || s.State != protocol.AgentDone, w.cutter(i))
+		t.Pictures = pictures
 		s.Tool = &t
 	}}
 }

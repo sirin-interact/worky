@@ -1,6 +1,8 @@
 // What the middle of the window shows while no task is open, or while an open
 // task has nothing running.
 
+import { useState } from "preact/hooks";
+
 import { agentOf, type Status } from "../lib/agents.ts";
 import { many, t } from "../lib/i18n.ts";
 import { installed, offered, startOf, startsWith, takesRequest } from "../lib/launch.ts";
@@ -45,7 +47,10 @@ export function Home() {
   const shown = (waiting.length ? waiting : latest).slice(0, 5);
   const title = n.wait ? many(n.wait, "task is waiting for you", "tasks are waiting for you", "입력을 기다리는 작업이 #개 있습니다")
     : n.run ? many(n.run, "task is running", "tasks are running", "작업 #개가 실행 중입니다")
-    : all.length ? t("Nothing needs you right now", "지금 기다리는 작업이 없습니다") : t("Add your first project", "첫 프로젝트를 추가하세요");
+    : all.length ? t("Nothing needs you right now", "지금 기다리는 작업이 없습니다")
+    // Whether there are projects is only known once the daemon has said so.
+    : ready ? t("Add your first project", "첫 프로젝트를 추가하세요")
+    : !machine || machine.state === "connecting" || machine.state === "open" ? t("Connecting…", "연결 중…") : t("Not connected", "연결되지 않음");
   const rest = [n.wait && n.run ? t(`${n.run} running`, `실행 중 ${n.run}개`) : "", done ? t(`${done} done`, `완료 ${done}개`) : ""].filter(Boolean).join(", ");
   const first: Status = n.wait ? "wait" : n.run ? "run" : done ? "done" : "idle";
   const others = (["run", "done"] as Status[]).filter((s) => s !== first && (s === "run" ? n.run : done));
@@ -70,6 +75,13 @@ export function Home() {
 
 /** An open task in which nothing runs yet, or one that is asked for something new. */
 export function TaskStart({ ws }: { ws: Workspace }) {
+  // The list stays until the first tab is there, and a second click would open another one.
+  const [starting, setStarting] = useState(false);
+  const open = async (id: string) => {
+    setStarting(true);
+    await startLauncher(ws, id);
+    setStarting(false);
+  };
   // Without an agent that takes requests there is only what can be opened.
   const asks = offered(ws.host).some((l) => installed(ws.host, l.id) && takesRequest(ws.host, startOf(ws.host, l.id)));
   // The folder of a worker says how it does, and has nothing else started in it.
@@ -84,8 +96,8 @@ export function TaskStart({ ws }: { ws: Workspace }) {
         {offered(ws.host).map((l) => {
           const ok = installed(ws.host, l.id);
           return (
-            <button key={l.id} type="button" class="home-row" disabled={!ws.host.ready}
-              onClick={() => ok ? void startLauncher(ws, l.id) : openSettings("agents", { hostId: ws.hostId, provider: l.id })}>
+            <button key={l.id} type="button" class="home-row" disabled={!ws.host.ready || starting}
+              onClick={() => ok ? void open(l.id) : openSettings("agents", { hostId: ws.hostId, provider: l.id })}>
               <span class="slot"><AgentMark kind={l.kind} size={17} /></span><span class="cut grow">{l.label}</span>
               <span class="aside">{ok ? startsWith(ws.host, l.id) : t("Not installed", "설치되지 않음")}</span>
             </button>

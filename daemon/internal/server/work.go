@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/files"
@@ -32,9 +33,14 @@ func (c *conn) start(id uint64, method string, run work) {
 			"more than %d requests are waiting", maxWaiting)})
 		return
 	}
+	// A session starts and ends while git or a disk is slow for everything else.
+	slots := c.slots
+	if strings.HasPrefix(method, "session.") {
+		slots = c.sessionSlots
+	}
 	go func() {
 		select {
-		case c.slots <- struct{}{}:
+		case slots <- struct{}{}:
 		case <-c.ctx.Done():
 			c.waiting.Add(-1)
 			return
@@ -46,7 +52,7 @@ func (c *conn) start(id uint64, method string, run work) {
 		// The slot is kept until the response is on the wire, so a client
 		// that does not read cannot make responses pile up.
 		written := func() {
-			<-c.slots
+			<-slots
 			c.waiting.Add(-1)
 			if then != nil {
 				then()
@@ -105,6 +111,9 @@ func (c *conn) background(req protocol.Request) work {
 		}
 	}
 
+	if work := c.startWork(req); work != nil {
+		return work
+	}
 	if work := c.accountWork(req); work != nil {
 		return work
 	}

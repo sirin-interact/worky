@@ -27,6 +27,9 @@ func TestScreen(t *testing.T) {
 		{"another screen", "abc\x1b[?1049hxyz\x1b[?1049l", "abc", 3, 0},
 		{"strings", "\x1b]0;title\x07a\x1bP1$r\x1b\\b\x1b[>1u\x1b[?25hc", "abc", 3, 0},
 		{"split", "a\xea\xb0", "a", 1, 0},
+		{"syllables in parts", "a\u1112\u1161\u11ab\u1100\u1173\u11afb", "a한글b", 6, 0},
+		{"in parts at the edge", "abcdefgh\u1112\u1161\u11ab\u1100\u1173", "abcdefgh한|그", 2, 1},
+		{"accents", "e\u0301x\u0e01\u0e31y", "ex\u0e01y", 4, 0},
 	} {
 		s := NewScreen(10, 4)
 		for i := range len(tt.out) {

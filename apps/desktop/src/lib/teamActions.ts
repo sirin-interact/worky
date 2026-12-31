@@ -9,7 +9,7 @@ import { installed } from "./launch.ts";
 import { agentCommand, optionsFor, overrides, prefs } from "./preferences.ts";
 import { canRequest } from "./requests.ts";
 import {
-  allWorkspaces, ask, clientOf, dialog, hostOf, projects, report, say, select, startLauncher, unfoldProject, workspaceKey, type Host, type Workspace,
+  allWorkspaces, ask, clientOf, dialog, hostOf, ownName, projects, report, say, select, startLauncher, unfoldProject, workspaceKey, type Host, type Workspace,
 } from "./store.ts";
 import { branchFor, promptFor } from "./teamList.ts";
 import { lists, showTeam, teamKey, type TeamRef } from "./teams.ts";
@@ -34,7 +34,7 @@ export function send(at: TeamRef, command: Omit<TeamCommand, "id">, id = newId()
 
 export async function createTeam(host: Host, project: Project): Promise<void> {
   try {
-    const { team } = await clientOf(host.config.id).request("team.create", { name: project.name, projectId: project.id });
+    const { team } = await clientOf(host.config.id).request("team.create", { name: ownName(host.config.id, project), projectId: project.id });
     const at = { hostId: host.config.id, teamId: team.id };
     showTeam(at);
     dialog.value = { kind: "team-members", ...at };

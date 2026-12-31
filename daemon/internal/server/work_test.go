@@ -16,6 +16,8 @@ import (
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/ptytest"
+	"github.com/sirin-interact/worky/daemon/internal/session"
+	"github.com/sirin-interact/worky/daemon/internal/termlog"
 )
 
 // newRepo makes a git repository with one commit, in the daemon's work
@@ -530,6 +532,106 @@ func TestSlowRequestsDoNotHoldUpReading(t *testing.T) {
 	if left := c.waiting.Load(); left != 0 {
 		t.Errorf("%d requests still counted as waiting", left)
 	}
+}
+
+// While git or a disk keeps everything else waiting, a session starts.
+func TestSessionsHaveSlotsOfTheirOwn(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := &conn{
+		ctx:          ctx,
+		cancel:       cancel,
+		control:      make(chan outgoing, controlQueue),
+		slots:        make(chan struct{}, maxBackground),
+		sessionSlots: make(chan struct{}, maxBackground),
+	}
+	release := make(chan struct{})
+	defer close(release)
+	for id := range uint64(2 * maxBackground) {
+		c.start(id+100, protocol.MethodGitStatus, func() (any, func(), *protocol.Error) {
+			<-release
+			return empty{}, nil, nil
+		})
+	}
+	for id, method := range []string{protocol.MethodSessionCreate, protocol.MethodSessionRestart, protocol.MethodSessionClose} {
+		c.start(uint64(id), method, func() (any, func(), *protocol.Error) { return empty{}, nil, nil })
+		select {
+		case msg := <-c.control:
+			var resp protocol.Response
+			if err := json.Unmarshal(msg.data, &resp); err != nil || resp.ID != uint64(id) || resp.Error != nil {
+				t.Errorf("%s: %s", method, msg.data)
+			}
+			msg.then()
+		case <-time.After(waitLimit):
+			t.Fatalf("%s waited for the others", method)
+		}
+	}
+}
+
+// An agent can take seconds to start. Typing in another terminal goes on, and
+// what is typed for the agent meanwhile is there once it runs.
+func TestStartingDoesNotHoldUpTyping(t *testing.T) {
+	opts := testOptions(t, termlog.Options{})
+	asked, release := make(chan struct{}, 4), make(chan struct{})
+	opts.Sessions.SetCodex(func(session.CodexStart) session.CodexServer {
+		asked <- struct{}{}
+		<-release
+		return nil
+	})
+	d := serveTestDaemon(t, t.TempDir(), opts)
+	defer close(release)
+	c := connect(t, d)
+	other, _ := c.attach(c.createEcho(d).ID, nil, nil)
+	c.waitText(other, "ready")
+
+	argv, env := ptytest.Command(ptytest.Echo)
+	agent := filepath.Join(t.TempDir(), "codex"+filepath.Ext(argv[0]))
+	// Not a link: Windows does not delete one to a program that runs.
+	data, err := os.ReadFile(argv[0])
+	if err == nil {
+		err = os.WriteFile(agent, data, 0o755)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv[0] = agent
+	begin := func(method string, params any) (done chan protocol.Session) {
+		done = make(chan protocol.Session, 1)
+		go func() {
+			var res protocol.SessionResult
+			if perr := c.call(method, params, &res); perr != nil {
+				t.Errorf("%s: %v", method, perr)
+			}
+			done <- res.Session
+		}()
+		select {
+		case <-asked:
+		case <-time.After(waitLimit):
+			t.Fatalf("%s does not come to the agent", method)
+		}
+		return done
+	}
+
+	created := begin(protocol.MethodSessionCreate, protocol.SessionCreateParams{Cwd: d.workDir, Cols: 80, Rows: 24, Command: argv, Env: env})
+	c.input(other, "while it starts\r")
+	c.waitText(other, `got:"while it starts"`)
+	release <- struct{}{}
+	sess := <-created
+	ch, _ := c.attach(sess.ID, nil, nil)
+	c.waitText(ch, "ready")
+	c.input(ch, "exit\r")
+	c.waitSession(protocol.EventSessionUpdated, func(s protocol.Session) bool { return s.ID == sess.ID && s.Status == protocol.StatusExited })
+
+	restarted := begin(protocol.MethodSessionRestart, protocol.SessionRestartParams{SessionID: sess.ID})
+	c.input(ch, "typed ")
+	c.input(ch, "early\r")
+	c.input(other, "while it starts again\r")
+	c.waitText(other, `got:"while it starts again"`)
+	release <- struct{}{}
+	<-restarted
+	c.waitText(ch, `got:"typed early"`)
+	c.input(ch, "later\r")
+	c.waitText(ch, `got:"later"`)
 }
 
 func TestRelativeCwd(t *testing.T) {

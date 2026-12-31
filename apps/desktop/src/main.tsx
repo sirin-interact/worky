@@ -20,12 +20,14 @@ import { PopoverLayer } from "./components/Popover.tsx";
 import { RightPanel } from "./components/RightPanel.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { closeTab, openReview, toggleTerminal, Workbench } from "./components/Workbench.tsx";
-import { docKey, saveAll, saveDoc } from "./lib/docs.ts";
+import { docKey, saveAll, saveDoc, unsavedKeys } from "./lib/docs.ts";
 import { lang, t } from "./lib/i18n.ts";
+import { PANES, paneOf } from "./lib/layout.ts";
 import { closeSettings, openSettings, settings } from "./lib/preferences.ts";
 import { current, dialog, frontTab, groups, nextWaiting, notice, panes, prune, sessions, showTab, start } from "./lib/store.ts";
 import { openTeam } from "./lib/teams.ts";
 import { findProject, focusField, keepWindow, nativeWindow, panels, showRight, toggleLeft, toggleRight } from "./lib/ui.ts";
+import { anyUnsent } from "./lib/unsent.ts";
 import { watchReleases } from "./lib/updates.ts";
 
 const TeamView = lazy(async () => ({ default: (await import("./components/TeamView.tsx")).TeamView }));
@@ -59,6 +61,16 @@ function App() {
       <Notice />
     </div>
   );
+}
+
+// In a browser these keys load the page again. Here that would only take away
+// what is open, and what was written and not saved. The browser's own menu can
+// still do it, so it is asked about there.
+if (nativeWindow) {
+  window.addEventListener("keydown", (event) => {
+    if (event.code === "F5" || event.code === "KeyR" && (event.ctrlKey || event.metaKey) && !event.altKey) event.preventDefault();
+  }, true);
+  window.addEventListener("beforeunload", (event) => { if (unsavedKeys().length || anyUnsent()) event.preventDefault(); });
 }
 
 // Leave shell shortcuts and composing input to the focused editor.
@@ -105,8 +117,8 @@ window.addEventListener("keydown", (event) => {
     focusField("content-query");
   } else if (key === "KeyG" && event.shiftKey && ws) showRight("git");
   else if (key === "KeyT" && !event.shiftKey && ws) {
-    const side = front && panes.peek().sideTab?.id === front.id;
-    const button = side && document.querySelector<HTMLButtonElement>(".group.side .tab-add");
+    const pane = front && paneOf(panes.peek().groups, front.id);
+    const button = pane && document.querySelector<HTMLButtonElement>(`.group.${pane} .tab-add`);
     (button || document.querySelector<HTMLButtonElement>(".group.main .tab-add"))?.click();
   } else if (key === "KeyW" && !event.shiftKey && ws && front) {
     if (!event.repeat) void closeTab(ws, front);
@@ -115,12 +127,19 @@ window.addEventListener("keydown", (event) => {
   } else if (key === "KeyS" && !event.shiftKey && ws && front?.path) {
     void saveDoc(docKey(ws.hostId, front.path));
   } else if (key === "Tab" && ws && front) {
-    const { main, side } = panes.peek();
-    const list = [...main, ...side];
+    const { groups } = panes.peek();
+    const list = PANES.flatMap((pane) => groups[pane]);
     const index = list.findIndex((tab) => tab.id === front.id);
     showTab(ws, list[(index + list.length + (event.shiftKey ? -1 : 1)) % list.length].id);
   } else return;
   event.preventDefault();
+});
+
+// A file that is dropped where nothing takes it would be opened in place of the app.
+for (const name of ["dragover", "drop"] as const) window.addEventListener(name, (event) => {
+  if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "none";
 });
 
 window.addEventListener("click", keepWindow);

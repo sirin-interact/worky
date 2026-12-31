@@ -43,7 +43,7 @@ func (m *Manager) Report(key string, r protocol.Report) *protocol.Error {
 			changed = s.info.State != nil || s.info.Model != ""
 			s.info.State, s.info.StateAt, s.info.Model = nil, nil, ""
 		} else if r.State != nil {
-			s.reported = time.Now()
+			s.reported, s.woken = time.Now(), false
 			s.settled = r.Settled != nil && *r.Settled
 			state, at := *r.State, s.reported.UTC().Format(time.RFC3339Nano)
 			s.info.State, s.info.StateAt = &state, &at

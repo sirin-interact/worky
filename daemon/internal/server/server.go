@@ -99,6 +99,7 @@ func New(o Options) http.Handler {
 	o.Sessions.OnTitle(o.Projects.NoteTitle)
 	if o.Accounts != nil {
 		o.Sessions.SetAccounts(o.Accounts)
+		o.Accounts.SetSessions(o.Sessions.List)
 		o.Projects.Subscribe(func(event string, data any) {
 			if gone, ok := data.(protocol.ProjectIDParams); ok && event == protocol.EventProjectRemoved {
 				o.Accounts.ForgetProject(gone.ProjectID)

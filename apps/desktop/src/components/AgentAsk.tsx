@@ -9,7 +9,8 @@ import { aboutAsk, answersHere, answersOf, askerOf, askTitle, choiceWords, isAns
 import type { Guard } from "../lib/agentKeys.ts";
 import { empty } from "../lib/agentRows.ts";
 import { t } from "../lib/i18n.ts";
-import { useUnsent } from "../lib/unsent.ts";
+import { sessions } from "../lib/store.ts";
+import { holdsUnsent } from "../lib/unsent.ts";
 import { classes } from "../lib/util.ts";
 import { messageFor } from "../lib/validation.ts";
 import { Diff, Output, useWhole } from "./AgentRows.tsx";
@@ -17,6 +18,7 @@ import { Talk } from "./Talk.tsx";
 
 export type Answer = Omit<AgentAnswerParams, "sessionId" | "askId">;
 interface Props {
+  session: string;
   ask: AgentAsk;
   tasks: readonly AgentTask[];
   guard: Guard;
@@ -76,13 +78,30 @@ function About({ ask }: { ask: AgentAsk }) {
   return <div class="cli-io scroll" tabIndex={-1}><span>Input</span><pre><Output text={tool!.input!} limit={8} /></pre></div>;
 }
 
-export function AskPanel({ ask, tasks, guard, answer, toTerminal }: Props) {
-  const [on, setOn] = useState(0);
-  const [writing, setWriting] = useState(false);
-  const [text, setText] = useState("");
-  useUnsent(text);
-  const [picks, setPicks] = useState<Picks>({});
-  const [page, setPage] = useState(0);
+/** What was chosen and written in an ask that has no answer yet. The panel goes away with its tab. */
+interface Begun { session: string; on: number; writing: boolean; text: string; picks: Picks; page: number }
+const begunAsks = new Map<string, Begun>();
+// One that was answered in the terminal leaves its text behind, and nobody can send that any more.
+holdsUnsent(() => [...begunAsks.values()].some((begun) => !!begun.text.trim() &&
+  Object.values(sessions.peek()).some((list) => list.some((session) => session.id === begun.session && session.status === "running" && session.state !== "done"))));
+
+/** A value of an ask that is there again when its panel is. */
+function useBegun<K extends keyof Begun>(session: string, id: string, key: K, first: Begun[K]): [Begun[K], (value: Begun[K]) => void] {
+  const [value, set] = useState(() => begunAsks.get(id)?.[key] ?? first);
+  return [value, (next) => {
+    set(() => next);
+    begunAsks.set(id, { session, on: 0, writing: false, text: "", picks: {}, page: 0, ...begunAsks.get(id), [key]: next });
+    // Asks that were answered elsewhere leave theirs behind.
+    if (begunAsks.size > 50) begunAsks.delete(begunAsks.keys().next().value!);
+  }];
+}
+
+export function AskPanel({ session, ask, tasks, guard, answer, toTerminal }: Props) {
+  const [on, setOn] = useBegun(session, ask.id, "on", 0);
+  const [writing, setWriting] = useBegun(session, ask.id, "writing", false);
+  const [text, setText] = useBegun(session, ask.id, "text", "");
+  const [picks, setPicks] = useBegun(session, ask.id, "picks", {});
+  const [page, setPage] = useBegun(session, ask.id, "page", 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const root = useRef<HTMLElement>(null);
@@ -113,6 +132,7 @@ export function AskPanel({ ask, tasks, guard, answer, toTerminal }: Props) {
     setError("");
     try {
       await answer(what);
+      begunAsks.delete(ask.id);
       // It stays as it is until the agent says that the ask is over, which it does soon.
       window.setTimeout(() => setBusy(false), 5000);
     } catch (e) {

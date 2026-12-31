@@ -8,15 +8,14 @@ import { docs } from "../lib/docs.ts";
 import { many, t } from "../lib/i18n.ts";
 import { baseName, dirName, isWithin, join } from "../lib/paths.ts";
 import { allWorkspaces, clientOf, frontTab, gitErrors, gitStatus, openFile, refreshGit, report, reviewFile, reviews, say, supports, type Workspace } from "../lib/store.ts";
-import { holdsUnsent } from "../lib/unsent.ts";
+import { draftsOf, useDraft } from "../lib/unsent.ts";
 import { classes } from "../lib/util.ts";
 import { FileMark, Icon } from "./Icons.tsx";
 import { openMenu } from "./Menu.tsx";
 import { openSync, reopen } from "./Sync.tsx";
 import { openTerminal } from "./Workbench.tsx";
 
-const drafts = new Map<string, string>();
-holdsUnsent(() => allWorkspaces.peek().some((ws) => !!drafts.get(ws.key)?.trim()));
+const messages = draftsOf((key) => allWorkspaces.peek().some((ws) => ws.key === key));
 
 export function Delta({ file }: { file: Pick<GitFile, "added" | "removed"> }) {
   if (!file.added && !file.removed) return null;
@@ -61,15 +60,10 @@ export function Changes({ ws }: { ws: Workspace }) {
   const sync = (button: HTMLElement, remote = "") => openSync(ws, button, () => void openTerminal(ws), remote);
   reopen.current = (remote) => { if (branch.current) sync(branch.current, remote); };
   useEffect(() => () => { reopen.current = undefined; }, []);
-  const [message, setMessage] = useState(drafts.get(ws.key) ?? "");
+  const [message, setMessage] = useDraft(messages, ws.key);
   const [busy, setBusy] = useState(false);
   const { staged, changed } = sides(status);
   const review = frontTab.value?.kind === "review" ? reviews.value[ws.key] : undefined;
-  const setDraft = (text: string) => {
-    if (text) drafts.set(ws.key, text);
-    else drafts.delete(ws.key);
-    setMessage(text);
-  };
   const act = async (work: () => Promise<unknown>) => {
     if (busy) return;
     setBusy(true);
@@ -79,7 +73,7 @@ export function Changes({ ws }: { ws: Workspace }) {
     if (!status || !staged.length || !message.trim()) return;
     try {
       const { head } = await clientOf(ws.hostId).request("git.commit", { path: status.root, message });
-      setDraft("");
+      setMessage("");
       say(t("Committed", "커밋을 완료했습니다"), head.slice(0, 7));
     } catch (error) { report(error); }
     await refreshGit(ws);
@@ -138,7 +132,7 @@ export function Changes({ ws }: { ws: Workspace }) {
         </>}
     </div>
     {!!(staged.length || changed.length) && <form class="commit" onSubmit={(e) => { e.preventDefault(); void commit(); }}>
-      <textarea id="commit-message" aria-label={t("Commit message", "커밋 메시지")} placeholder={t("Commit message", "커밋 메시지")} value={message} disabled={busy} rows={2} onInput={(e) => setDraft(e.currentTarget.value)}
+      <textarea id="commit-message" aria-label={t("Commit message", "커밋 메시지")} placeholder={t("Commit message", "커밋 메시지")} value={message} disabled={busy} rows={2} onInput={(e) => setMessage(e.currentTarget.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); void commit(); } }} />
       <div><span class="grow">{staged.length ? many(staged.length, "staged file", "staged files", "스테이징된 파일 #개") : t("Nothing staged", "스테이징된 파일 없음")}</span>
         <button type="submit" class={review ? "btn s" : "btn main s"} disabled={busy || !staged.length || !message.trim()} title={t("Commit (Ctrl+Enter)", "커밋 (Ctrl+Enter)")}>{t("Commit", "커밋")}</button></div>

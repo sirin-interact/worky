@@ -27,6 +27,7 @@ func claudeStatusLine(exe string) string {
 type claudeSettings struct {
 	StatusLine    map[string]any `json:"statusLine"`
 	RemoteControl bool           `json:"remoteControlAtStartup"`
+	EditorMode    string         `json:"editorMode"`
 	Model         string         `json:"model"`
 	Models        map[string]struct {
 		Effort string `json:"effortLevel"`

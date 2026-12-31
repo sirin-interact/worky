@@ -7,28 +7,35 @@ import type { ComponentChildren, RefObject } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { agentOf } from "../lib/agents.ts";
-import { askToShow } from "../lib/agentAsks.ts";
+import { askToShow, holdsUp } from "../lib/agentAsks.ts";
 import type { Feed } from "../lib/agentFeed.ts";
-import { commandOf, commandsFor } from "../lib/agentInput.ts";
+import { saidOf, type Place } from "../lib/agentFiles.ts";
+import { commandOf, commandsFor, mentionAt, stepBack, takesFiles, withMention } from "../lib/agentInput.ts";
 import { Guard } from "../lib/agentKeys.ts";
-import { isRunning } from "../lib/agentRows.ts";
+import { isGap, isRunning } from "../lib/agentRows.ts";
 import { commandWords, span, tokens } from "../lib/agentWords.ts";
 import {
-  answerAsk, commandsOf, dockOf, draftOf, foldsOf, forgetAsked, interrupt, isUnfolded, outgoingOf, sendMessage, setDock, setDraft, setMode, setModel, showTerminal, takeBack, unfoldAll, upload,
+  answerAsk, commandsOf, dockOf, draftOf, foldsOf, forgetAsked, interrupt, isUnfolded, outgoingOf, saidFrom, sendMessage, setDock, setDraft, setMode, setModel, showTerminal, takeBack, unfoldAll, upload,
   type Attached,
 } from "../lib/agentView.ts";
 import { terminals } from "../lib/docViews.ts";
+import { docKey, reveal } from "../lib/docs.ts";
 import { many, t } from "../lib/i18n.ts";
-import { dialog, frontTab, markSeen, report, say, type Workspace } from "../lib/store.ts";
+import { baseName, dirName, isWithin, relative } from "../lib/paths.ts";
+import { clientOf, dialog, fileTabs, frontTab, markSeen, openFile, report, say, type Workspace } from "../lib/store.ts";
+import { canShowFolder, changeMode, showFolder } from "../lib/ui.ts";
 import { classes } from "../lib/util.ts";
+import { viewerOf } from "../lib/viewers.ts";
 import { SessionAccount } from "./Accounts.tsx";
 import { AskPanel, type Answer } from "./AgentAsk.tsx";
+import { Carried } from "./AgentCarried.tsx";
 import { DockList, useFeed, WholeBar, WholeOutput } from "./AgentDock.tsx";
+import { FilesContext, type Files } from "./AgentFiles.tsx";
 import { AgentFlow, type FlowControl } from "./AgentFlow.tsx";
 import { ContextButton } from "./AgentContext.tsx";
 import { ModeButton, ModelButton } from "./AgentLine.tsx";
 import { Ring, StageContext, useNow, type Stage } from "./AgentRows.tsx";
-import { Icon } from "./Icons.tsx";
+import { FileMark, Icon } from "./Icons.tsx";
 
 const codeOf = (error: unknown) => (error as { code?: string }).code ?? "";
 
@@ -40,6 +47,7 @@ export function AgentView({ ws, session, children }: { ws: Workspace; session: S
   const feed = useFeed(host, id);
   const failed = feed.state.value === "failed";
   const all = isUnfolded(id);
+  const [over, setOver] = useState(false);
   const dock = dockOf(id);
   const task = dock?.whole ? feed.tasks.value.find((task) => task.id === dock.open) : undefined;
 
@@ -70,6 +78,22 @@ export function AgentView({ ws, session, children }: { ws: Workspace; session: S
   }, [id]);
 
   const stage = useMemo((): Stage => ({ hostId, sessionId: id, feed, all, folds: foldsOf(id), hold: () => {}, reads: () => false, openAgent: (open) => setDock(id, { list: "agents", open }) }), [hostId, id, feed, all]);
+  // The task changes with everything that happens in it, and what is drawn only with this.
+  const wsNow = useRef(ws);
+  wsNow.current = ws;
+  const { os, home } = host;
+  const shows = canShowFolder(host);
+  const conversation = feed.status.value?.conversation ?? "";
+  const files = useMemo((): Files => ({
+    hostId, sessionId: id, conversation, ground: { cwd: session.cwd, os, home }, ...(shows ? { show: showFolder } : {}),
+    open: ({ path, line }: Place) => {
+      openFile(wsNow.current, path);
+      if (!line) return;
+      // A line number means something in the source, not in a rendered page.
+      if (viewerOf(path)?.text) changeMode(docKey(hostId, path), "source");
+      reveal(docKey(hostId, path), line);
+    },
+  }), [hostId, id, conversation, session.cwd, os, home, shows]);
   const back = () => {
     setDock(id, dock && { ...dock, whole: false });
     terminals.get(id)?.focus();
@@ -81,12 +105,12 @@ export function AgentView({ ws, session, children }: { ws: Workspace; session: S
   };
   if (failed) return null;
   return (
-    <StageContext.Provider value={stage}>
+    <FilesContext.Provider value={files}><StageContext.Provider value={stage}>
       <div class="cli" ref={root} onKeyDown={(e) => {
         if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.repeat) return;
         const status = feed.status.peek();
         if (task) back();
-        else if (status?.now?.turn && status.can.includes("interrupt") && !status.asks.some((ask) => !ask.optional)) void interrupt(hostId, id, status.now.turn);
+        else if (status?.now?.turn && status.can.includes("interrupt") && !status.asks.some(holdsUp)) void interrupt(hostId, id, status.now.turn);
         else return;
         e.preventDefault();
       }}>
@@ -95,9 +119,10 @@ export function AgentView({ ws, session, children }: { ws: Workspace; session: S
           : task ? <WholeOutput key={task.id} task={task} />
           : <AgentFlow stage={stage} label={t("Conversation", "대화")} control={flow} onType={focus} />}
         {children}
-        {feed.status.value && <Bottom ws={ws} session={session} feed={feed} status={feed.status.value} flow={flow} root={root} />}
+        {feed.status.value && <Bottom ws={ws} session={session} feed={feed} status={feed.status.value} flow={flow} root={root} setOver={setOver} />}
+        {over && <div class="cli-drop" aria-hidden="true"><Icon name="paperclip" size={18} />{t("Attach", "첨부")}</div>}
       </div>
-    </StageContext.Provider>
+    </StageContext.Provider></FilesContext.Provider>
   );
 }
 
@@ -130,7 +155,7 @@ function Waiting({ ws, session, status }: { ws: Workspace; session: Session; sta
   const known = new Set(status.queue.map((message) => message.id));
   const next = status.queue.find((message) => !message.fixed)?.id;
   return <>
-    {status.queue.map((message) => <div class="cli-queue" key={message.id}><span class="mono" aria-hidden="true">&gt;</span><span class="cut grow" title={message.text}>{message.text}{!!message.files && ` (${many(message.files, "file", "files", "파일 #개")})`}</span>
+    {status.queue.map((message) => ({ ...message, text: saidOf(message.text, session.id).text })).map((message) => <div class="cli-queue" key={message.id}><span class="mono" aria-hidden="true">&gt;</span><span class="cut grow" title={message.text}>{message.text}{!!message.files && ` (${many(message.files, "file", "files", "파일 #개")})`}</span>
       <span>{message.fixed ? t("Read soon", "곧 읽음") : message.id === next ? t("Next", "다음 차례") : t("Waiting", "대기 중")}</span>
       {!message.fixed && <button type="button" class="ib s" aria-label={t("Don't send", "보내지 않기")} title={t("Don't send", "보내지 않기")} onClick={() => { void takeBack(ws.hostId, session.id, message.id); terminals.get(session.id)?.focus(); }}><Icon name="x" size={13} /></button>}</div>)}
     {outgoingOf(session.id).filter((message) => !known.has(message.id)).map((message) => <div class="cli-queue" key={message.id}><span class="mono" aria-hidden="true">&gt;</span><span class="cut grow">{message.text}</span><span role="status">{t("Sending", "보내는 중")}</span></div>)}
@@ -144,13 +169,31 @@ interface BottomProps {
   status: AgentStatus;
   flow: RefObject<FlowControl | null>;
   root: RefObject<HTMLDivElement | null>;
+  /** Tells whether files are held over the view. */
+  setOver: (over: boolean) => void;
 }
 
-/** Why the terminal did not take the message, which is back in the input. */
+/** How long an agent may take to be ready before somebody has to look. */
+const SLOW = 4000;
+/** A text with more bytes goes along as a file, as it would not fit into a message with much else. */
+const LONG_PASTE = 40_000;
+
+/** Says that an agent is not ready, and leads to its terminal when that takes long: it may ask something there that only it knows. */
+function NotYet({ name, toTerminal }: { name: string; toTerminal: () => void }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), SLOW);
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (!slow) return <div class="cli-work"><Icon name="asterisk" size={20} /><span class="cut" role="status">{t(`${name} is starting…`, `${name} 시작하는 중…`)}</span></div>;
+  return <div class="strip in-sheet" role="alert"><span class="grow">{t(`${name} is not ready. It may ask something in the terminal`, `${name}가 아직 준비되지 않았습니다. 터미널에서 묻고 있을 수 있습니다`)}</span>
+    <button type="button" class="btn s" onClick={toTerminal}>{t("Show the terminal", "터미널로 보기")}</button></div>;
+}
+
 /** Why nothing went to the terminal. "held" is a conflict that no message has met. */
 type Stuck = "conflict" | "busy" | "held" | null;
 
-function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
+function Bottom({ ws, session, feed, status, flow, root, setOver }: BottomProps) {
   const { host, hostId } = ws;
   const { id } = session;
   const field = useRef<HTMLTextAreaElement>(null);
@@ -165,7 +208,7 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
 
   const ask = askToShow(status.asks, shown.current);
   shown.current = ask?.id;
-  const blocks = !!ask && !ask.optional;
+  const blocks = !!ask && holdsUp(ask);
   const guard = useMemo(() => new Guard(performance.now(), typed.current), [ask?.id]);
   const row = () => root.current?.querySelector<HTMLElement>(".cli-pick .row[tabindex='0'], .cli-pick textarea");
 
@@ -192,7 +235,7 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
     terminals.set(id, view);
     // As with a terminal, the keys go to what was just opened. Nobody is interrupted who writes elsewhere.
     const now = document.activeElement as HTMLElement | null;
-    if (!dialog.peek() && !(now?.matches("input, textarea, .cm-content") && !now.closest(".xterm"))) field.current?.focus({ preventScroll: true });
+    if (frontTab.peek()?.session?.id === id && !dialog.peek() && !(now?.matches("input, textarea, .cm-content") && !now.closest(".xterm"))) field.current?.focus({ preventScroll: true });
     return () => { if (terminals.get(id) === view) terminals.delete(id); };
   }, [id]);
 
@@ -209,17 +252,41 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
     }
   };
 
+  /* Files named in the text */
+  const [cursor, setCursor] = useState(0);
+  /** Where the user is in what they sent before. The text tells whether they have changed it since. */
+  const went = useRef<{ at: number; text: string } | null>(null);
+  const goes = !!went.current && went.current.text === draft.text;
+  const mention = blocks || goes ? undefined : mentionAt(draft.text, cursor);
+  const asked = mention?.query;
+  const [found, setFound] = useState<{ of: string; names: string[] }>({ of: "", names: [] });
+  useEffect(() => {
+    if (!asked) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      clientOf(hostId).request("fs.search", { root: session.cwd, query: asked, kind: "name", limit: 20 })
+        .then(({ files }) => { if (live) setFound({ of: asked, names: files ?? [] }); }).catch(() => { if (live) setFound({ of: asked, names: [] }); });
+    }, 100);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [asked, hostId, session.cwd]);
+  // Without a word yet, the files that are open. What was found for the last word serves until there is more.
+  const names = asked === undefined ? [] : !asked ? (fileTabs.value[ws.key] ?? []).filter((path) => isWithin(path, session.cwd, host.os)).map((path) => relative(path, session.cwd, host.os))
+    // With the whole name there, nothing is left to choose.
+    : found.names.includes(asked) ? [] : found.of === asked ? found.names : found.names.filter((name) => name.toLowerCase().includes(asked.toLowerCase()));
+
   /* Commands */
   const [commands, setCommands] = useState<AgentCommand[]>([]);
   const [closed, setClosed] = useState("");
   const [at, setAt] = useState(0);
-  const slash = can.has("commands") && draft.text.startsWith("/");
+  const slash = can.has("commands") && draft.text.startsWith("/") && !goes;
   const needed = slash || can.has("commands") && !!status.context;
   useEffect(() => { if (needed) void commandsOf(hostId, id).then(setCommands); }, [needed, slash, hostId, id]); // again with a slash, if it failed
   const list = slash && closed !== draft.text && !blocks ? commandsFor(draft.text, commands) : [];
-  const chosen = list[Math.min(at, list.length - 1)];
+  const offered = list.length || closed === draft.text ? [] : names.slice(0, 20);
+  const count = list.length || offered.length;
+  const chosen = Math.min(at, count - 1);
   useEffect(() => setAt(0), [draft.text]);
-  useEffect(() => { root.current?.querySelector(".cli-list .on")?.scrollIntoView({ block: "nearest" }); }, [at, list.length]);
+  useEffect(() => { root.current?.querySelector(".cli-list .on")?.scrollIntoView({ block: "nearest" }); }, [at, count]);
 
   /* Sending */
   const uploading = draft.files.some((file) => !file.path);
@@ -259,35 +326,115 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
   };
   const send = (how: { now?: boolean; clear?: boolean } = {}, text = draft.text.trim()) => {
     if (!ready || blocks || !text && !draft.files.length) return;
+    went.current = null;
     setDraft(id, { text: "", files: [] });
     // What was typed is on its way. An ask that comes now meets nobody who types.
     typed.current = -Infinity;
     void deliver(text, draft.files, how);
   };
   const write = (text: string) => { setDraft(id, { text }); if (stuck === "busy" || !text) setStuck(null); };
-  const complete = (command: AgentCommand) => write("/" + command.name + (command.hint ? " " : ""));
+  /** Puts a text into the input, with the cursor at some place in it. */
+  const put = (text: string, cursor = text.length) => {
+    write(text);
+    setCursor(cursor);
+    requestAnimationFrame(() => { field.current?.focus({ preventScroll: true }); field.current?.setSelectionRange(cursor, cursor); });
+  };
+  const name = (path: string) => { const next = withMention(draft.text, mention!, cursor, path); put(next.text, next.cursor); };
 
-  const attach = (files: FileList | undefined | null): boolean => {
-    const folder = feed.files;
-    if (!files?.length || !folder || !can.has("send_files")) return false;
-    for (const file of files) {
-      const mine: Attached = { name: file.name || t("Picture", "사진") };
-      setDraft(id, { files: [...draftOf(id).files, mine] });
-      upload(host, folder, file).then((path) => setDraft(id, { files: draftOf(id).files.map((other) => (other === mine ? { ...mine, path } : other)) }),
-        (error) => { setDraft(id, { files: draftOf(id).files.filter((other) => other !== mine) }); report(error); });
-    }
+  /* What was sent before */
+  const goBack = (by: 1 | -1): boolean => {
+    const from = went.current?.text === draft.text ? went.current.at : -1;
+    if (from < 0 && (draft.text || by < 0)) return false;
+    const mine = saidFrom(id);
+    const read = feed.items.peek().flatMap((item) => (!isGap(item) && item.kind === "prompt" && item.text && !item.text.more ? [saidOf(item.text.text, id).text.trim()] : !isGap(item) && item.kind === "command" && item.title?.startsWith("/") ? [item.title.trim()] : []));
+    const said = [...read.filter((text) => !mine.includes(text)), ...mine].filter(Boolean).reverse().filter((text, i, all) => text !== all[i - 1]);
+    // The end of a long turn has none. Those before it are there with the next key.
+    if (!said.length) void feed.readOlder();
+    const at = stepBack(said.length, from, by);
+    if (at === from) return from >= 0;
+    const text = said[at] ?? "";
+    went.current = at < 0 ? null : { at, text };
+    put(text);
     return true;
   };
+  const complete = (command: AgentCommand) => write("/" + command.name + (command.hint ? " " : ""));
 
-  const attachNow = useRef(attach);
-  attachNow.current = attach;
+  /** Takes files along, or says why not. */
+  const attach = (files: readonly File[]): void => {
+    const folder = feed.files;
+    if (!files.length) return;
+    // They would go along with the next message, out of sight.
+    if (blocks) return say(t("Answer first. Then files can be attached.", "먼저 답한 뒤에 첨부하세요."));
+    if (!folder || !can.has("send_files")) return say(t("No files can be sent here now.", "지금은 파일을 보낼 수 없습니다."));
+    const change = (mine: string, to: (file: Attached) => Attached[]) => setDraft(id, { files: draftOf(id).files.flatMap((other) => (other.id === mine ? to(other) : [other])) });
+    for (const file of files) {
+      const mine = crypto.randomUUID();
+      setDraft(id, { files: [...draftOf(id).files, { id: mine, name: file.name || t("Picture", "사진"), file, part: 0 }] });
+      upload(host, folder, file, (part) => {
+        change(mine, (now) => [{ ...now, part }]);
+        return draftOf(id).files.some((other) => other.id === mine);
+      }).then((path) => change(mine, (now) => [{ ...now, path }]), (error) => { change(mine, () => []); report(error); });
+    }
+    field.current?.focus({ preventScroll: true });
+  };
+  const picker = useRef<HTMLInputElement>(null);
+  const canAttach = can.has("send_files") && !!feed.files;
+
+  /** What was dropped or pasted. A folder would come as an empty file. */
+  const filesIn = (from: DataTransfer | null): File[] => {
+    const folders = [...from?.items ?? []].filter((item) => item.kind === "file").map((item) => !!item.webkitGetAsEntry?.()?.isDirectory);
+    if (folders.includes(true)) say(t("Folders can't be attached.", "폴더는 첨부할 수 없습니다."));
+    return [...from?.files ?? []].filter((_, i) => !folders[i]);
+  };
+  const onPaste = (event: ClipboardEvent) => {
+    const at = event.target as Element;
+    // Elsewhere in the window others take it. Where nothing has the focus, it is for what is in front.
+    if (event.defaultPrevented || dialog.peek() || !root.current?.contains(at) && !(at === document.body && frontTab.peek()?.session?.id === id)) return;
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    const files = filesIn(event.clipboardData);
+    if (takesFiles(files, text)) {
+      event.preventDefault();
+      return attach(files);
+    }
+    const mine = at === field.current;
+    if (mine && canAttach && new TextEncoder().encode(text).length > LONG_PASTE) {
+      event.preventDefault();
+      return attach([new File([text], "pasted.txt", { type: "text/plain" })]);
+    }
+    if (mine || !text || blocks || at.matches("input, textarea")) return;
+    event.preventDefault();
+    field.current?.focus({ preventScroll: true });
+    document.execCommand("insertText", false, text);
+  };
+  const onDrop = (event: DragEvent) => {
+    setOver(false);
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    attach(filesIn(event.dataTransfer));
+  };
+  const latest = useRef({ onPaste, onDrop });
+  latest.current = { onPaste, onDrop };
   useEffect(() => {
     const view = root.current!;
-    const over = (event: DragEvent) => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); };
-    const drop = (event: DragEvent) => { if (attachNow.current(event.dataTransfer?.files) || event.dataTransfer?.types.includes("Files")) event.preventDefault(); };
-    view.addEventListener("dragover", over);
+    const paste = (event: ClipboardEvent) => latest.current.onPaste(event);
+    const drop = (event: DragEvent) => latest.current.onDrop(event);
+    const hover = (event: DragEvent) => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      setOver(true);
+    };
+    const leave = (event: DragEvent) => { if (!view.contains(event.relatedTarget as Node | null)) setOver(false); };
+    window.addEventListener("paste", paste);
+    view.addEventListener("dragover", hover);
+    view.addEventListener("dragleave", leave);
     view.addEventListener("drop", drop);
-    return () => { view.removeEventListener("dragover", over); view.removeEventListener("drop", drop); };
+    return () => {
+      window.removeEventListener("paste", paste);
+      view.removeEventListener("dragover", hover);
+      view.removeEventListener("dragleave", leave);
+      view.removeEventListener("drop", drop);
+    };
   }, []);
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -301,12 +448,13 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
       return;
     }
     if (composing) return;
-    if (list.length) {
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); return setAt((Math.min(at, list.length - 1) + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length); }
-      if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); return complete(chosen!); }
+    if (count) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); return setAt((chosen + (e.key === "ArrowDown" ? 1 : count - 1)) % count); }
+      if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); return list.length ? complete(list[chosen]!) : name(offered[chosen]!); }
       if (e.key === "Escape") { e.preventDefault(); return setClosed(draft.text); }
-      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!e.repeat) send({}, "/" + chosen!.name); return; }
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!e.repeat) list.length ? send({}, "/" + list[chosen]!.name) : name(offered[chosen]!); return; }
     }
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && goBack(e.key === "ArrowUp" ? 1 : -1)) return e.preventDefault();
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (!e.repeat) send((e.ctrlKey || e.metaKey) && can.has("send_now") ? { now: true } : {});
@@ -326,27 +474,32 @@ function Bottom({ ws, session, feed, status, flow, root }: BottomProps) {
   const turn = status.now?.turn;
   const kind = agentOf(session).id;
   return (
-    <div class="cli-low" onPaste={(e) => { if (attach(e.clipboardData?.files)) e.preventDefault(); }}>
+    <div class="cli-low">
+      {session.status === "running" && host.ready && !can.has("send") && !ask && !status.now && <NotYet name={agentOf(session).name} toTerminal={toTerminal} />}
       {status.now && !blocks && <Work now={status.now} all={all} />}
       {dock && (!blocks || !dock.whole) && <DockList host={host} sessionId={id} tasks={tasks} dock={dock} set={(next) => setDock(id, next)} onLeave={() => field.current?.focus()} />}
       {!blocks && <Waiting ws={ws} session={session} status={status} />}
       {stuck && <div class="strip in-sheet" role="alert"><span class="grow">{stuck === "conflict" || stuck === "held" ? t("The terminal has text that was not sent", "터미널에 보내지 않은 글이 있습니다") : t("The terminal waits for something", "터미널이 입력을 기다리고 있습니다")}</span>
         <button type="button" class="btn quiet s" onClick={() => { setStuck(null); toTerminal(); }}>{t("Show the terminal", "터미널로 보기")}</button>
         {stuck === "conflict" && <button type="button" class="btn s" onClick={() => send({ clear: true })}>{t("Clear it and send", "지우고 보내기")}</button>}</div>}
-      {ask && <AskPanel key={ask.id} ask={ask} tasks={tasks} guard={guard} answer={answer} toTerminal={toTerminal} />}
+      {ask && <AskPanel key={ask.id} session={id} ask={ask} tasks={tasks} guard={guard} answer={answer} toTerminal={toTerminal} />}
       {!!list.length && <div class="cli-list scroll" id={"commands-" + id} role="listbox" aria-label={t("Commands", "명령")}>
-        {list.map((command) => <div key={command.name} id={"command-" + command.name} class={classes("row", command === chosen && "on")} role="option" aria-selected={command === chosen} title={command.hint}
-          onMouseDown={(e) => { e.preventDefault(); send({}, "/" + command.name); }}><span>/{command.name}</span><span class="cut">{commandWords(command.text)}</span></div>)}</div>}
-      {!!draft.files.length && !blocks && draft.files.map((file, i) => <div class="cli-queue" key={i}><Icon name={/\.(png|jpe?g|gif|webp)$/i.test(file.name) ? "image" : "file"} size={14} /><span class="cut grow">{file.name}</span>
-        {!file.path && <span role="status">{t("Uploading", "올리는 중")}</span>}
-        <button type="button" class="ib s" aria-label={t(`Leave out ${file.name}`, `${file.name} 빼기`)} title={t("Leave out", "빼기")} onClick={() => setDraft(id, { files: draft.files.filter((other) => other !== file) })}><Icon name="x" size={13} /></button></div>)}
+        {list.map((command, i) => <div key={command.name} id={"command-" + command.name} class={classes("row", i === chosen && "on")} role="option" aria-selected={i === chosen} title={command.hint}
+          onMouseDown={(e) => { e.preventDefault(); if (!e.button) send({}, "/" + command.name); }}><span>/{command.name}</span><span class="cut">{commandWords(command.text)}</span></div>)}</div>}
+      {!!offered.length && <div class="cli-list files scroll" id={"names-" + id} role="listbox" aria-label={t("Files", "파일")}>
+        {offered.map((path, i) => <div key={path} id={`name-${i}-${id}`} class={classes("row", i === chosen && "on")} role="option" aria-selected={i === chosen} title={path}
+          onMouseDown={(e) => { e.preventDefault(); if (!e.button) name(path); }}><FileMark path={path} /><span class="cut">{baseName(path)}</span><span class="cut d">{dirName(path)}</span></div>)}</div>}
+      {!!draft.files.length && !blocks && <div class="cli-files">{draft.files.map((file) => <Carried key={file.id} hostId={hostId} file={file} onOpen={(path) => openFile(ws, path)}
+        onLeave={() => { setDraft(id, { files: draft.files.filter((other) => other.id !== file.id) }); field.current?.focus({ preventScroll: true }); }} />)}</div>}
       {/* While something is asked it is out of sight, but what is being typed still goes there. */}
       <label class={classes("cli-type", blocks && "away")}><span aria-hidden="true">&gt;</span>
         <textarea ref={field} class="scroll" rows={1} aria-label={t("Message", "메시지")} value={draft.text} spellcheck={false} tabIndex={blocks ? -1 : undefined}
-          aria-autocomplete={slash ? "list" : undefined} aria-controls={list.length ? "commands-" + id : undefined} aria-activedescendant={chosen ? "command-" + chosen.name : undefined}
-          onInput={(e) => write(e.currentTarget.value)} onKeyDown={onKeyDown} />
+          aria-autocomplete={slash || mention ? "list" : undefined} aria-controls={list.length ? "commands-" + id : offered.length ? "names-" + id : undefined} aria-activedescendant={list.length ? "command-" + list[chosen]!.name : offered.length ? `name-${chosen}-${id}` : undefined}
+          onInput={(e) => { write(e.currentTarget.value); setCursor(e.currentTarget.selectionStart); }} onSelect={(e) => setCursor(e.currentTarget.selectionStart)} onKeyUp={(e) => setCursor(e.currentTarget.selectionStart)} onClick={(e) => setCursor(e.currentTarget.selectionStart)} onKeyDown={onKeyDown} />
+        {canAttach && !blocks && <button type="button" class="ib s" aria-label={t("Attach files", "파일 첨부")} title={t("Attach files", "파일 첨부")} onClick={(e) => { e.preventDefault(); picker.current?.click(); }}><Icon name="paperclip" size={15} /></button>}
         {!!turn && can.has("interrupt") && <button type="button" class="ib s" aria-label={t("Stop", "멈추기")} title={t("Stop (Esc)", "멈추기 (Esc)")} onClick={() => void interrupt(hostId, id, turn)}><Icon name="circle-stop" size={15} /></button>}
         <button type="button" class="ib s" aria-label={t("Send", "보내기")} title={t("Send (Enter)", "보내기 (Enter)") + (turn && can.has("send_now") ? "\n" + t("Read right away (Ctrl+Enter)", "바로 읽게 하기 (Ctrl+Enter)") : "")} disabled={!ready} onClick={() => { send(); field.current?.focus(); }}><Icon name="arrow-up" size={15} /></button></label>
+      <input ref={picker} type="file" multiple hidden tabIndex={-1} aria-hidden="true" onChange={(e) => { attach([...e.currentTarget.files ?? []]); e.currentTarget.value = ""; }} />
       <div class="cli-status">
         <ModeButton agent={kind} status={status} waits={waits} set={(mode) => void change(setMode(hostId, id, mode), t("This mode is not available here.", "여기서는 쓸 수 없는 권한입니다."))} />
         {lists.map(({ list, n, label }) => (n > 0 || dock?.list === list) && <button key={list} type="button" class={dock?.list === list ? "on" : undefined} aria-expanded={dock?.list === list} onClick={() => setDock(id, dock?.list === list ? undefined : { list })}>{n > 0 && <Ring />}{label}</button>)}

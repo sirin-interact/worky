@@ -10,14 +10,16 @@ import { agentOf, labelOf, modelName, statusOf, type Status } from "../lib/agent
 import { showAgent } from "../lib/agentView.ts";
 import { RequestError } from "../lib/daemon.ts";
 import { familyOf, isBusy, openFamilies, openFamily, workerTasks, type Family } from "../lib/family.ts";
-import { josa, many, t } from "../lib/i18n.ts";
-import { dirtyUnder, forgetProject } from "../lib/operations.ts";
+import { many, t } from "../lib/i18n.ts";
+import { dirtyUnder, forgetProject, forgetTask } from "../lib/operations.ts";
 import { knownModels } from "../lib/options.ts";
+import { isWithin } from "../lib/paths.ts";
 import { openSettings, prefs } from "../lib/preferences.ts";
 import { stepName, stepOf } from "../lib/questions.ts";
+import { removalDetail, removalLoss } from "../lib/removal.ts";
 import {
-  apart, archived, ask, clientOf, closedProjects, connectionDetail, counts, current, dialog, filter, groups, hosts, isAway, keysOf, leadOf, mark, modelOf, now, pinned,
-  projectKey, query, titleOf, reconnectHost, report, seen, select, showTab, startSession, supports,
+  allWorkspaces, apart, archived, ask, clientOf, closedProjects, connectionDetail, counts, current, dialog, filter, groups, hosts, fileTabs, isAway, keysOf, leadOf, mark, modelOf, now, ownName, pinned,
+  projectKey, query, titleOf, reconnectHost, report, seen, select, selected, showTab, startSession, supports, workspaceKey,
   type Filter, type Host, type ProjectGroup, type Workspace,
 } from "../lib/store.ts";
 import { openTeam, showTeam, teams, type TeamRef } from "../lib/teams.ts";
@@ -45,27 +47,50 @@ function passes(ws: Workspace, f: Filter): boolean {
   return ws.status === f;
 }
 
-export async function removeTask(ws: Workspace, force = false): Promise<void> {
-  if (dirtyUnder(ws.host, [ws.path])) return report(t("Save the files you're editing first.", "편집 중인 파일을 먼저 저장하세요."));
-  if (!force && !(await ask(t("Delete this task?", "이 작업을 삭제할까요?"), t("Delete", "삭제"),
-    t(`Its folder is deleted. The branch ${ws.branch} stays.`, "작업 폴더를 지웁니다. 브랜치 " + josa(ws.branch, "은", "는") + " 남습니다."), true))) return;
-  const client = clientOf(ws.hostId);
+/** How long the question waits for git, which can take its time in a large folder. */
+const GIT_WAIT = 3000;
+
+export async function removeTask(ws: Workspace): Promise<void> {
+  const { host, hostId, projectId, path } = ws;
+  const client = clientOf(hostId);
+  const unsaved = () => {
+    // Its tabs can have files from elsewhere as well.
+    const some = dirtyUnder(host, [path, ...(fileTabs.peek()[ws.key] ?? [])]);
+    if (some) report(t("Save the files you're editing first.", "편집 중인 파일을 먼저 저장하세요."));
+    return some;
+  };
+  if (unsaved()) return;
+  // The daemon says this only once nothing runs in it any more.
+  const inner = allWorkspaces.peek().find((w) => w.hostId === hostId && w.key !== ws.key && isWithin(w.path, path, host.os));
+  if (inner) return report(new RequestError("in_use", "another worktree is inside this one"));
+  const status = await Promise.race([
+    client.request("git.status", { path }).catch(() => undefined),
+    new Promise<undefined>((done) => window.setTimeout(done, GIT_WAIT)),
+  ]);
+  if (dialog.peek()) return; // something else was begun meanwhile
+  const now = () => allWorkspaces.peek().find((w) => w.key === ws.key) ?? ws;
+  const branch = (status ? status.branch : now().tree.branch) ?? null;
+  const changed = status && (status.files.length > 0 || status.truncated);
+  if (!(await ask(t("Delete this task?", "이 작업을 삭제할까요?"), t("Delete", "삭제"),
+    removalDetail({ branch, changed, running: now().sessions.filter((s) => s.status === "running").length }), true)) || unsaved()) return;
   try {
     // The folder cannot go while a process still runs in it.
-    await Promise.all(ws.sessions.map((s) => client.request("session.close", { sessionId: s.id })));
-    await client.request("worktree.remove", { projectId: ws.projectId, path: ws.path, force });
-    // Another one can come to stand in the same place.
-    for (const marks of [pinned, archived]) mark(marks, [ws.key], false);
-    if (current.value?.key === ws.key) select(null);
-  } catch (error) {
-    const changed = error instanceof RequestError && error.code === "git_failed" && /modified|untracked|dirty/i.test(error.message);
-    if (!force && changed && (await ask(t("Discard the changes in it?", "커밋하지 않은 변경 사항을 버릴까요?"), t("Discard and delete", "버리고 삭제"),
-      t("You can't undo this.", "버린 내용은 복구할 수 없습니다."), true))) {
-      await removeTask({ ...ws, sessions: [] }, true);
-      return;
+    await Promise.all(now().sessions.map((s) => client.request("session.close", { sessionId: s.id })
+      .catch((error) => { if (error.code !== "not_found") throw error; })));
+    for (let force = !!changed; ; force = true) {
+      try {
+        await client.request("worktree.remove", { projectId, path, force });
+        break;
+      } catch (error) {
+        const loss = !force && error instanceof RequestError && removalLoss(error, branch);
+        if (!loss) throw error;
+        if (!(await ask(loss.question, t("Discard and delete", "버리고 삭제"), loss.detail, true))) return;
+      }
     }
-    report(error);
-  }
+    const open = selected.peek();
+    if (open && workspaceKey(open) === ws.key) select(null);
+    forgetTask(ws);
+  } catch (error) { report(error); }
 }
 
 const rowId = (ws: Workspace, agent?: Session) => "task:" + ws.key + (agent ? "\n" + agent.id : "");
@@ -241,7 +266,7 @@ export const nameOf = ({ host, project }: Member) => projectKey(host, project);
 
 /** The name of a project while it is being changed. */
 export function ProjectName({ host, project }: Member) {
-  return <NameField id={nameOf({ host, project })} value={project.name}
+  return <NameField id={nameOf({ host, project })} value={ownName(host.config.id, project)}
     save={(name) => clientOf(host.config.id).request("project.rename", { projectId: project.id, name })} />;
 }
 

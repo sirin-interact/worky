@@ -9,7 +9,7 @@ import { t } from "./i18n.ts";
 import { additionalEdit } from "./planning.ts";
 import { agentCommand, optionsFor, overrides } from "./preferences.ts";
 import { canRequest } from "./requests.ts";
-import { activeRuns, needsAnswer, runChanged } from "./runs.ts";
+import { activeRuns, cancelRun, needsAnswer, runChanged } from "./runs.ts";
 import { allWorkspaces, clientOf, hosts, projects, report, say, sessions, supports, type Host, type Workspace } from "./store.ts";
 
 export interface Step {
@@ -100,11 +100,15 @@ export async function actOn({ host, run, task }: { host: Host; run: Run; task?: 
   try {
     const client = clientOf(host.config.id);
     const hello = client.hello;
-    if (!hello?.storeId || hello.clientId !== host.clientId) throw new Error(t("Reconnect first.", "먼저 다시 연결하세요."));
+    // Stopping holds for a run whatever has come of it since, and of the connection.
+    if (!hello?.storeId || action !== "run.cancel" && hello.clientId !== host.clientId) throw new Error(t("Reconnect first.", "먼저 다시 연결하세요."));
+    // The menu can have been open for a while. What is added goes by the run it was made for.
+    const newest = activeRuns.peek()[host.config.id]?.find((other) => other.id === run.id) ?? run;
     const base = { storeId: hello.storeId, commandId: crypto.randomUUID(), runId: run.id };
     const receipt = action === "run.extend" ? await client.request(action, { ...base, expectedSeq: run.seq, ...more! })
       : action === "task.retry" ? await client.request(action, { ...base, taskId: task!.id, generation: task!.attempt!.generation, attemptId: task!.attempt!.id })
-      : await client.request(action, { ...base, expectedSeq: run.seq });
+      : action === "run.cancel" ? await cancelRun(client, hello.storeId, newest)
+      : await client.request(action, { ...base, expectedSeq: newest.seq });
     runChanged(host.config.id, receipt);
     return true;
   } catch (error) {

@@ -1,10 +1,12 @@
 package project
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
@@ -207,5 +209,40 @@ func TestFetchAfterTheRemoteWasRewritten(t *testing.T) {
 	}
 	if run(t, repo, "rev-parse", "origin/main") != run(t, peer, "rev-parse", "HEAD") {
 		t.Error("the rewritten branch was not followed")
+	}
+}
+
+// A client that goes while a pull writes the files does not leave half of them.
+func TestPullOutlivesItsClient(t *testing.T) {
+	repo := newRepo(t, "app")
+	bare := tempDir(t)
+	run(t, bare, "init", "--bare")
+	run(t, repo, "remote", "add", "origin", bare)
+	run(t, repo, "push", "-q", "-u", "origin", "main")
+	peer := tempDir(t)
+	run(t, peer, "clone", "-q", bare, ".")
+	commit(t, peer, ".gitattributes", "slow.txt filter=slow\n")
+	commit(t, peer, "slow.txt", "slow")
+	run(t, peer, "push", "-q", "origin", "main")
+	begun := filepath.ToSlash(filepath.Join(tempDir(t), "begun"))
+	run(t, repo, "config", "filter.slow.smudge", "touch '"+begun+"'; sleep 1; cat")
+	_, pull := syncPlan(t, repo, "pull")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for !there(begun) && ctx.Err() == nil {
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
+	if result, err := Sync(ctx, pull); err != nil || !result.Changed {
+		t.Errorf("the pull: %+v %v", result, err)
+	}
+	if out := run(t, repo, "status", "--porcelain"); out != "" || !there(filepath.Join(repo, "slow.txt")) {
+		t.Errorf("it left %q", out)
+	}
+	// Before that, it is stopped.
+	if _, err := Sync(ctx, pull); err == nil {
+		t.Error("a pull that nobody waits for")
 	}
 }

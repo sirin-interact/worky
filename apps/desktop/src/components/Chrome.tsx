@@ -1,8 +1,9 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { confirmSave, unsavedKeys } from "../lib/docs.ts";
-import { dialog, report } from "../lib/store.ts";
+import { ask, dialog, report, say } from "../lib/store.ts";
 import { nativeWindow } from "../lib/ui.ts";
+import { anyUnsent } from "../lib/unsent.ts";
 import { debounce } from "../lib/util.ts";
 import { rememberWindow, restoreWindow } from "../lib/windowState.ts";
 import { t } from "../lib/i18n.ts";
@@ -26,11 +27,14 @@ export function WindowControls() {
     const resize = app.onResized(update);
     const move = app.onMoved(() => { if (ready) capture(); });
     const close = app.onCloseRequested(async (event) => {
-      const edited = unsavedKeys();
-      if (!edited.length) return;
+      if (!unsavedKeys().length && !anyUnsent()) return;
       event.preventDefault();
-      if (dialog.peek()) return;
-      if (await confirmSave(edited, true)) {
+      if (dialog.peek()) return say(t("Close what is open first.", "열려 있는 창을 먼저 닫으세요."));
+      if (anyUnsent() && !await ask(t("Close without sending what you wrote?", "작성 중인 글을 두고 창을 닫을까요?"), t("Close", "닫기"),
+        t("Messages that were not sent and commit messages are lost.", "보내지 않은 메시지와 커밋 메시지는 사라집니다."), true)) return;
+      if (await confirmSave(unsavedKeys(), true)) {
+        // Whoever has said so is not asked again by the page.
+        window.addEventListener("beforeunload", (event) => event.stopImmediatePropagation(), true);
         void app.destroy().catch(report);
       }
     });

@@ -107,4 +107,11 @@ func TestContextOfNothing(t *testing.T) {
 	if _, perr := c.a.Context(context.Background()); perr == nil || perr.Code != protocol.ErrUnavailable {
 		t.Errorf("without a conversation: %v", perr)
 	}
+	// A second one would take what is sent to the channel of the first.
+	c = d.open(d.launch(nil, "--channels", "plugin:chat@official"))
+	c.send("hello")
+	c.idle()
+	if _, perr := c.a.Context(context.Background()); perr == nil || perr.Code != protocol.ErrUnavailable || len(d.asked()) > 0 {
+		t.Errorf("with a channel: %v, and %d were asked", perr, len(d.asked()))
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/agentview"
+	"github.com/sirin-interact/worky/daemon/internal/guard"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
@@ -54,8 +55,9 @@ func (c *Source) Watch(agent string) (string, func(), error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if agent == "" && c.watcher != nil {
-		t, c.watcher = c.watcher, nil // it goes on where it is, and misses nothing
+	if w := c.watchers[agent]; w != nil {
+		t = w // it goes on where it is, and misses nothing
+		delete(c.watchers, agent)
 	}
 	c.tails[agent] = t
 	c.look()
@@ -66,8 +68,8 @@ func (c *Source) Watch(agent string) (string, func(), error) {
 			return
 		}
 		delete(c.tails, agent)
-		if agent == "" && len(c.asks)+len(c.queue) > 0 {
-			c.watcher = t
+		if c.watches(agent) {
+			c.watchers[agent] = t
 		}
 	}, nil
 }
@@ -108,7 +110,22 @@ func (c *Source) look() {
 // one, and while subagents run, because one that the user has stopped does not
 // say so. The caller holds c.mu.
 func (c *Source) needed() bool {
-	return len(c.tails)+len(c.follow)+len(c.asks)+len(c.queue) > 0 || c.agentsRun()
+	return len(c.tails)+len(c.follow) > 0 || c.watches("") || c.agentsRun()
+}
+
+// watches reports whether a conversation is followed although nobody looks at
+// it. That of a subagent is while the terminal asks for it: no hook tells of a
+// no there, after which it goes on. The caller holds c.mu.
+func (c *Source) watches(agent string) bool {
+	if agent == "" {
+		return len(c.asks)+len(c.queue) > 0 || c.compacts
+	}
+	for _, a := range c.asks {
+		if a.agent == agent && a.shown() {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Source) loop() {
@@ -139,12 +156,15 @@ func (c *Source) loop() {
 		case <-time.After(every):
 			soon = max(0, soon-1)
 		}
-		c.takeAll()
-		c.takeOutputs()
-		if time.Since(meta) > metaEvery {
-			meta = time.Now()
-			c.checkAgents()
-		}
+		// It has no caller that a mistake would end instead of the daemon.
+		guard.Do("the files of an agent", func() {
+			c.takeAll()
+			c.takeOutputs()
+			if time.Since(meta) > metaEvery {
+				meta = time.Now()
+				c.checkAgents()
+			}
+		})
 	}
 }
 
@@ -154,8 +174,14 @@ func (c *Source) takeAll() {
 	for _, t := range c.tails {
 		tails = append(tails, t)
 	}
-	if c.tails[""] == nil && len(c.asks)+len(c.queue) > 0 {
-		tails = append(tails, c.asking())
+	unseen := map[string]bool{"": true}
+	for _, a := range c.asks {
+		unseen[a.agent] = true
+	}
+	for agent := range unseen {
+		if c.tails[agent] == nil && c.watches(agent) {
+			tails = append(tails, c.asking(agent))
+		}
 	}
 	c.mu.Unlock()
 	for _, t := range tails {
@@ -166,17 +192,18 @@ func (c *Source) takeAll() {
 
 // asking returns the tail that hears whether an ask was answered in the
 // terminal, and whether a message was read. The caller holds c.mu.
-func (c *Source) asking() *tail {
-	if c.watcher == nil {
-		t := &tail{open: make(map[string]*protocol.AgentStep)}
-		if path := c.path(""); path != "" {
+func (c *Source) asking(agent string) *tail {
+	t := c.watchers[agent]
+	if t == nil {
+		t = &tail{agent: agent, open: make(map[string]*protocol.AgentStep)}
+		if path := c.path(agent); path != "" {
 			if info, err := os.Stat(path); err == nil {
 				t.at = info.Size()
 			}
 		}
-		c.watcher = t
+		c.watchers[agent] = t
 	}
-	return c.watcher
+	return t
 }
 
 // line is a record and where it is.
@@ -234,15 +261,17 @@ func (c *Source) take(t *tail) (more bool) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if t.agent == "" && t != c.tails[""] && t != c.watcher || t.agent != "" && t != c.tails[t.agent] {
+	if t != c.tails[t.agent] && t != c.watchers[t.agent] {
 		return false // nobody wants it any more
 	}
 	for _, l := range lines {
-		if c.back(t, f, l) {
-			c.a.StartOver(t.agent)
-			break
-		}
-		c.takeRecord(t, f, l)
+		// One that nobody has thought of costs the view that record, and no more.
+		guard.Do("a record of a conversation", func() {
+			if c.back(t, f, l) {
+				c.a.StartOver(t.agent)
+			}
+			c.takeRecord(t, f, l) // which also tells that a prompt was read
+		})
 	}
 	t.at = at
 	return info.Size() > at
@@ -262,7 +291,13 @@ func (c *Source) back(t *tail, f *os.File, l line) bool {
 	}
 	was := t.uuid
 	t.uuid = l.r.UUID
-	if l.r.Type != "user" || l.r.Meta || l.r.Parent == nil || was == "" || was == *l.r.Parent || len(l.r.Result) > 0 {
+	if l.r.Type != "user" || l.r.Meta || len(l.r.Result) > 0 {
+		return false
+	}
+	if l.r.Parent == nil {
+		return t.agent == "" && l.r.anew() && backFrom(f, l.at).leaves()
+	}
+	if was == *l.r.Parent {
 		return false
 	}
 	_, ok := backFrom(f, l.at).skip(*l.r.Parent)
@@ -273,6 +308,10 @@ func (c *Source) back(t *tail, f *os.File, l line) bool {
 func (c *Source) takeRecord(t *tail, f *os.File, l line) {
 	r := l.r
 	end := strconv.FormatInt(l.end, 10)
+	if r.Type == "call-started" || r.Type == "declined-call" {
+		c.answeredThere(r)
+		return
+	}
 	if t.agent == "" {
 		if r.Side {
 			return
@@ -284,9 +323,14 @@ func (c *Source) takeRecord(t *tail, f *os.File, l line) {
 		case "queue-operation":
 			c.queued(r)
 			return
-		case "call-started":
-			c.started(r.ToolUse)
-			return
+		case "assistant":
+			c.lives(r)
+		case "user":
+			// What Claude had scheduled, or another agent sent. A prompt that a
+			// hook kept from it has no source.
+			if r.Meta && r.Source != "" {
+				c.lives(r)
+			}
 		}
 	}
 	w := where{agent: t.agent, at: l.at, in: c.in}
@@ -307,6 +351,9 @@ func (c *Source) takeRecord(t *tail, f *os.File, l line) {
 			c.ended(it.result)
 			c.a.Settle(t.agent, end, now)
 		case it.output != nil:
+			if t.agent == "" {
+				c.shortened(r) // or it says why it was not
+			}
 			if t.command != nil {
 				now := *t.command
 				now.Text = it.output
@@ -314,6 +361,9 @@ func (c *Source) takeRecord(t *tail, f *os.File, l line) {
 				c.a.Settle(t.agent, end, now)
 			}
 		case it.step != nil:
+			if t.agent == "" && it.step.Kind == protocol.StepCompaction {
+				c.shortened(r)
+			}
 			c.takeStep(t, it, end)
 			if t.agent == "" {
 				c.read(r, it.step)

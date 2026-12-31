@@ -89,15 +89,31 @@ func isRule(s *vt.Screen, y int) bool {
 
 var placeholder = regexp.MustCompile(`\[(?:Image|Pasted text|Pasted|File)[^\]\n]*\]`)
 
-// letters returns what of a text can be compared with a screen: no space, and
-// nothing whose width is a matter of taste.
+// letters returns what of a text can be compared with a screen: no space,
+// nothing whose width is a matter of taste, and nothing that has none.
 func letters(text string) string {
 	return strings.Map(func(r rune) rune {
-		if r < 0x2000 && unicode.IsPrint(r) && r != ' ' || unicode.IsLetter(r) {
+		if vt.Width(r) > 0 && (r < 0x2000 && unicode.IsPrint(r) && r != ' ' || unicode.IsLetter(r)) {
 			return r
 		}
 		return -1
-	}, text)
+	}, joined(text))
+}
+
+// joined returns a text with every Korean syllable as one character. A Mac has
+// them in parts in the names of files, and Claude can show them whole.
+func joined(text string) string {
+	out := make([]rune, 0, len(text))
+	for _, r := range text {
+		if n := len(out); n > 0 {
+			if whole, ok := vt.Join(out[n-1], r); ok {
+				out[n-1] = whole
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	return string(out)
 }
 
 // holds reports whether the input has a message in it and nothing else. A long

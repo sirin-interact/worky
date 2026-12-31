@@ -114,6 +114,33 @@ func TestSleep(t *testing.T) {
 		t.Errorf("awake it is %+v", got)
 	}
 	awake("it has just begun", moment)
+
+	// One that was only looked at has nothing to do still, and rests again.
+	key := s.Key()
+	if perr := m.Report(key, protocol.Report{Conversation: &id}); perr != nil {
+		t.Fatal(perr)
+	}
+	s.Shown(1)
+	waitActivity(t, s, protocol.ActivityIdle)
+	awake("somebody looks at it again", moment)
+	s.Shown(-1)
+	awake("somebody has just looked at it", time.Hour)
+	time.Sleep(time.Millisecond) // or the clock has not gone on
+	m.DozeOff(moment)
+	if got := waitStatus(t, s, protocol.StatusExited); !got.Asleep || got.Conversation != talk {
+		t.Fatalf("after it was looked at it is %+v", got)
+	}
+	// Until it begins something. Then it has to say again that it is through.
+	if _, perr := m.Restart(protocol.SessionRestartParams{SessionID: got.ID, Resume: true}); perr != nil {
+		t.Fatal(perr)
+	}
+	for _, state := range []protocol.State{working, done} {
+		if perr := m.Report(s.Key(), protocol.Report{State: &state, Conversation: &id}); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+	waitActivity(t, s, protocol.ActivityIdle)
+	awake("something can go on in the background", moment)
 }
 
 func TestSleepAfterRange(t *testing.T) {
@@ -162,7 +189,10 @@ func TestAlone(t *testing.T) {
 }
 
 func TestRemoteControlled(t *testing.T) {
-	for arg, want := range map[string]bool{"--remote-control": true, "--rc": true, "--remote-control=phone": true, "--resume": false} {
+	for arg, want := range map[string]bool{
+		"--remote-control": true, "--rc": true, "--remote-control=phone": true, "--resume": false,
+		"--channels": true, "--channels=plugin:chat@x": true, "--dangerously-load-development-channels": true, "--chrome": false,
+	} {
 		if got := remoteControlled([]string{"claude", arg}, t.TempDir()); got != want {
 			t.Errorf("%s: %v", arg, got)
 		}

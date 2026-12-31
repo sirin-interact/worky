@@ -874,6 +874,7 @@ type Session struct {
 	viewers int       // how many clients show the session
 	left    time.Time // when one last began or stopped to
 	dozing  bool      // the program ends to go on later
+	woken   bool      // it does, and has done nothing since
 
 	// What the output says about the session. See activity.go.
 	scan       titleScanner
@@ -902,6 +903,9 @@ func (s *Session) begin(run *process, argv []string) {
 	s.info.Conversation, s.info.Limited = s.spec.conversation, false
 	s.typing = typing{}
 	s.info.Status, s.info.ExitCode = protocol.StatusRunning, nil
+	if s.woken = s.info.Asleep && s.spec.resume; s.woken {
+		s.left = time.Now() // which it rests from
+	}
 	s.info.Asleep, s.dozing, s.settled = false, false, false
 	s.info.State, s.info.StateAt = nil, nil
 	s.scan = titleScanner{}

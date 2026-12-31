@@ -8,8 +8,8 @@ import { forgetProject } from "../lib/operations.ts";
 import { tilde } from "../lib/paths.ts";
 import { closeSettings, configure, defaults, openSettings, overrides, prefs, settings, type SettingsPage } from "../lib/preferences.ts";
 import { ask, dialog, hosts, projects, rightOpen, rightView, say, theme, THEMES } from "../lib/store.ts";
-import { leftOpen, leftWidth, nativeWindow, outlineHeight, outlineOpen, rightWidth, splitRatio, terminalHeight } from "../lib/ui.ts";
-import { askForRelease, canUpdate, release } from "../lib/updates.ts";
+import { leftOpen, leftRows, leftWidth, nativeWindow, outlineHeight, outlineOpen, rightRows, rightWidth, splitRatio, terminalHeight } from "../lib/ui.ts";
+import { askForRelease, canUpdate, newerDaemon, release } from "../lib/updates.ts";
 import { classes } from "../lib/util.ts";
 import { version } from "../../package.json";
 import { ProjectAccount } from "./Accounts.tsx";
@@ -21,7 +21,7 @@ import { Icon, type IconName } from "./Icons.tsx";
 import { named, renaming } from "./Rename.tsx";
 import { nameOf, ProjectName } from "./Sidebar.tsx";
 import { Choice, Copy, Pick, Row, Section, Step, Toggle, useSettingsHost } from "./SettingControls.tsx";
-import { UpdateButton } from "./Update.tsx";
+import { DaemonButton, UpdateButton } from "./Update.tsx";
 import license from "../../../../LICENSE?raw";
 import fonts from "../fonts/LICENSES.md?raw";
 
@@ -38,7 +38,7 @@ const PAGES: { id: SettingsPage; label: () => string; icon: IconName; color: str
 
 function resetPanels() {
   leftWidth.value = 284; rightWidth.value = 324; outlineHeight.value = 220;
-  terminalHeight.value = 236; splitRatio.value = 0.6; leftOpen.value = true; rightOpen.value = true;
+  terminalHeight.value = 236; splitRatio.value = 0.6; leftRows.value = rightRows.value = 0.5; leftOpen.value = true; rightOpen.value = true;
   outlineOpen.value = true; rightView.value = "files";
 }
 
@@ -61,7 +61,9 @@ function General() {
       <Row title={t("Display settings", "표시 설정")}><button type="button" class="btn line s" onClick={async () => {
         if (!await ask(t("Reset the display settings?", "표시 설정을 초기화할까요?"), t("Reset", "초기화"), t("The theme, editor and terminal go back to how they were at first. Projects and devices stay.", "테마, 편집기, 터미널 설정이 처음으로 돌아갑니다. 프로젝트와 기기는 그대로입니다."), true)) return;
         theme.value = "ink";
-        prefs.value = { ...defaults };
+        // How the app starts, what it lists and whether it looks for updates is no look.
+        const { restore, rememberWindow, sort, hidden, showUsage, checkUpdates, launcher } = prefs.peek();
+        prefs.value = { ...defaults, restore, rememberWindow, sort, hidden, showUsage, checkUpdates, launcher };
         resetPanels();
       }}>{t("Reset", "초기화")}</button></Row>
     </Section>
@@ -177,7 +179,8 @@ function About() {
         {release.value ? <><span class="state-text num">→ {release.value.version}</span><UpdateButton look="btn main s" /></>
           : canUpdate && <button type="button" class="btn line s" disabled={asking} onClick={async () => { setAsking(true); await askForRelease(); setAsking(false); }}>{t("Check for updates", "업데이트 확인")}</button>}</Row>
       {canUpdate && <Toggle field="checkUpdates" title={t("Check for updates automatically", "업데이트 자동 확인")} />}
-      {local?.version && <Row title="workyd"><span class="state-text num">{local.version}</span></Row>}
+      {local?.version && <Row title="workyd"><span class="state-text num">{local.version}</span>
+        {newerDaemon.value && <><span class="state-text num">→ {newerDaemon.value}</span><DaemonButton /></>}</Row>}
       <Row title={t("Details for a bug report", "문제 신고용 정보")}><Copy label={t("Copy", "복사")} text={facts} /></Row>
     </Section>
     <Section title={t("Licenses", "라이선스")} note="© 2026 SiRin">

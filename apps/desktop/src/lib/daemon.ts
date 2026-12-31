@@ -54,6 +54,29 @@ const CLOSE_UNAUTHORIZED = 4401;
 const RETRY_MIN = 500;
 const RETRY_MAX = 8000;
 
+const MINUTE = 60_000;
+/** How long the daemon gets to show that it is there at all. */
+const PROBE = 20_000;
+
+// Above every limit of the daemon's, which knows better what became of a
+// request. It gives git 15 minutes to change something, hooks included, and 10 for
+// a remote, and a pull can take both. For one answer it can ask git nine things in
+// a row, each for 20 seconds. What is here leaves nothing open that somebody would
+// have to close, so nothing is lost when its answer comes too late.
+const DEADLINES: Partial<Record<keyof Methods, number>> = {
+  "git.commit": 30 * MINUTE, "git.stage": 30 * MINUTE, "git.unstage": 30 * MINUTE, "git.discard": 30 * MINUTE,
+  "git.sync": 30 * MINUTE, "git.fetch": 30 * MINUTE, "git.pull": 30 * MINUTE, "git.push": 30 * MINUTE,
+  "worktree.create": 30 * MINUTE, "worktree.remove": 30 * MINUTE,
+  // These read the worktrees, and wait for a reading that is under way.
+  "project.clone": 30 * MINUTE, "project.init": 10 * MINUTE, "project.add": 10 * MINUTE,
+  "git.status": 5 * MINUTE, "git.diff": 5 * MINUTE, "git.branches": 5 * MINUTE, "git.remote": 5 * MINUTE, "git.remoteAdd": 5 * MINUTE,
+  "project.inspect": 5 * MINUTE,
+  // All the files of a folder can be many.
+  "fs.search": 5 * MINUTE, "fs.remove": 10 * MINUTE,
+  // Agents are asked about their accounts one after another before.
+  "account.remove": 5 * MINUTE,
+};
+
 type Params<M extends keyof Methods> =
   Methods[M]["params"] extends Record<string, never> ? [] : [params: Methods[M]["params"]];
 
@@ -69,6 +92,7 @@ export class DaemonClient {
   private timer: number | undefined;
   private handshake: number | undefined;
   private stopped = false;
+  private probing = false;
   private readonly options: DaemonOptions;
 
   constructor(options: DaemonOptions) {
@@ -93,6 +117,7 @@ export class DaemonClient {
   private reset(): void {
     window.clearTimeout(this.handshake);
     this.hello = null;
+    this.probing = false;
     this.channels.clear();
     for (const waiting of this.pending.values()) {
       window.clearTimeout(waiting.timer);
@@ -221,6 +246,7 @@ export class DaemonClient {
     method: M,
     params: Methods[M]["params"] | undefined,
     first?: (result: Methods[M]["result"]) => void,
+    deadline = DEADLINES[method] ?? 1.5 * MINUTE,
   ): Promise<Methods[M]["result"]> {
     return new Promise((resolve, reject) => {
       const ws = this.ws;
@@ -229,17 +255,15 @@ export class DaemonClient {
         return;
       }
       const id = this.nextId++;
-      // Keep the client deadline above the corresponding Git process
-      // limit, including the two minutes allowed for commit hooks.
-      const checkout = method === "worktree.create" || method === "worktree.remove" ||
-        method === "project.clone" || method === "git.sync";
-      const deadline = checkout ? 16 * 60_000 : method === "git.commit" ? 3 * 60_000 : 90_000;
       const timer = window.setTimeout(() => {
         if (!this.pending.delete(id)) return;
         reject(new RequestError("timeout", "the host did not reply"));
+        if (this.ws !== ws) return;
         // Do not automatically replay a timed-out write. Reconnect to
         // refresh the project list and release any late terminal attaches.
-        if (this.ws === ws) ws.close();
+        // But one slow git must not cost everybody the connection.
+        if (method in DEADLINES && this.state === "open") this.probe(ws);
+        else ws.close();
       }, deadline);
       this.pending.set(id, {
         timer,
@@ -255,6 +279,15 @@ export class DaemonClient {
         reject(error);
       }
     });
+  }
+
+  /** Ends a connection that is dead. The daemon answers this one whatever else it is busy with. */
+  private probe(ws: WebSocket): void {
+    if (this.probing) return;
+    this.probing = true;
+    // Any answer will do. Without one its own deadline closes the connection.
+    const answered = () => { if (this.ws === ws) this.probing = false; };
+    this.send("session.list", undefined, undefined, PROBE).then(answered, answered);
   }
 
   request<M extends Exclude<keyof Methods, "hello">>(

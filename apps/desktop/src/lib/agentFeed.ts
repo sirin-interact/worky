@@ -155,6 +155,8 @@ export class Feed {
   }
 
   changed(data: AgentChanged): void {
+    // An older daemon tells where files go only to who opens a view after the agent takes them.
+    const takes = !this.files && !this.agentId && !this.status.peek()?.can?.includes("send_files") && !!data.status?.can?.includes("send_files");
     batch(() => {
       if (data.status) this.status.value = data.status;
       if (data.reset) {
@@ -174,7 +176,7 @@ export class Feed {
         this.tasks.value = [...next.values()];
       }
     });
-    if (this.pages.long && !this.opening) void this.open();
+    if ((this.pages.long || takes) && !this.opening) void this.open();
   }
 
   /** Reads the steps before the first one. */

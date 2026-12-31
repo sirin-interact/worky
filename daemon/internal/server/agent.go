@@ -133,6 +133,10 @@ func (c *conn) agentWork(req protocol.Request) work {
 		return withAgent(hub, req, func(a *agentview.Agent, _ protocol.AgentContextParams) (protocol.AgentContextResult, *protocol.Error) {
 			return a.Context(c.ctx)
 		}, func(p protocol.AgentContextParams) string { return p.SessionID })
+	case protocol.MethodAgentPicture:
+		return withAgent(hub, req, func(a *agentview.Agent, p protocol.AgentPictureParams) (protocol.AgentPictureResult, *protocol.Error) {
+			return a.Picture(c.ctx, p.Ref)
+		}, func(p protocol.AgentPictureParams) string { return p.SessionID })
 	}
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -550,6 +551,9 @@ func TestEnd(t *testing.T) {
 	a.Begin("t1")
 	a.Task("Explore", protocol.AgentTask{ID: "a426", Type: protocol.TaskAgent, State: protocol.AgentRunning})
 	_, s, _ := open(t, a)
+	if queued, perr := a.Send(context.Background(), protocol.AgentSendParams{ID: "message-1", Text: "waits"}); perr != nil || !queued {
+		t.Fatal(queued, perr)
+	}
 	sess.Input([]byte("exit\r"))
 	until(t, "it is over", func() bool {
 		s.mu.Lock()
@@ -563,6 +567,50 @@ func TestEnd(t *testing.T) {
 	if !s.shows("a") {
 		t.Errorf("the view has %+v", s.steps)
 	}
+	// Nor is a message lost that waited. When another conversation begins, it was
+	// not meant for that.
+	s.mu.Lock()
+	queue := s.last.Status.Queue
+	s.mu.Unlock()
+	if len(queue) != 1 || queue[0].Text != "waits" {
+		t.Errorf("%+v waits", queue)
+	}
+	if out, perr := a.TakeBack("message-1"); perr != nil || out.Text != "waits" {
+		t.Errorf("taking it back: %+v, %v", out, perr)
+	}
+}
+
+// The conversation of a session names the files that it was sent, so they are
+// there for as long as it is, and also for the next daemon.
+func TestFilesStay(t *testing.T) {
+	m := session.NewManager(termlog.Options{})
+	t.Cleanup(m.Shutdown)
+	argv, env := ptytest.Command(ptytest.Echo)
+	s, perr := m.Create(protocol.SessionCreateParams{Cwd: t.TempDir(), Cols: 80, Rows: 24, Command: argv, Env: env})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	dir := filepath.Join(t.TempDir(), "sent")
+	mine, gone := filepath.Join(dir, s.Info().ID, "a.png"), filepath.Join(dir, "s_gone", "b.png")
+	for _, path := range []string{mine, gone} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte("x"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	there := func(path string) bool { _, err := os.Stat(path); return err == nil }
+	New(m, dir).Close()
+	if !there(mine) || there(filepath.Dir(gone)) {
+		t.Errorf("of a session that there is: %t, of one that is gone: %t", there(mine), there(filepath.Dir(gone)))
+	}
+	h := New(m, dir)
+	t.Cleanup(h.Close)
+	if _, perr := h.Agent(s.Info().ID); perr == nil {
+		t.Fatal("there is an agent without a source")
+	}
+	if perr := m.Close(s.Info().ID); perr != nil {
+		t.Fatal(perr)
+	}
+	until(t, "the files went with their session", func() bool { return !there(filepath.Dir(mine)) })
 }
 
 func TestTexts(t *testing.T) {

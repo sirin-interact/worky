@@ -3,7 +3,6 @@ package claude
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -58,6 +57,10 @@ const (
 	cameLimit  = 4 * time.Second
 	clearLimit = 5 * time.Second
 	overLimit  = 4 * time.Second
+	// How long the hook takes after a message that was gone late.
+	lateLimit = 300 * time.Millisecond
+	// How long a turn goes on after an Escape that was for vim.
+	vimLimit = 600 * time.Millisecond
 )
 
 var errNotTaken = errors.New("Claude Code did not take the message")
@@ -71,7 +74,7 @@ type expected struct {
 }
 
 func squeeze(text string) string {
-	text = strings.Join(strings.Fields(text), "")
+	text = strings.Join(strings.Fields(joined(text)), "")
 	if r := []rune(text); len(r) > 40 {
 		text = string(r[:40])
 	}
@@ -79,7 +82,7 @@ func squeeze(text string) string {
 }
 
 func (x *expected) fits(prompt string) bool {
-	return x.start == "" || strings.Contains(strings.Join(strings.Fields(prompt), ""), x.start)
+	return x.start == "" || strings.Contains(strings.Join(strings.Fields(joined(prompt)), ""), x.start)
 }
 
 // typable returns a text as it can be pasted. An escape would end the paste.
@@ -109,14 +112,6 @@ func pastes(text string) string {
 		}
 	}
 	return out.String()
-}
-
-func isImage(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
-		return true
-	}
-	return false
 }
 
 // mention returns how a file is named in a message.
@@ -154,7 +149,10 @@ func (c *Source) hold(ctx context.Context) (release func(), err error) {
 		}
 		asks := false
 		for _, a := range c.asks {
-			asks = asks || a.shown()
+			// One of a subagent can have its answer there, and nothing tells of a
+			// yes before the tool is through. By now the screen has it, if it is
+			// open still.
+			asks = asks || a.shown() && (a.agent == "" || time.Since(a.given) < drawLimit)
 		}
 		c.mu.Unlock()
 		if wait <= 0 && !asks {
@@ -185,7 +183,7 @@ func (c *Source) Send(ctx context.Context, m agentview.Message) error {
 	text := typable(m.Text)
 	var images []string
 	for _, path := range m.Files {
-		if isImage(path) {
+		if agentview.PictureType(path) != "" {
 			images = append(images, path)
 		} else {
 			text = strings.TrimSpace(text + " " + mention(path))
@@ -278,7 +276,16 @@ func (c *Source) sentOff(ctx context.Context, look screen, x *expected, holds fu
 	if gone > 10 {
 		return nil
 	}
-	return c.undo(ctx, look, errOther)
+	err := c.undo(ctx, look, errOther)
+	// Claude can have stood still, and taken the message before the keys that
+	// were to take it back. Then it must not be sent again.
+	select {
+	case <-x.came:
+		return nil
+	case <-time.After(lateLimit):
+	case <-c.ctx.Done():
+	}
+	return err
 }
 
 // undo takes a message back out of the input, if that has the focus still.
@@ -364,7 +371,8 @@ func (c *Source) Discard(ctx context.Context) error {
 	return nil
 }
 
-// Interrupt ends the turn. At a dialog the same key says no.
+// Interrupt ends the turn. At a dialog the same key says no, so none is typed
+// without the input to be seen.
 func (c *Source) Interrupt(ctx context.Context, _ string) error {
 	c.typeMu.Lock()
 	defer c.typeMu.Unlock()
@@ -374,12 +382,18 @@ func (c *Source) Interrupt(ctx context.Context, _ string) error {
 	}
 	defer release()
 	c.mu.Lock()
-	over := c.over
+	over, prompt := c.over, ""
+	for _, m := range c.queue {
+		if m.begun && !c.proved {
+			prompt = m.typed
+		}
+	}
 	c.mu.Unlock()
 	if over == nil {
 		return agentview.ErrOver
 	}
-	if _, err := c.see(ctx, c.sess.Look(), focusLimit, func(in input) bool { return !in.tall }); err != nil {
+	look := c.sess.Look()
+	if _, err := c.see(ctx, look, focusLimit, func(in input) bool { return !in.tall }); err != nil {
 		return agentview.ErrDialog
 	}
 	select {
@@ -388,14 +402,48 @@ func (c *Source) Interrupt(ctx context.Context, _ string) error {
 	default:
 	}
 	c.type_(keyInterrupt)
-	select {
-	case <-over:
-		return nil
-	case <-c.ctx.Done():
-	case <-ctx.Done():
-	case <-time.After(overLimit):
+	vim, begun := c.sess.Vim(), time.Now()
+	for time.Since(begun) < overLimit {
+		select {
+		case <-over:
+			return nil
+		case <-c.ctx.Done():
+			return agentview.ErrOver
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * lookEvery):
+		}
+		in, ok := findInput(look.Screen())
+		if !ok {
+			continue
+		}
+		if prompt != "" && in.holds(prompt) && c.stops(over, c.notBegun) {
+			// The hooks for it were not through. Claude puts it back into the
+			// input then, and there has been no turn.
+			c.leave(true)
+			return nil
+		}
+		if vim && !in.tall && time.Since(begun) > vimLimit {
+			// The first one was for the mode of the input. In that mode another
+			// one does nothing to it.
+			vim = false
+			c.type_(keyInterrupt)
+		}
+	}
+	if c.stops(over, func() { c.compacted(false) }) {
+		return nil // no hook tells of that
 	}
 	return errors.New("Claude Code did not end its turn")
+}
+
+// stops ends a turn in some way, if it goes on. It reports whether it is over.
+func (c *Source) stops(turn chan struct{}, end func()) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.over == turn {
+		end()
+	}
+	return c.over != turn
 }
 
 var _ interface {
@@ -409,6 +457,7 @@ var _ interface {
 	agentview.Follower
 	agentview.Commander
 	agentview.ContextReader
+	agentview.Pictured
 	agentview.HookReceiver
 	agentview.SessionWatcher
 } = (*Source)(nil)

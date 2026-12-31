@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sirin-interact/worky/daemon/internal/agentview"
+	"github.com/sirin-interact/worky/daemon/internal/guard"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 	"github.com/sirin-interact/worky/daemon/internal/session"
 )
@@ -46,23 +47,33 @@ type Source struct {
 	conv   string // the conversation
 	file   string // where it is, once it is known
 	tails  map[string]*tail
-	// watcher follows the conversation while Claude asks and nobody looks.
-	watcher *tail
-	calls   map[string]*call
-	asks    map[string]*asked
-	tasks   map[string]*task
-	said    []*spoken
-	status  bool // a status line has told how full the context is
-	window  int64
-	sized   string // the model that has this window, without the size in its name
-	reading *reading
-	dir     string // of the output files
-	follow  map[string]*reader
+	// watchers follow what nobody looks at: the conversation while Claude asks,
+	// and that of a subagent while the terminal asks for it.
+	watchers map[string]*tail
+	calls    map[string]*call
+	asks     map[string]*asked
+	tasks    map[string]*task
+	said     []*spoken
+	message  string // the text that was heard last
+	status   bool   // a status line has told how full the context is
+	window   int64
+	sized    string // the model that has this window, without the size in its name
+	reading  *reading
+	dir      string // of the output files
+	follow   map[string]*reader
 
 	turns int
 	over  chan struct{} // closed at the end of the turn
 	next  bool          // the turn is expected, and nothing says yet that it has begun
 	due   bool          // it should begin with a message, of which that is not known
+	// proved is that Claude does something in the turn. That it was given a
+	// prompt says less: a hook of the user's can keep that from it.
+	proved bool
+	// compacts is that the turn is for a shorter conversation alone, and rested
+	// that nothing went on by itself before.
+	compacts, rested bool
+	// full is that a limit was reached before that.
+	full bool
 	// stopped is the prompt that the user has stopped Claude at.
 	stopped string
 	// queue has what Claude has and has not read, queues counts them, and
@@ -92,6 +103,7 @@ type call struct {
 	at              time.Time
 	in              toolInput
 	ask             string              // the ask that it waits for
+	asked           bool                // it has had one
 	step            *protocol.AgentStep // while only this has it
 	over            bool
 	file            string // its output
@@ -109,7 +121,7 @@ func New(sess *session.Session, a *agentview.Agent) agentview.Source {
 	}
 	c := &Source{
 		sess: sess, a: a, home: sess.ClaudeHome(), cwd: info.Cwd, in: agentview.InFolder(info.Cwd), live: live, wake: make(chan struct{}, 1),
-		tails: make(map[string]*tail), calls: make(map[string]*call), asks: make(map[string]*asked),
+		tails: make(map[string]*tail), watchers: make(map[string]*tail), calls: make(map[string]*call), asks: make(map[string]*asked),
 		tasks: make(map[string]*task), follow: make(map[string]*reader), sent: make(map[string]string),
 	}
 	c.free = startsFree(info.Command)
@@ -163,7 +175,8 @@ func (c *Source) converse(id string) {
 		return
 	}
 	c.conv, c.file, c.dir, c.said, c.status = id, "", "", nil, false
-	c.queue, c.watcher = nil, nil
+	c.queue = nil
+	clear(c.watchers)
 	if !c.live && c.path("") == "" {
 		id = "" // there is nothing to read
 	}
@@ -289,7 +302,7 @@ func (c *Source) later(d time.Duration, fn func()) {
 	c.wg.Go(func() {
 		select {
 		case <-time.After(d):
-			fn()
+			guard.Do("a source", fn)
 		case <-c.ctx.Done():
 		}
 	})

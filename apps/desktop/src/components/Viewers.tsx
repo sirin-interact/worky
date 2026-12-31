@@ -11,9 +11,9 @@ import { baseName, dirName, join, parent } from "../lib/paths.ts";
 import { clientOf, watch, type Workspace } from "../lib/store.ts";
 import { classes, debounce, fromBase64 } from "../lib/util.ts";
 import { messageFor } from "../lib/validation.ts";
-import { bytesText, readJson, readNotebook, readTable, viewerOf, type Viewer } from "../lib/viewers.ts";
+import { bytesText, readJson, readNotebook, readTable, viewerOf, WrittenNumber, type Viewer } from "../lib/viewers.ts";
 import { Icon } from "./Icons.tsx";
-import { clean, Code, MarkdownView, markdown } from "./MarkdownView.tsx";
+import { clean, Code, MarkdownView, markdown, Page } from "./MarkdownView.tsx";
 
 /** What a browser is given in one piece. More would take the memory twice. */
 const MAX_MEDIA = 128 * 1024 * 1024;
@@ -220,7 +220,8 @@ function TableView({ text }: TextProps) {
 const PIECE = 200;
 
 function JsonNode({ name, value, depth }: { name?: string; value: unknown; depth: number }) {
-  const holds = value !== null && typeof value === "object";
+  const written = value instanceof WrittenNumber;
+  const holds = value !== null && typeof value === "object" && !written;
   const list = Array.isArray(value);
   const count = holds ? (list ? value.length : Object.keys(value).length) : 0;
   const [open, setOpen] = useState(depth < 2 && count <= PIECE);
@@ -229,7 +230,7 @@ function JsonNode({ name, value, depth }: { name?: string; value: unknown; depth
   const key = name !== undefined && <><span class="tok-propertyName">{name}</span><span class="tok-punctuation">: </span></>;
   if (!holds) return (
     <div class="json-row" style={pad}><span class="json-turn" />{key}
-      <span class={typeof value === "string" ? "tok-string" : typeof value === "number" ? "tok-number" : "tok-bool"}>{JSON.stringify(value)}</span></div>
+      <span class={typeof value === "string" ? "tok-string" : typeof value === "number" || written ? "tok-number" : "tok-bool"}>{written ? value.text : JSON.stringify(value)}</span></div>
   );
   const [from, to] = list ? ["[", "]"] : ["{", "}"];
   if (!count) return <div class="json-row" style={pad}><span class="json-turn" />{key}<span class="tok-punctuation">{from + to}</span></div>;
@@ -261,7 +262,7 @@ function NotebookView({ text }: TextProps) {
   return (
     <div class="notebook scroll">
       {read.cells.map((cell, i) => cell.kind === "markdown"
-        ? <div key={i} class="md-body" dangerouslySetInnerHTML={{ __html: markdown(cell.source) }} />
+        ? <Page key={i} name="md-body" html={markdown(cell.source)} />
         : <div key={i} class="cell">
           <span class="cell-count mono">{cell.kind === "code" ? cell.count ?? " " : ""}</span>
           <div class="cell-body">

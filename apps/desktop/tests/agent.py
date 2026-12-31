@@ -5,9 +5,11 @@ The stand-ins are in the daemon's source and do what the real programs do when
 they are sent certain words. No account is used, and nothing leaves the machine.
 Needs what smoke.py needs, and Go. WORKY_TEST_DAEMON can be a daemon that was
 built before, and WORKY_TEST_SOURCE the directory `daemon` that it was built from.
-With names of parts, such as asks, only these are gone through.
+With names of parts, such as asks, only these are gone through, and with
+WORKY_TEST_LANGUAGE, ko or en, only that one.
 """
 import atexit
+import base64
 import functools
 import json
 import os
@@ -30,6 +32,9 @@ from windows import LOOK
 SOURCE = Path(os.environ.get("WORKY_TEST_SOURCE") or REPO / "daemon")
 EXE = ".exe" if os.name == "nt" else ""
 THEMES = ("charcoal", "black", "paper", "ink")
+
+# Three by two.
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEElEQVR4nGM4EWUDQQxwFgBVZAg1k12VnwAAAABJRU5ErkJggg==")
 
 # A connection of the test's own, from a page that the daemon allows.
 CALL = """async ([url, token, method, params]) => {
@@ -282,6 +287,19 @@ class Tour:
         own = self.ask.locator("textarea")
         expect(own).to_be_focused()
         own.fill("run all of them")
+        # Files would go along with the next message, so they wait for the answer.
+        self.hand("paste", ["shot.png", "image/png", base64.b64encode(PNG).decode()])
+        expect(page.get_by_text(t("Answer first.", "먼저 답한 뒤에"))).to_be_visible()
+        expect(own).to_be_focused()
+        # What is written is there again after a look at something else.
+        size = page.viewport_size
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.locator(".node", has_text="README.md").click()
+        expect(page.locator(".md-body")).to_be_visible()
+        self.back()
+        page.set_viewport_size(size)
+        expect(own).to_have_value("run all of them")
+        own.focus()
         self.press("Enter")
         expect(self.ask).to_have_count(0)
         self.idle()
@@ -657,26 +675,235 @@ class Tour:
         expect(show).to_have_attribute("aria-pressed", "true")
         show.click()
         expect(self.line).to_be_focused()
+        # The other tab is not in the way of what comes after this.
+        tabs = page.locator(".group.main .tab")
+        tabs.nth(1).locator(".tab-main").click()
+        tabs.nth(1).locator(".tab-close").click()
+        page.locator(".dialog .btn").last.click()
+        expect(tabs).to_have_count(1)
+        expect(self.line).to_be_focused()
+
+    def hand(self, how, *files, text="", at=None):
+        """Pastes or drops files the way a browser does: name, type and size of each."""
+        self.page.evaluate("""([how, files, text, at]) => {
+          const data = new DataTransfer();
+          for (const [name, type, bytes] of files) data.items.add(new File([typeof bytes === "number" ? new Uint8Array(bytes) : Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], name, { type }));
+          if (text) data.setData("text/plain", text);
+          const target = at ? document.querySelector(at) : document.activeElement;
+          const options = { bubbles: true, cancelable: true };
+          if (how === "paste") return target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, ...options }));
+          target.dispatchEvent(new DragEvent("dragover", { dataTransfer: data, ...options }));
+          if (how === "drop") target.dispatchEvent(new DragEvent("drop", { dataTransfer: data, ...options }));
+        }""", [how, files, text, at])
+
+    def drawn(self, image):
+        """Waits until a picture is really there, and returns how large it is by itself."""
+        expect(image).to_be_visible()
+        image.evaluate("async (e) => { await e.decode(); }")
+        return image.evaluate("e => [e.naturalWidth, e.naturalHeight]")
 
     def files(self):
         page, t = self.page, self.t
-        # A picture from the clipboard goes to the agent's device first.
+        png = base64.b64encode(PNG).decode()
+        carried = page.locator(".carried")
+        one = lambda name: carried.filter(has_text=name)
+        there = lambda name: expect(one(name).get_by_role("status")).to_have_count(0)
+        # A picture from the clipboard goes to the agent's device first, wherever in the view the focus is.
+        expect(page.locator(".cli-type").get_by_role("button", name=t("Attach files", "파일 첨부"))).to_be_visible()
+        self.flow.focus()
+        self.hand("paste", ["screen shot.png", "image/png", png])
+        expect(one("screen shot.png")).to_be_visible()
+        there("screen shot.png")
+        assert self.drawn(one("screen shot.png").locator("img")) == [3, 2]
+        expect(self.line).to_be_focused()
+        # So does a text, which goes into the message.
+        self.flow.focus()
+        self.hand("paste", text="look at ")
+        expect(self.line).to_have_value("look at ")
+        # A spreadsheet has a picture of its cells beside them.
         self.line.focus()
-        page.evaluate("""() => {
-          const data = new DataTransfer();
-          data.items.add(new File([new Uint8Array(700000)], "screen shot.png", { type: "image/png" }));
-          document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-        }""")
-        row = page.locator(".cli-queue", has_text="screen shot.png")
-        expect(row).to_be_visible()
-        expect(row.get_by_role("status")).to_have_count(0)
+        self.hand("paste", ["image.png", "image/png", png], text="a\tb")
+        expect(carried).to_have_count(1)
+        # Dropped, with a mark while they are held over the view. There are more than the daemon takes at a time, and one is large.
+        self.hand("hold", ["a.txt", "text/plain", 5], at=".cli-flow")
+        expect(page.locator(".cli-drop")).to_be_visible()
+        self.look("drop")
+        self.hand("drop", *[[f"note {i}.txt", "text/plain", 5] for i in range(10)], ["large.bin", "", 9 << 20], at=".cli-flow")
+        expect(page.locator(".cli-drop")).to_have_count(0)
+        expect(carried).to_have_count(12)
+        there("large.bin")
+        for i in range(1, 10):
+            one(f"note {i}.txt").get_by_role("button", name=t(f"Leave out note {i}.txt", f"note {i}.txt 빼기")).click()
+        expect(carried).to_have_count(3)
+        # Elsewhere a file must not take the place of the app.
+        assert page.evaluate("""() => { const data = new DataTransfer(); data.items.add(new File(["x"], "x.html"));
+          return document.querySelector(".side").dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true })) === false; }""")
+        # And with the button.
+        with page.expect_file_chooser() as chooser:
+            page.locator(".cli-type").get_by_role("button", name=t("Attach files", "파일 첨부")).click()
+        chooser.value.set_files([{"name": "report.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4"}])
+        there("report.pdf")
+        # A very long text goes along as a file.
+        self.hand("paste", text="long " * 12000, at=".cli-type textarea")
+        there("pasted.txt")
+        one("pasted.txt").get_by_role("button", name=t("Leave out pasted.txt", "pasted.txt 빼기")).click()
         self.look("file")
         self.line.fill("look at this")
         self.press("Enter")
         expect(self.lines.last).to_contain_text("You said:")
-        expect(self.lines.filter(has_text="look at this").first).to_contain_text(t("1 picture", "사진 1장"))
-        expect(row).to_have_count(0)
+        expect(carried).to_have_count(0)
+        # What was sent is there to be seen, and not where it is kept.
+        mine = self.lines.filter(has=page.locator(".cli-me")).filter(has_text="look at this").last
+        assert self.drawn(mine.locator(".shot img")) == [3, 2]
+        expect(mine.locator(".chip-file")).to_have_text([re.compile("^note 0.txt"), re.compile("^large.bin"), re.compile("^report.pdf")])
+        expect(mine).not_to_contain_text("[Image")
+        expect(mine).not_to_contain_text("agent-files")
         self.idle()
+        self.look("file-sent")
+        mine.locator(".chip-file button").first.click()
+        expect(page.locator(".tab.front")).to_contain_text("note 0.txt")
+        self.back()
+
+    def back(self):
+        """Closes the file in front, and goes to the conversation."""
+        self.press("Control+w")
+        self.page.locator(".group.main .tab").first.locator(".tab-main").click()
+        expect(self.flow).to_be_visible()
+
+    def up_to(self, line):
+        """Goes up until a line is there, since only those around the screen are."""
+        self.flow.hover()
+        for _ in range(40):
+            if line.count():
+                break
+            self.page.mouse.wheel(0, -250)
+            self.page.wait_for_timeout(60)
+        line.scroll_into_view_if_needed()
+        return line
+
+    def shows(self):
+        """What the agent has seen and made, and a text with all that a text can have."""
+        page, t = self.page, self.t
+        self.send("show")
+        expect(self.lines.last).to_contain_text("what came of it")
+        self.idle()
+        # Formulas are drawn, and money is money.
+        said = self.lines.last
+        expect(said.locator(".tex .katex")).to_have_count(5)
+        expect(said.locator(".tex.wide")).to_have_count(2)
+        expect(said).to_contain_text("for $5 to $10.")
+        expect(said.locator(".tex.as-text")).to_have_count(0)
+        # Code in its colours, an alert, a line that breaks in a cell.
+        expect(said.locator(".cli-code .tok-keyword").first).to_have_text("export")
+        assert said.locator(".cli-code").inner_text().strip() == "export const total = (a: number) => a * 2;"
+        expect(said.get_by_role("note")).to_contain_text("The numbers are made up.")
+        expect(said).not_to_contain_text("[!NOTE]")
+        expect(said.locator("td br")).to_have_count(1)
+        # Files that are there: the picture in its place, one line for a table, and a link. One that is not there is a word.
+        chart = said.locator("p .shot img")
+        assert self.drawn(chart) == [640, 360]
+        expect(said.locator(".chip-file")).to_have_count(1)
+        expect(said.locator(".chip-file")).to_contain_text("report.csv")
+        expect(said.locator(".cli-file")).to_have_text(["out/report.csv", "the notes"])
+        page.wait_for_timeout(300)
+        assert self.at_end()
+        self.look("shows")
+        chart.scroll_into_view_if_needed()
+        self.look("shows-files")
+        # Copied as it was written.
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+        said.hover()
+        said.locator(".cli-row > div > .cli-copy").click()
+        text = page.evaluate("navigator.clipboard.readText()")
+        assert text.startswith("Here is **what came of it**") and "\\frac{\\sqrt{\\pi}}{2}" in text, text[:80]
+        said.locator(".cli-block").hover()
+        said.locator(".cli-block .cli-copy").click()
+        assert page.evaluate("navigator.clipboard.readText()").strip() == "export const total = (a: number) => a * 2;"
+        # Pictures that tools gave to it, further up.
+        shot = self.up_to(self.tool("browser"))
+        assert self.drawn(shot.locator(".shot img")) == [300, 500]
+        shot.locator("button.cli-head").click()
+        expect(shot).to_contain_text("The page")
+        expect(shot).not_to_contain_text("[image]")
+        shot.locator("button.cli-head").click()
+        read = self.up_to(self.tool("Read"))
+        assert self.drawn(read.locator(".shot img")) == [640, 360]
+        self.look("shows-tools")
+        self.flow.focus()
+        self.press("End")
+        # A click opens it like any other file.
+        front = page.locator(".tab.front")
+        chart.click()
+        expect(front).to_contain_text("chart.png")
+        self.back()
+        self.lines.last.locator(".cli-file", has_text="the notes").click()
+        expect(front).to_contain_text("notes.md")
+        expect(page.locator(".cm-content")).to_be_visible()  # a line was named, so it is the source
+        self.back()
+        self.up_to(self.tool("Read")).hover()
+        self.tool("Read").get_by_role("button", name=t("Open out/chart.png", "out/chart.png 열기")).click()
+        expect(front).to_contain_text("chart.png")
+        self.back()
+        # Up from the end there is a way back.
+        self.send("long 9")
+        self.idle()
+        end = page.get_by_role("button", name=t("To the end", "맨 아래로"), exact=True)
+        expect(end).to_have_count(0)
+        self.flow.hover()
+        page.mouse.wheel(0, -900)
+        expect(end).to_be_visible()
+        self.look("up")
+        end.click()
+        expect(end).to_have_count(0)
+        assert self.at_end()
+
+    def names(self):
+        """Files named with an @, and what was sent before."""
+        page, t = self.page, self.t
+        rows = page.locator(".cli-list .row")
+        for name in ("src/refund form.ts", "src/refund.ts"):
+            (self.world.repo / name).parent.mkdir(exist_ok=True)
+            (self.world.repo / name).write_text("export {};\n", encoding="utf-8")
+        self.line.focus()
+        self.line.press_sequentially("see @refund", delay=20)
+        expect(rows).to_have_count(2)
+        self.look("names")
+        rows.filter(has_text="refund.ts").first.click()
+        expect(self.line).to_have_value("see @src/refund.ts ")
+        expect(self.line).to_be_focused()
+        expect(rows).to_have_count(0)
+        self.line.press_sequentially("and @form", delay=20)
+        expect(rows).to_have_count(1)
+        self.press("Tab")
+        expect(self.line).to_have_value('see @src/refund.ts and @"src/refund form.ts" ')
+        self.press("Enter")
+        expect(self.lines.last).to_contain_text("You said:")
+        self.idle()
+        # In the middle of a text the name is whole as well, and Enter sends.
+        self.line.fill("look @refund.t here")
+        self.line.evaluate("e => e.setSelectionRange(14, 14)")
+        self.press("Backspace", "t")
+        expect(rows).to_have_count(1)
+        self.press("Enter")
+        expect(self.line).to_have_value("look @src/refund.ts here")
+        expect(rows).to_have_count(0)
+        self.press("Enter")
+        expect(self.lines.last).to_contain_text("look @src/refund.ts here")
+        self.idle()
+        self.greet("hello again")
+        # Up goes through what was sent, and down to where nothing was.
+        self.press("ArrowUp")
+        expect(self.line).to_have_value("hello again")
+        self.press("ArrowUp", "ArrowUp")
+        expect(self.line).to_have_value('see @src/refund.ts and @"src/refund form.ts"')
+        expect(rows).to_have_count(0)
+        self.press("ArrowDown", "ArrowDown", "ArrowDown")
+        expect(self.line).to_have_value("")
+        # Not from a text of one's own.
+        self.line.fill("mine")
+        self.press("ArrowUp")
+        expect(self.line).to_have_value("mine")
+        self.line.fill("")
 
     # ---- A long one
 
@@ -784,12 +1011,14 @@ class Tour:
         zones, zone, side = page.locator(".drop-zones"), page.locator(".drop-zone"), page.locator(".group.side")
         node = lambda name: page.locator(".node", has_text=name)
         tab = lambda name: page.locator(".tab", has_text=name)
-        names = lambda group: page.locator(f".group.{group} .tab .cut").all_inner_texts()
+        # What was dropped can take a moment to be there on a busy computer.
+        has = lambda group, *names: expect(page.locator(f".group.{group} .tab .cut")).to_have_text(list(names))
+        last = lambda group, name: expect(page.locator(f".group.{group} .tab .cut").last).to_have_text(name)
         expect(node("notes.md")).to_be_visible()
 
-        def at(what, across=0.5):
+        def at(what, across=0.5, down=0.5):
             box = what.bounding_box()
-            return box["x"] + box["width"] * across, box["y"] + box["height"] / 2
+            return box["x"] + box["width"] * across, box["y"] + box["height"] * down
 
         def drag(what, to, drop=True, slot=None):
             """Returns where the mark was. The browser of a test tells of a drag only while the pointer moves."""
@@ -811,27 +1040,87 @@ class Tour:
             return shown
 
         bench, sheet = page.locator(".workbench"), lambda group: page.locator(f".group.{group} .sheet")
-        same = lambda a, b: a and all(abs(a[k] - b[k]) < 2 for k in ("x", "width"))
+
+        def same(shown, sheet, keys=("x", "width")):
+            """Waits until what was dropped is where the mark was."""
+            for _ in range(40):
+                box = sheet.bounding_box()
+                if shown and box and all(abs(shown[k] - box[k]) < 2 for k in keys):
+                    return True
+                page.wait_for_timeout(50)
+            raise AssertionError((shown, sheet.bounding_box()))
         assert drag(page.locator(".tab").first, at(bench, 0.8)) is None, "the only tab has nowhere to go"
         shown = drag(node("guide.md"), at(bench, 0.85))
         expect(side.locator(".md-body h1")).to_have_text("guide.md")
-        assert same(shown, sheet("side").bounding_box()), shown
+        assert same(shown, sheet("side")), shown
         drag(node("notes.md"), at(bench, 0.85), drop=False)
-        assert names("side") == ["guide.md"]
+        has("side", "guide.md")
         drag(node("notes.md"), at(tab("guide.md"), 0.4), slot="before")
-        assert names("side") == ["notes.md", "guide.md"], names("side")
-        assert same(drag(tab("notes.md"), at(bench, 0.3)), sheet("main").bounding_box())
-        assert names("side") == ["guide.md"] and names("main")[-1] == "notes.md"
+        has("side", "notes.md", "guide.md")
+        assert same(drag(tab("notes.md"), at(bench, 0.3)), sheet("main"))
+        has("side", "guide.md")
+        last("main", "notes.md")
         page.get_by_role("button", name=t("One group again", "분할 합치기")).click()
         expect(side).to_have_count(0)
         shown = drag(tab("guide.md"), at(bench, 0.2))
-        assert names("main") == ["guide.md"] and same(shown, sheet("main").bounding_box()), names("main")
+        has("main", "guide.md")
+        assert same(shown, sheet("main")), shown
         page.get_by_role("button", name=t("One group again", "분할 합치기")).click()
+        # Below, and then on the right of that: up to four. A group below has its tabs over it.
+        merge = page.get_by_role("button", name=t("One group again", "분할 합치기"))
+        panes = lambda *names: expect(page.locator(".workbench .group")).to_have_count(len(names)) or [expect(page.locator(f".group.{n}")).to_have_count(1) for n in names]
+        shown = drag(tab("guide.md"), at(bench, 0.5, 0.9))
+        panes("main", "mainLow")
+        has("mainLow", "guide.md")
+        assert same(shown, page.locator(".group.mainLow"), ("x", "width", "y"))
+        shown = drag(tab("notes.md"), at(bench, 0.95, 0.4))
+        panes("main", "mainLow", "side")
+        assert same(shown, sheet("side"), ("x", "width", "y", "height"))
+        shown = drag(node("README.md"), at(sheet("side"), 0.5, 0.9))
+        panes("main", "mainLow", "side", "sideLow")
+        assert same(shown, page.locator(".group.sideLow"), ("x", "width", "y"))
+        page.locator(".group.mainLow .sheet").click()
+        expect(tab("guide.md")).to_have_class(re.compile("front"))
+        self.look("four")
+        # In the middle of one it joins that one, and among the tabs of one below as well.
+        drag(tab("README.md"), at(sheet("mainLow"), 0.5, 0.5))
+        panes("main", "mainLow", "side")
+        has("mainLow", "guide.md", "README.md")
+        drag(tab("README.md"), at(tab("guide.md"), 0.2), slot="before")
+        has("mainLow", "README.md", "guide.md")
+        # The line between two is moved like any other.
+        line = page.get_by_role("separator", name=t("Height of the group at the top left", "왼쪽 위 그룹 높이"))
+        before = page.locator(".group.main").bounding_box()["height"]
+        line.focus()
+        self.press("ArrowDown", "ArrowDown")
+        page.wait_for_function("least => document.querySelector('.group.main').getBoundingClientRect().height > least", arg=before + 20)
+        # It is there again after a restart, and in a low window shown as one.
+        page.reload()
+        panes("main", "mainLow", "side")
+        has("mainLow", "README.md", "guide.md")
+        page.set_viewport_size({"width": 1500, "height": 480})
+        panes("main", "side")
+        page.set_viewport_size({"width": 1500, "height": 800})
+        panes("main", "mainLow", "side")
+        # With the menu as well. The last tab of a group takes the group with it.
+        tab("guide.md").click(button="right")
+        page.get_by_role("menuitem", name=t("Move up", "위로 옮기기"), exact=True).click()
+        has("mainLow", "README.md")
+        tab("guide.md").click(button="right")
+        page.get_by_role("menuitem", name=t("Split below", "아래로 분할"), exact=True).click()
+        has("mainLow", "README.md", "guide.md")
+        for name in ("guide.md", "README.md"):
+            tab(name).locator(".tab-main").click()
+            self.press("Control+w")
+            expect(tab(name)).to_have_count(0)
+        panes("main", "side")
+        merge.click()
+        panes("main")
         # Too narrow for two, so what is dropped comes to the front.
         page.set_viewport_size({"width": 1060, "height": 800})
         page.wait_for_timeout(200)
         assert bench.bounding_box()["width"] < 640, bench.bounding_box()
-        assert same(drag(node("README.md"), at(bench, 0.85)), sheet("main").bounding_box())
+        assert same(drag(node("README.md"), at(bench, 0.85)), sheet("main"))
         expect(page.locator(".tab.front")).to_contain_text("README.md")
         expect(side).to_have_count(0)
 
@@ -920,8 +1209,28 @@ class Tour:
         expect(self.picks).to_have_count(3)
         self.press("1")
         expect(self.ask).to_have_count(0)
+        # It has something to ask itself, which only the terminal shows. The view says so.
+        notice = page.get_by_role("alert").filter(has_text=t("is not ready", "준비되지 않았습니다"))
+        expect(notice).to_be_visible()
+        expect(self.button("Send", "보내기")).to_be_disabled()
+        self.look("codex-not-ready")
+        notice.get_by_role("button", name=t("Show the terminal", "터미널로 보기")).click()
+        expect(page.locator(".xterm-screen")).to_be_visible()
+        page.locator(".xterm-helper-textarea").focus()
+        page.wait_for_timeout(300)
+        self.press("3")
+        page.wait_for_timeout(500)
+        self.button("Show the terminal", "터미널로 보기").click()
+        expect(notice).to_have_count(0)
         # Codex starts only now, and takes nothing before that.
         expect(self.button("Send", "보내기")).to_be_enabled()
+        # Files as well, although it took none when the view was opened.
+        self.line.focus()
+        self.hand("paste", ["shot.png", "image/png", base64.b64encode(PNG).decode()])
+        carried = page.locator(".carried")
+        expect(carried.get_by_role("status")).to_have_count(0)
+        expect(carried).to_have_count(1)
+        carried.get_by_role("button", name=t("Leave out shot.png", "shot.png 빼기")).click()
         self.send("work")
         expect(self.lines.last).to_contain_text("Refunds take an amount and a reason now.")
         self.idle()
@@ -995,7 +1304,7 @@ class Tour:
         other.close()
 
 
-PARTS = ("works", "fails", "asks", "questions", "agents", "background", "queue", "commands", "settings", "terminal", "files", "several", "drags", "menus")
+PARTS = ("works", "fails", "asks", "questions", "agents", "background", "queue", "commands", "settings", "terminal", "files", "shows", "names", "several", "drags", "menus")
 
 
 def go_through(language, size, agent, parts):
@@ -1009,6 +1318,8 @@ def go_through(language, size, agent, parts):
             page.on("pageerror", lambda e: errors.append(e.stack))
             # A page of the same address that is not the app, which would look for a daemon.
             page.goto(origin + "/nothing-here")
+            if agent == "codex":
+                (world.root / "codex-home/standin.json").write_text(json.dumps({"hooks": True}), encoding="utf-8")
             world.call(page, "project.add", path=str(world.repo))
             world.session(page, agent)
             page.goto(world.daemon.url(origin))
@@ -1032,7 +1343,10 @@ def main():
     expect.set_options(timeout=15000)
     asked = sys.argv[1:] or [*PARTS, "history", "codex"]
     has_codex = (SOURCE / "internal/codextest/codex").is_dir()
+    only = os.environ.get("WORKY_TEST_LANGUAGE")
     for language, size in (("ko", (1280, 800)), ("en", (900, 620))):
+        if only and language != only:
+            continue
         if parts := [part for part in PARTS if part in asked]:
             go_through(language, size, "claude", parts)
         # In a conversation of its own, so that it begins at the top.

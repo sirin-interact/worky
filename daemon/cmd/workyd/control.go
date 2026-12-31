@@ -27,11 +27,14 @@ const (
 	stopLimit = 30 * time.Second
 )
 
-// running is what a daemon writes down for the commands.
+// running is what a daemon writes down for the commands, and for the app.
 type running struct {
 	PID       int    `json:"pid"`
 	Addr      string `json:"addr"`
 	TokenFile string `json:"tokenFile"`
+	// Service says that it stays until somebody ends it. An app has the one it
+	// starts end by itself, and only replaces one like that.
+	Service bool `json:"service"`
 }
 
 var errNotRunning = errors.New("workyd is not running")

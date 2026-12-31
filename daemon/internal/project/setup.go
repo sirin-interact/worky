@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -59,7 +60,15 @@ func (m *Manager) Init(p protocol.ProjectInitParams) (protocol.Project, *protoco
 	if p.Branch == "" {
 		p.Branch = "main"
 	}
-	if strings.HasPrefix(p.Branch, "-") || strings.HasPrefix(p.Branch, "@{") || !succeeds(filepath.Dir(dir), "check-ref-format", "--branch", p.Branch) {
+	bad := strings.HasPrefix(p.Branch, "-") || strings.HasPrefix(p.Branch, "@{")
+	if !bad {
+		_, err := git(queryLimit, filepath.Dir(dir), "check-ref-format", "--branch", p.Branch)
+		if errors.Is(err, exec.ErrNotFound) {
+			return empty, protocolError(err)
+		}
+		bad = err != nil
+	}
+	if bad {
 		return empty, protocol.Errorf(protocol.ErrInvalidRequest, "invalid initial branch")
 	}
 	if p.Existing {
@@ -150,7 +159,11 @@ func (m *Manager) Clone(ctx context.Context, p protocol.ProjectCloneParams) (pro
 	defer cancel()
 	cmd := gitCommand(ctx, filepath.Dir(dest), "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "-c", "protocol.file.allow=always", "clone", "--no-local", "--", source, dest)
 	cmd.Env = append(cmd.Env, remoteEnv(filepath.Dir(dest))...)
-	if err := cmd.Run(); err != nil {
+	if err := runGit(cmd); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			_ = os.Remove(dest)
+			return empty, protocolError(err)
+		}
 		_ = os.Remove(dest) // Git may have left files. Never erase those recursively.
 		if ctx.Err() != nil {
 			return empty, protocol.Errorf(protocol.ErrGitFailed, "clone interrupted or timed out")

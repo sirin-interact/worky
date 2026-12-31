@@ -32,6 +32,18 @@ test("lines that look like headers are read as text", () => {
   assert.deepEqual(readPatch("Binary files a/x and b/x differ\n"), []);
 });
 
+test("a file in conflict is shown beside this side of the merge", () => {
+  const [hunk, ...more] = readPatch([
+    "diff --cc f.txt", "index 7c735d6,fce3a52..0000000", "--- a/f.txt", "+++ b/f.txt", "@@@ -1,3 -1,3 +1,6 @@@",
+    "  one", "++<<<<<<< HEAD", " +ours", "++=======", "+ theirs", "++>>>>>>> x", "- gone here", " -gone there", "@@@ -9 -9 +12 @@@ next()", "- a", " -b", "++c", "",
+  ].join("\n"));
+  assert.deepEqual(hunk!.rows, [
+    { before: 1, after: 1, text: "one" }, { after: 2, text: "<<<<<<< HEAD" }, { before: 2, after: 3, text: "ours" }, { after: 4, text: "=======" },
+    { after: 5, text: "theirs" }, { after: 6, text: ">>>>>>> x" }, { before: 3, text: "gone here" },
+  ]);
+  assert.deepEqual(more, [{ title: "next()", file: "f.txt", rows: [{ before: 9, text: "a" }, { after: 12, text: "c" }] }]);
+});
+
 test("two texts are compared line by line", () => {
   assert.deepEqual(compare("a\nb\nc", "a\nb\nc"), []);
   assert.deepEqual(show(compare("a\nb\nc\nd", "a\nx\nc\nd\ne", 1)), [[" a", "−b", "+x", " c", " d", "+e"]]);

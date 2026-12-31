@@ -2,7 +2,9 @@
 // parts it is made of, and what was changed on the page is written back as
 // text, part by part: a part nobody touched keeps the text it had.
 
-import { marked } from "marked";
+import type { Tokens } from "marked";
+
+import { reader } from "./reader.ts";
 
 export interface Cut {
   /** Facts about the file at its top, which are not shown. */
@@ -27,15 +29,15 @@ const KEPT = /^<\/?(?:abbr|b|br|cite|del|em|i|ins|kbd|mark|q|s|small|strong|sub|
 export function cut(text: string): Cut | null {
   const front = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(text)?.[0] ?? "";
   const rest = text.slice(front.length);
-  const tokens = marked.lexer(rest, { gfm: true });
+  const tokens = reader.lexer(rest);
   const raws = tokens.map((token) => token.raw);
   if (raws.join("") !== rest) return null;
   const tag = Math.random().toString(36).slice(2);
-  const html = tokens.map((token, i) => `<i data-part="${tag}-${i}"></i>` + marked.parser([token], { gfm: true })).join("");
+  const html = tokens.map((token, i) => `<i data-part="${tag}-${i}"></i>` + reader.parser([token])).join("");
   const infos: string[] = [];
   const whole = tokens.map((token) => {
     let kept = true;
-    marked.walkTokens([token], (inner) => {
+    reader.walkTokens([token], (inner) => {
       if (inner.type === "html" && !KEPT.test(inner.raw.trim())) kept = false;
       if (inner.type === "code") infos.push(inner.lang ?? "");
     });
@@ -155,10 +157,15 @@ function span(code: string): string {
   return fence + edge + code.replace(/\u00a0/g, " ") + edge + fence;
 }
 
+/** Where something leads, the way the text has it. See reader.ts. */
+const target = (el: Element, given: string | null) => el.getAttribute("data-to") ?? given ?? "";
+
 function inline(node: Node): string {
   if (node.nodeType === 3) return plain(node.textContent ?? "");
   if (node.nodeType !== 1 || added(node)) return "";
   const el = node as HTMLElement;
+  // A formula is drawn from its text, which is what stands in the file.
+  if (el.hasAttribute("data-raw")) return decodeURIComponent(el.getAttribute("data-raw")!);
   const inner = () => [...el.childNodes].map(inline).join("");
   switch (el.tagName) {
     case "STRONG": case "B": return wrap("**", inner());
@@ -169,16 +176,19 @@ function inline(node: Node): string {
     case "INPUT": return "";
     case "SPAN": case "FONT": return inner();
     case "A": {
-      const href = el.getAttribute("href") ?? "";
+      const href = target(el, el.getAttribute("href"));
       const shown = el.textContent ?? "";
       if (!href) return inner();
       // An address written out is a link by itself.
-      if (shown === href || "mailto:" + shown === href || "http://" + shown === href) return shown;
+      if (shown === href || "mailto:" + shown === href || "http://" + shown === href) {
+        const [first] = (reader.lexer(shown)[0] as Tokens.Paragraph).tokens;
+        return /^https?:/i.test(shown) && first?.raw !== shown ? `<${shown}>` : shown;
+      }
       const title = el.getAttribute("title");
       return `[${inner()}](${/[\s()]/.test(href) ? `<${href}>` : href}${title ? ` "${title.replace(/"/g, '\\"')}"` : ""})`;
     }
     case "IMG": {
-      const src = el.getAttribute("data-beside") ?? el.getAttribute("src") ?? "";
+      const src = target(el, el.getAttribute("data-beside") ?? el.getAttribute("src"));
       const title = el.getAttribute("title");
       return `![${plain(el.getAttribute("alt") ?? "")}](${/[\s()]/.test(src) ? `<${src}>` : src}${title ? ` "${title.replace(/"/g, '\\"')}"` : ""})`;
     }
@@ -266,6 +276,7 @@ function fenced(el: HTMLElement): string {
 
 /** One block as Markdown, without the blank line after it. */
 export function block(el: HTMLElement, bullet = "-"): string {
+  if (el.hasAttribute("data-raw")) return decodeURIComponent(el.getAttribute("data-raw")!);
   switch (el.tagName) {
     case "HR": return "---";
     case "PRE": return fenced(el);

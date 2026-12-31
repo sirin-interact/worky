@@ -27,6 +27,12 @@ import (
 func HostInfo() protocol.HostInfo {
 	result := protocol.HostInfo{Shell: defaultShell()[0]}
 	result.Programs = findPrograms("git", "node", "claude", "codex", "agy", "gemini", "pwsh", "powershell", "cmd", "bash", "zsh", "fish", "sh", "nu")
+	// Only of those that are there: to look for one that is not takes long.
+	for _, name := range builtInAgents {
+		if result.Programs[name] != "" && taskProgram(name) != nil {
+			result.TaskAgents = append(result.TaskAgents, name)
+		}
+	}
 	if own, err := os.Executable(); err == nil {
 		result.Programs["workyd"] = own
 		result.ClaudeStatusLine = claudeStatusLine(own)

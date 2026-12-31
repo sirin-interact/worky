@@ -36,6 +36,10 @@ export function branchError(name: string): string {
   return "";
 }
 
+/** Of a branch whose name, or a folder in it, another one has but for upper and lower case. */
+export const caseProblem = (other: string): string =>
+  t(`There is a branch ${other} already, and this system doesn't tell upper from lower case.`, `이미 있는 ${other} 브랜치와 대소문자만 달라서 쓸 수 없습니다.`);
+
 export function repoName(input: string): string {
   return input.trim().replace(/[\\/]+$/, "").split(/[\\/:]/).at(-1)?.replace(/\.git$/i, "") ?? "";
 }
@@ -96,15 +100,33 @@ export function messageFor(error: unknown): string {
     "Git fast-forward failed": t("This needs a merge. Do it from a terminal.", "병합이 필요합니다. 터미널에서 진행하세요."),
   };
   if (Object.hasOwn(syncErrors, detail)) return syncErrors[detail];
-  // From the desktop shell.
+  // From the desktop shell. The second line is for whoever looks into it, such
+  // as the reason that is in the log.
+  const [what, more] = detail.split("\n", 2) as [string, string?];
   const shellErrors: Record<string, string> = {
     "credential store unavailable": t("The system's credential store can't be opened.", "시스템의 자격 증명 저장소를 열 수 없습니다."),
+    "workyd cannot be started": t("workyd couldn't be started.", "workyd를 시작하지 못했습니다."),
     "workyd stopped while starting": t("workyd stopped while it was starting.", "workyd가 시작하다가 종료되었습니다."),
     "workyd does not answer": t("workyd doesn't respond.", "workyd가 응답하지 않습니다."),
+    "workyd does not stop": t("workyd couldn't be ended.", "workyd를 종료하지 못했습니다."),
+    "workyd listens elsewhere": t("workyd listens on an address that the app can't connect to.", "workyd가 앱에서 연결할 수 없는 주소를 쓰고 있습니다."),
+    "no token of workyd": t("workyd's token can't be read.", "workyd의 토큰을 읽을 수 없습니다."),
   };
-  if (Object.hasOwn(shellErrors, detail)) return shellErrors[detail];
+  if (Object.hasOwn(shellErrors, what)) return shellErrors[what] + (more ? ` (${more})` : "");
   const known = teamProblem(detail) || linkProblem(detail);
   if (known) return known;
+  const longest = Number(/(?:up to|exceeds) (\d+) (?:JSON-encoded )?bytes/.exec(detail)?.[1]);
+  // Counted the way people do: a letter of Korean takes three bytes.
+  if (longest) return t(`The answer is too long. Keep it under ${longest} characters.`, `답변이 너무 깁니다. 한글 ${Math.floor(longest / 300) * 100}자 이내로 줄이세요.`);
+  const other = /there is a branch "(.+?)"/.exec(detail)?.[1];
+  if (other) return caseProblem(other);
+  if (detail.includes("run has changed") || detail.includes("stale or missing attempt")) return t("The run has moved on meanwhile. Try again.", "그사이 작업이 진행되었습니다. 다시 시도하세요.");
+  if (/question (?:is no longer active|already answered)|decision no longer pending|answered decision/.test(detail)) return t("This question has been answered or is over.", "이미 답했거나 끝난 질문입니다.");
+  if (detail.includes("worktree is locked")) return t("Git keeps this worktree locked. Unlock it in a terminal first.", "Git에서 잠근 워크트리입니다. 터미널에서 잠금을 먼저 푸세요.");
+  if (detail.includes("another worktree is inside")) return t("Another task's folder is inside this one.", "이 폴더 안에 다른 작업의 폴더가 있습니다.");
+  if (detail.includes("another repository is in the place")) return t("Another repository is in this folder now.", "이 폴더에는 이제 다른 저장소가 있습니다.");
+  if (detail.includes("submodule in the worktree has commits")) return t("A submodule in it has commits that were not pushed.", "서브모듈에 푸시하지 않은 커밋이 있습니다.");
+  if (detail.includes("commits that are on no branch")) return t("It has commits that are on no branch.", "어느 브랜치에도 없는 커밋이 있습니다.");
   if (detail.includes("clone interrupted")) return t("Cloning was interrupted. Check the network and the folder.", "복제가 중단되었습니다. 네트워크와 대상 폴더를 확인하세요.");
   if (detail.includes("file too large for a preview")) return t("The file is too large to compare.", "파일이 너무 커서 비교할 수 없습니다.");
   if (detail.includes("Claude settings already supplied")) return t("Turn off the usage link to use your own Claude settings file.", "직접 만든 Claude 설정 파일을 쓰려면 사용량 연동을 끄세요.");
@@ -126,7 +148,8 @@ export function messageFor(error: unknown): string {
     unsupported_protocol: t("Worky and workyd have versions that don't fit together.", "Worky와 workyd의 버전이 서로 맞지 않습니다."),
     disconnected: t("The connection to the device was lost.", "기기와의 연결이 끊겼습니다."),
     timeout: t("The device didn't answer in time.", "기기가 제때 응답하지 않았습니다."),
-    conflict: t("Another program changed the file.", "다른 프로그램이 파일을 변경했습니다."),
+    conflict: /changed on disk|changed while opening|editor transfer/.test(detail) ? t("Another program changed the file.", "다른 프로그램이 파일을 변경했습니다.")
+      : t("This has changed meanwhile. Try again.", "그사이 바뀌었습니다. 다시 시도하세요."),
     permission_denied: t("You don't have permission for this.", "권한이 없습니다."),
     not_found: t("It isn't there any more.", "찾을 수 없습니다."),
     already_exists: t("Something with this name already exists.", "같은 이름이 이미 있습니다."),

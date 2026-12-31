@@ -87,6 +87,7 @@ type Agent struct {
 	queue        []*Message
 	retry        *time.Timer // tries again to pass a message on
 	wait         time.Duration
+	pumping      bool   // pump has begun one that is still to look at the queue
 	sent         []done // the last messages, by ID
 	feeds        map[string]*feed
 }
@@ -333,9 +334,13 @@ func (a *Agent) begin(key string, runs bool, make Factory) {
 	a.publishMu.Lock()
 	a.published = published{} // the session has forgotten it as well
 	a.publishMu.Unlock()
+	goesOn := a.sess.Info().Conversation
 	a.mu.Lock()
 	a.key, a.runs = key, runs
 	had := a.conversation != ""
+	if goesOn == "" || goesOn != a.conversation {
+		a.queue = nil // what waits was not for another conversation
+	}
 	a.conversation, a.state, a.said, a.limited = "", State{}, false, false
 	a.over()
 	a.mu.Unlock()
@@ -360,9 +365,10 @@ func (a *Agent) ended() {
 	a.changed()
 }
 
-// over ends all that needs a program. The caller holds a.mu.
+// over ends all that needs a program. The messages that wait here do not: their
+// user can take them back, or have the conversation go on. The caller holds a.mu.
 func (a *Agent) over() {
-	a.turn, a.asks, a.fixed, a.queue = nil, nil, nil, nil
+	a.turn, a.asks, a.fixed = nil, nil, nil
 	for i, t := range a.tasks {
 		if running(t.State) {
 			now := *t

@@ -23,7 +23,7 @@ import (
 var methods = []string{
 	"initialize", "thread/start", "thread/resume", "thread/unsubscribe", "thread/read", "thread/loaded/list", "thread/turns/list",
 	"thread/items/list", "thread/items/read", "thread/settings/update", "thread/compact/start", "thread/backgroundTerminals/list",
-	"thread/backgroundTerminals/terminate", "thread/backgroundTerminals/clean", "turn/start", "turn/steer", "turn/interrupt", "review/start",
+	"thread/backgroundTerminals/terminate", "thread/backgroundTerminals/clean", "thread/fork", "turn/start", "turn/steer", "turn/interrupt", "review/start",
 	"skills/list", "model/list", "account/read", "config/read", "config/value/write", "windowsSandbox/readiness",
 }
 
@@ -46,7 +46,9 @@ type thread struct {
 	Cwd      string   `json:"cwd"`
 	Parent   string   `json:"parent"`
 	Path     string   `json:"path"`
-	Items    []object `json:"items"` // with the field turnId
+	Attached string   `json:"attached,omitempty"` // to the one it is beside
+	Spawned  string   `json:"spawned,omitempty"`  // by this turn of its parent
+	Items    []object `json:"items"`              // with the field turnId
 	Settings object   `json:"settings"`
 	Total    int64    `json:"total"`
 	Size     int64    `json:"size"`
@@ -62,6 +64,7 @@ type turn struct {
 	id     string
 	ctx    context.Context
 	cancel context.CancelFunc
+	kind   string        // that takes no messages: Compact or Review
 	steer  []object      // messages that were sent meanwhile
 	moved  chan struct{} // closed when there is one
 }
@@ -97,6 +100,12 @@ func serve(args []string) int {
 		return 1
 	case like == Hangs:
 		time.Sleep(time.Hour)
+	}
+	if conf := readConfig(); conf.Fails > 0 {
+		conf.Fails--
+		_ = conf.write()
+		fmt.Fprintln(os.Stderr, "Error: it does not start this time")
+		return 1
 	}
 	if network == "ws" {
 		network = "tcp"
@@ -248,7 +257,27 @@ func (t *thread) info() object {
 		out["parentThreadId"], out["threadSource"] = t.Parent, "subagent"
 		out["source"] = object{"subAgent": object{"thread_spawn": object{"parent_thread_id": t.Parent, "agent_path": t.Path}}}
 	}
+	out["attachedToThreadId"] = nil
+	if t.Attached != "" {
+		out["attachedToThreadId"] = t.Attached
+	}
 	return out
+}
+
+// putAway forgets a conversation some time after the last client has left it,
+// and tells everybody.
+func (s *server) putAway(t *thread) {
+	go func() {
+		<-after(3 * time.Second)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !t.loaded || t.turn != nil || slices.ContainsFunc(s.clients, func(c *client) bool { return c.follows[t.ID] }) {
+			return
+		}
+		t.loaded = false
+		s.tell("", "thread/status/changed", object{"threadId": t.ID, "status": object{"type": "notLoaded"}})
+		s.tell("", "thread/closed", object{"threadId": t.ID})
+	}()
 }
 
 // Conversations are kept in files, for a server that comes later.
@@ -288,6 +317,7 @@ func (s *server) newThread(cwd, model string) *thread {
 type params struct {
 	ThreadID, TurnID, ExpectedTurnID, ClientUserMessageID string
 	Cwd, Model, KeyPath, ProcessID, SortDirection         string
+	AttachToSource                                        bool
 	Value                                                 any
 	Input                                                 []object
 	ItemIDs                                               []string
@@ -362,14 +392,23 @@ func (s *server) request(c *client, method string, raw json.RawMessage) (result 
 		if len(t.Items) == 0 && t.Parent == "" {
 			return nil, nil, fmt.Errorf("no rollout found for thread id %s", t.ID)
 		}
+		first := !t.loaded
+		if first && p.Model != "" { // one that is open takes no options
+			t.Settings["model"] = p.Model
+		}
 		t.loaded, c.follows[t.ID] = true, true
 		out := object{"thread": t.info(), "sandbox": t.Settings["sandboxPolicy"], "reasoningEffort": t.Settings["effort"]}
 		for _, key := range []string{"model", "approvalPolicy", "approvalsReviewer", "collaborationMode"} {
 			out[key] = t.Settings[key]
 		}
 		return out, func() {
+			if first {
+				s.status(t)
+			}
 			for _, it := range t.running {
-				c.send(object{"method": "item/started", "params": object{"threadId": t.ID, "turnId": it["turnId"], "item": it}})
+				if t.turn != nil && it["turnId"] == t.turn.id || os.Getenv(EnvLike) == Replays {
+					c.send(object{"method": "item/started", "params": object{"threadId": t.ID, "turnId": it["turnId"], "item": it}})
+				}
 			}
 			s.tell("", "thread/goal/cleared", object{"threadId": t.ID})
 			for _, a := range s.asks {
@@ -380,7 +419,18 @@ func (s *server) request(c *client, method string, raw json.RawMessage) (result 
 		}, nil
 	case "thread/unsubscribe":
 		delete(c.follows, t.ID)
+		s.putAway(t)
 		return object{"status": "unsubscribed"}, nil, nil
+	case "thread/fork":
+		// Only one that is on its own is announced.
+		side := s.newThread(t.Cwd, t.Settings["model"].(string))
+		side.Items = slices.Clone(t.Items)
+		c.follows[side.ID] = true
+		if p.AttachToSource {
+			side.Attached = t.ID
+			return object{"thread": side.info()}, nil, nil
+		}
+		return object{"thread": side.info()}, func() { s.tell("", "thread/started", object{"thread": side.info()}) }, nil
 	case "thread/turns/list":
 		list := []any{}
 		if t.turn != nil {
@@ -413,10 +463,15 @@ func (s *server) request(c *client, method string, raw json.RawMessage) (result 
 		return object{}, func() { s.play(t, nil, "/compact") }, nil
 	case "review/start":
 		id := s.begin(t)
+		t.turn.kind = "Review"
 		return object{"turn": object{"id": id, "status": "inProgress"}}, func() { s.begun(t); s.go_(t, "review") }, nil
 	case "turn/start":
-		if t.turn != nil {
-			return nil, nil, fmt.Errorf("a turn is active")
+		if t.turn != nil && t.turn.kind != "" {
+			return nil, nil, fmt.Errorf("failed to submit turn input: ActiveTurnNotSteerable { turn_kind: %s }", t.turn.kind)
+		}
+		if t.turn != nil { // it is said into that one
+			t.turn.take(p)
+			return object{"turn": object{"id": t.turn.id, "status": "inProgress"}}, nil, nil
 		}
 		id := s.begin(t)
 		return object{"turn": object{"id": id, "status": "inProgress"}}, func() {
@@ -431,12 +486,11 @@ func (s *server) request(c *client, method string, raw json.RawMessage) (result 
 		if t.Parent != "" {
 			return nil, nil, fmt.Errorf("this agent takes no direct input")
 		}
-		if words(p.Input) == "lost" {
-			return object{"turnId": t.turn.id}, nil, nil
+		if t.turn.kind != "" {
+			return nil, nil, fmt.Errorf("cannot steer a %s turn", strings.ToLower(t.turn.kind))
 		}
-		t.turn.steer = append(t.turn.steer, object{"clientId": p.ClientUserMessageID, "input": p.Input})
-		if len(t.turn.steer) == 1 {
-			close(t.turn.moved)
+		if words(p.Input) != "lost" {
+			t.turn.take(p)
 		}
 		return object{"turnId": t.turn.id}, nil, nil
 	case "turn/interrupt":
@@ -500,6 +554,14 @@ func words(input []object) string {
 	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
+// take puts a message down that the turn has still to read.
+func (t *turn) take(p params) {
+	t.steer = append(t.steer, object{"clientId": p.ClientUserMessageID, "input": p.Input})
+	if len(t.steer) == 1 {
+		close(t.moved)
+	}
+}
+
 // begin makes a turn, which begun tells of and go_ fills.
 func (s *server) begin(t *thread) string {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -524,7 +586,7 @@ func (s *server) start(t *thread, it object) object {
 	if it["id"] == nil {
 		it["id"] = "item_" + randomHex(12)
 	}
-	if t.turn != nil {
+	if it["turnId"] == nil && t.turn != nil {
 		it["turnId"] = t.turn.id
 	} else if it["turnId"] == nil {
 		it["turnId"] = newID()

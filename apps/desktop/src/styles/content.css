@@ -93,6 +93,12 @@
 .md-body table { display: block; width: max-content; max-width: 100%; overflow: auto; border-collapse: collapse; font-size: 14.5px; line-height: 23px; }
 .md-body :is(th, td) { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--seam); vertical-align: top; }
 .md-body th { color: var(--muted); font-weight: 400; text-align: start; }
+/* A formula, wherever it is. Before it can be drawn its text stands there. */
+.tex.as-text { font: 13px/20px var(--mono); white-space: pre-wrap; }
+.tex.wide { display: block; overflow: auto hidden; padding: 4px 0; text-align: center; }
+.tex .katex { font-size: 1.12em; }
+.tex .katex-display { margin: 0; }
+.md-body > div > .tex.wide { margin: 0 0 16px; }
 .md-body summary { color: var(--text); }
 .md-body kbd { padding: 2px 6px; border-radius: var(--r1); background: var(--sel); font: 13px var(--sans); }
 

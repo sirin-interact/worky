@@ -38,6 +38,8 @@ const (
 	// The least time between two readings of a repository's worktrees that
 	// changes on disk set off.
 	refreshGap = 500 * time.Millisecond
+	// The longest it is stretched to when readings take long.
+	longestGap = 30 * time.Second
 )
 
 // begun is what times are counted from that must not jump when someone sets
@@ -85,9 +87,14 @@ type project struct {
 	refreshMu sync.Mutex
 	queued    atomic.Bool
 	refreshed atomic.Int64 // when the last reading began, as the time since begun
+	took      atomic.Int64 // how long that reading took
 	checking  atomic.Bool  // its directories are being looked at
+	// linked has the names of the worktrees that git keeps books on and that
+	// are watched each on its own.
+	linked atomic.Pointer[map[string]bool]
 	// The rest is guarded by refreshMu.
 	readable bool
+	read     bool   // it was, or it was found not to be a repository
 	common   string // the repository's own directory, once known
 	watches  map[string]*watch.Watch
 	removed  bool
@@ -572,11 +579,15 @@ func (m *Manager) Remove(id string) *protocol.Error {
 func (m *Manager) refresh(p *project) {
 	p.refreshMu.Lock()
 	defer p.refreshMu.Unlock()
+	// What changes from here on is for the next reading.
+	p.queued.Store(false)
 	if p.removed {
 		return
 	}
 
-	p.refreshed.Store(int64(time.Since(begun)))
+	started := time.Since(begun)
+	p.refreshed.Store(int64(started))
+	defer func() { p.took.Store(int64(time.Since(begun) - started)) }()
 
 	var l listing
 	var err error
@@ -596,6 +607,10 @@ func (m *Manager) refresh(p *project) {
 		}
 	}
 	p.readable = err == nil
+	if err != nil && !isGone(err) && p.read {
+		return // git gave no answer, which says nothing about the worktrees
+	}
+	p.read = true
 	roots := make([]root, 0, len(l.worktrees))
 	for _, wt := range l.worktrees {
 		if info, err := os.Stat(wt.Path); err == nil {
@@ -630,15 +645,17 @@ func (m *Manager) refresh(p *project) {
 }
 
 // refreshSoon reads p's worktrees again in the background. Calls that come
-// while one is waiting to start are folded into it, and it waits out
-// refreshGap, so a burst of changes does not run git over and over.
+// while one is waiting to start are folded into it. It waits out refreshGap, or
+// longer after a reading that took long, so a burst of changes does not run git
+// over and over.
 func (m *Manager) refreshSoon(p *project) {
 	if p.queued.CompareAndSwap(false, true) {
 		go func() {
-			if wait := time.Duration(p.refreshed.Load()) + refreshGap - time.Since(begun); wait > 0 {
+			took := time.Duration(p.took.Load())
+			rest := min(max(refreshGap, 5*took), longestGap)
+			if wait := time.Duration(p.refreshed.Load()) + rest - time.Since(begun); wait > 0 {
 				time.Sleep(wait)
 			}
-			p.queued.Store(false)
 			guard.Do("reading worktrees", func() { m.refresh(p) })
 		}()
 	}
@@ -678,9 +695,10 @@ func (m *Manager) checkLoop(every time.Duration) {
 	}
 }
 
-// check reads a repository again if one of roots, its worktrees, is gone, if
+// check has a repository read again if one of roots, its worktrees, is gone, if
 // one of missing is back, as with a drive that was put in again, or if it
-// could not be read and retry is set.
+// could not be read and retry is set. That waits its turn: while git gives no
+// answer, a worktree that is gone stays in the list and is found gone each time.
 func (m *Manager) check(p *project, roots []root, missing []string, retry bool) {
 	p.refreshMu.Lock()
 	stale := !p.readable && retry
@@ -696,7 +714,7 @@ func (m *Manager) check(p *project, roots []root, missing []string, retry bool) 
 		}
 	}
 	if stale {
-		m.refresh(p)
+		m.refreshSoon(p)
 	}
 }
 
@@ -742,6 +760,7 @@ func (m *Manager) syncWatches(p *project, dirs map[string][]string) (added bool)
 	if rel, err := filepath.Rel(p.path, p.common); err != nil || strings.HasPrefix(rel, "..") {
 		root = p.common
 	}
+	books := filepath.Join(p.common, "worktrees")
 	for dir, names := range dirs {
 		if _, ok := p.watches[dir]; ok {
 			continue
@@ -751,6 +770,9 @@ func (m *Manager) syncWatches(p *project, dirs map[string][]string) (added bool)
 			matters := c.Names == nil || names == nil
 			for _, name := range c.Names {
 				matters = matters || slices.Contains(names, name)
+			}
+			if dir == books && len(c.Names) > 0 && !c.Ended {
+				matters = p.booksChanged(books, c.Names)
 			}
 			// A watch that ended is replaced by the refresh.
 			if c.Ended {
@@ -774,7 +796,32 @@ func (m *Manager) syncWatches(p *project, dirs map[string][]string) (added bool)
 		p.watches[dir] = x
 		added = true
 	}
+	// Only those that are watched: for another one the books are all there is.
+	linked := make(map[string]bool)
+	for dir := range p.watches {
+		if filepath.Dir(dir) == books {
+			linked[filepath.Base(dir)] = true
+		}
+	}
+	p.linked.Store(&linked)
 	return added
+}
+
+// booksChanged reports whether any of these entries of git's books on the
+// worktrees is new or gone. Windows also reports one when something in it has
+// changed, such as the index, which every command of git's in that worktree can
+// do. What matters of that is watched by itself.
+func (p *project) booksChanged(books string, names []string) bool {
+	linked := p.linked.Load()
+	for _, name := range names {
+		if linked == nil || !(*linked)[name] {
+			return true
+		}
+		if _, err := os.Lstat(filepath.Join(books, name)); err != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // WorktreeOf returns the path of the worktree that path is in, spelled as the
@@ -889,6 +936,10 @@ func (m *Manager) CreateWorktree(params protocol.WorktreeCreateParams) (protocol
 		return fail(protocol.Errorf(protocol.ErrInvalidRequest, "%q does not name a commit", base))
 	}
 
+	if other := inOtherCase(p.path, branch); other != "" {
+		return fail(protocol.Errorf(protocol.ErrAlreadyExists, "there is a branch %q, and this system does not tell upper from lower case", other))
+	}
+
 	var target string
 	if params.Path != "" {
 		if target, perr = absolute(params.Path); perr != nil {
@@ -928,8 +979,13 @@ func (m *Manager) CreateWorktree(params protocol.WorktreeCreateParams) (protocol
 	case succeeds(p.path, "show-ref", "--verify", "--quiet", "refs/heads/"+branch):
 		args = append(args, target, branch)
 	case base != "":
-		// A new branch does not follow the one it starts from.
-		args = append(args, "--no-track", "-b", branch, target, base)
+		// A new branch does not follow the one it starts from, unless that is
+		// itself on a remote.
+		track := "--no-track"
+		if remote, name, ok := strings.Cut(base, "/"); ok && name == branch && remote != "" && succeeds(p.path, "show-ref", "--verify", "--quiet", "refs/remotes/"+base) {
+			track = "--track"
+		}
+		args = append(args, track, "-b", branch, target, base)
 	default:
 		if remote := remoteBranch(p.path, branch); remote != "" {
 			args = append(args, "--track", "-b", branch, target, remote)
@@ -937,7 +993,14 @@ func (m *Manager) CreateWorktree(params protocol.WorktreeCreateParams) (protocol
 			args = append(args, "-b", branch, target)
 		}
 	}
-	if _, err := git(changeLimit, p.path, args...); err != nil {
+	_, err := git(changeLimit, p.path, args...)
+	if i := slices.Index(args, "--track"); err != nil && i > 0 && strings.Contains(err.Error(), "cannot set up tracking information") {
+		// A clone of one branch cannot follow another one. git has said so before
+		// it made anything.
+		args[i] = "--no-track"
+		_, err = git(changeLimit, p.path, args...)
+	}
+	if err != nil && !made(p.path, target, branch, err) {
 		if params.Path == "" {
 			_ = os.Remove(filepath.Dir(target)) // only goes if it is empty
 		}
@@ -1000,6 +1063,44 @@ func registeredButGone(repo, target, branch string) (gone []string) {
 	return gone
 }
 
+// inOtherCase returns a branch whose name, or a folder in its name, differs from
+// another only in upper and lower case, or "". Where the system does not tell
+// names of files apart by that, both would be the same file to git, and one take
+// the commits of the other. Of two in one folder, such as feat/a and Feat/b, one
+// loses its commits when git packs its branches.
+func inOtherCase(repo, branch string) string {
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		return ""
+	}
+	out, err := git(queryLimit, repo, "for-each-ref", "--format=%(refname)", "refs/heads")
+	if err != nil {
+		return ""
+	}
+	other := ""
+	for ref := range strings.Lines(out) {
+		name := strings.TrimPrefix(strings.TrimSpace(ref), "refs/heads/")
+		if name == branch {
+			return ""
+		}
+		if other == "" && sameButForCase(name, branch) {
+			other = name
+		}
+	}
+	return other
+}
+
+// sameButForCase reports whether the first part that differs in two names of
+// branches differs in case alone.
+func sameButForCase(a, b string) bool {
+	left, right := strings.Split(a, "/"), strings.Split(b, "/")
+	for i := range min(len(left), len(right)) {
+		if left[i] != right[i] {
+			return strings.EqualFold(left[i], right[i])
+		}
+	}
+	return false
+}
+
 // remoteBranch returns the one remote branch called branch, such as
 // origin/fix, or "" when there is none or more than one.
 func remoteBranch(repo, branch string) string {
@@ -1028,36 +1129,6 @@ func (m *Manager) FindWorktree(projectID, path string) (protocol.Worktree, *prot
 		return wt, nil
 	}
 	return protocol.Worktree{}, protocol.Errorf(protocol.ErrNotFound, "project has no worktree at %q", path)
-}
-
-// RemoveWorktree deletes a worktree's directory and git's record of it. The
-// branch stays.
-func (m *Manager) RemoveWorktree(params protocol.WorktreeRemoveParams) *protocol.Error {
-	p, perr := m.find(params.ProjectID)
-	if perr != nil {
-		return perr
-	}
-	wt, perr := m.FindWorktree(params.ProjectID, params.Path)
-	if perr != nil {
-		return perr
-	}
-	if wt.Main {
-		return protocol.Errorf(protocol.ErrInvalidRequest, "the main worktree cannot be removed")
-	}
-
-	args := []string{"worktree", "remove"}
-	if params.Force {
-		args = append(args, "--force")
-	}
-	_, err := git(changeLimit, p.path, append(args, wt.Path)...)
-	m.refresh(p)
-	if err != nil {
-		return protocolError(err)
-	}
-	if parent := filepath.Dir(wt.Path); parent == p.path+".worktrees" {
-		_ = os.Remove(parent) // only goes if that was the last one in it
-	}
-	return nil
 }
 
 func newID() string {

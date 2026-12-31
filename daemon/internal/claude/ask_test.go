@@ -303,3 +303,109 @@ func TestTrust(t *testing.T) {
 	c.send("hello")
 	c.says("text done You said:|hello")
 }
+
+// In the terminal a no to a subagent ends only that one call, and nothing but the
+// subagent's own conversation tells of it. A yes is told when the tool is through.
+// Neither may keep the user from the rest meanwhile.
+func TestAnsweredForSubagent(t *testing.T) {
+	d := start(t)
+	s := d.launch(nil)
+	c := d.open(s)
+	leave := d.hub.Subscribe()
+	c.send("agents")
+	c.asked(1)
+	c.idle()
+	leave()
+	screen(t, s, "1. Yes")
+	if _, perr := c.trySend(protocol.AgentSendParams{Text: "hello"}); perr == nil || perr.Code != protocol.ErrBusy {
+		t.Errorf("a message at the question of a subagent: %v", perr)
+	}
+	s.Input([]byte("\x1b"))
+	c.asked(0)
+	c.wait("both go on", func(_ *protocol.AgentStatus, _ []protocol.AgentStep, tasks []protocol.AgentTask) bool {
+		return len(tasks) == 2 && tasks[0].State == protocol.AgentRunning && tasks[1].State == protocol.AgentRunning
+	})
+	c.send("hello")
+	c.says("text done You said:|hello")
+	c.idle()
+
+	c = d.open(d.launch(nil))
+	leave = d.hub.Subscribe()
+	c.send("agents 150")
+	c.asked(1)
+	c.idle()
+	leave()
+	s = c.a.Session()
+	screen(t, s, "1. Yes")
+	s.Input([]byte("1"))
+	until(t, "a message goes through", func() bool {
+		_, perr := c.trySend(protocol.AgentSendParams{Text: "hello"})
+		return perr == nil
+	})
+	c.says("text done You said:|hello")
+	c.asked(1) // which nothing has told about yet
+}
+
+// A hook of the user's can change the input of a call before Claude asks about
+// it. Then nothing says which call that is.
+func TestRewritten(t *testing.T) {
+	d := start(t)
+	defer d.hub.Subscribe()()
+	s := d.launch(nil)
+	c := d.open(s)
+	c.send("rewritten")
+	for n := 3; n > 0; n-- {
+		asks := c.asked(n)
+		if !asks[0].Here || !strings.HasPrefix(asks[0].Tool.What, "brief git show ") {
+			t.Fatalf("it asks %+v", asks[0])
+		}
+		// The last one first, so that they are not in the order of the calls.
+		c.answer(protocol.AgentAnswerParams{AskID: asks[n-1].ID, Choice: "allow"})
+		c.wait("the command is through", func(_ *protocol.AgentStatus, steps []protocol.AgentStep, _ []protocol.AgentTask) bool {
+			done := 0
+			for _, line := range brief(steps) {
+				if strings.HasPrefix(line, "tool done Bash git show ") {
+					done++
+				}
+			}
+			return done == 4-n
+		})
+		if left := c.a.Asks(); len(left) != n-1 {
+			t.Fatalf("%d are asked after one of %d was answered", len(left), n)
+		}
+	}
+	c.says("text done I have seen all of them.")
+	c.idle()
+
+	// And in the terminal, one after the other.
+	c.send("rewritten")
+	c.asked(3)
+	if perr := c.a.HandBack(""); perr != nil {
+		t.Fatal(perr)
+	}
+	for n := 3; n > 0; n-- {
+		c.asked(n)
+		screen(t, s, "1. Yes")
+		s.Input([]byte("1"))
+	}
+	c.asked(0)
+	c.idle()
+}
+
+// A question that comes later than expected is not asked twice.
+func TestQuestionAfterSlowHook(t *testing.T) {
+	d := start(t)
+	defer d.hub.Subscribe()()
+	c := d.open(d.launch(nil))
+	c.send("question late")
+	c.wait("it can be answered", func(st *protocol.AgentStatus, _ []protocol.AgentStep, _ []protocol.AgentTask) bool {
+		return slices.ContainsFunc(st.Asks, func(ask protocol.AgentAsk) bool { return ask.Here })
+	})
+	ask := c.asked(1)[0]
+	c.answer(protocol.AgentAnswerParams{AskID: ask.ID, Answers: []protocol.AgentAnswer{
+		{QuestionID: "1", Options: []string{"1"}}, {QuestionID: "2", Options: []string{"1"}},
+	}})
+	c.asked(0)
+	c.says("text done Then I will do it that way.")
+	c.idle()
+}

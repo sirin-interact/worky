@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -35,12 +36,10 @@ type Hub struct {
 }
 
 // New returns a Hub for the sessions there are and will be. dir is where the
-// files go that clients send to the agents. It is emptied. The factories are
-// asked in their order.
+// files go that clients send to the agents. They stay for as long as their
+// session, whose conversation names them. The factories are asked in their order.
 func New(sessions *session.Manager, dir string, factories ...Factory) *Hub {
-	if dir != "" {
-		_ = os.RemoveAll(dir)
-	}
+	tidy(sessions, dir)
 	h := &Hub{
 		sessions: sessions, dir: dir, factories: factories, agents: make(map[string]*Agent),
 		dirty: make(map[string]bool), wake: make(chan struct{}, 1),
@@ -75,8 +74,19 @@ func (h *Hub) Close() {
 	for _, a := range agents {
 		a.close()
 	}
-	if h.dir != "" {
-		_ = os.RemoveAll(h.dir)
+}
+
+// tidy removes the files of sessions that are gone. A daemon can have ended
+// before it did, and not every session outlives one.
+func tidy(sessions *session.Manager, dir string) {
+	if dir == "" {
+		return
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if _, ok := sessions.Get(e.Name()); !ok {
+			_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+		}
 	}
 }
 

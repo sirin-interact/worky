@@ -1,14 +1,19 @@
-// Newer releases of this app. There are only some for Windows.
+// Newer releases of this app, which there are only for Windows, and the daemon
+// that comes with it.
 
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { signal } from "@preact/signals";
+import { computed, signal } from "@preact/signals";
+import type { RunSummary } from "@worky/protocol";
 
+import { version } from "../../package.json";
 import { confirmSave, unsavedKeys } from "./docs.ts";
 import { t } from "./i18n.ts";
+import { consequences, goingOn, mayStop, type Going } from "./ownDaemon.ts";
 import { prefs } from "./preferences.ts";
-import { ask, report, say } from "./store.ts";
+import { ask, clientOf, dialog, hosts, report, retryLocal, say } from "./store.ts";
 import { nativeWindow, openLink } from "./ui.ts";
 import { anyUnsent } from "./unsent.ts";
+import { load, older, save } from "./util.ts";
 
 export interface Release {
   version: string;
@@ -29,6 +34,7 @@ async function look(): Promise<void> {
 
 /** Looks now and then, without a word when that fails: there may be no network. */
 export function watchReleases(): void {
+  if (nativeWindow && import.meta.env.PROD) followDaemon();
   if (!canUpdate) return;
   const quietly = () => { if (prefs.peek().checkUpdates) void look().catch(() => {}); };
   window.setTimeout(quietly, 5000);
@@ -70,4 +76,60 @@ export async function update(): Promise<void> {
   } finally {
     arriving.value = null;
   }
+}
+
+// ---- The daemon ----
+
+/** The version of the daemon that came with this app, while an older one runs here. */
+export const newerDaemon = signal("");
+/** One replacement for each time the app is open. A second one would not help either. */
+let replaced = false;
+let announce = false;
+
+/** Looks at the daemon each time it is connected. Nothing of this window is under way in it then. */
+function followDaemon(): void {
+  computed(() => hosts.value.find((host) => host.config.local && host.ready)?.clientId ?? "")
+    .subscribe((connection) => { if (connection) void renewDaemon().catch(() => {}); });
+}
+
+/**
+ * Has the daemon that came with this app take the place of an older one. That
+ * goes unsaid while nothing runs in the old one. Otherwise the user is asked,
+ * once for each version, or when they want it themselves.
+ */
+export async function renewDaemon(wanted = false): Promise<void> {
+  const client = clientOf("local");
+  const { hello } = client;
+  const running = hello?.daemon.version ?? "";
+  // It has the version of the app, so mostly there is no need to ask for it.
+  const brought = older(running, version) ? await invoke<string | null>("brought_daemon") : null;
+  newerDaemon.value = brought && older(running, brought) ? brought : "";
+  if (!newerDaemon.value && announce) say(t("workyd was updated", "workyd를 업데이트했습니다"));
+  announce = false;
+  if (!newerDaemon.value || replaced && !wanted) return;
+
+  const look = async (): Promise<Going> => {
+    // Another daemon can have answered while the question was open.
+    if (client !== clientOf("local") || client.hello !== hello) throw Error("connected again");
+    const can = hello?.capabilities ?? [];
+    const { sessions } = await client.request("session.list");
+    const runs: RunSummary[] = [];
+    for (let before: number | undefined, more = can.includes("orchestration.v1"); more; more = !!before) {
+      const page = await client.request("run.list", { before, openOnly: true });
+      runs.push(...page.runs);
+      before = page.next;
+    }
+    return goingOn(sessions, runs, can.includes("device.list") ? (await client.request("device.list")).allowed : []);
+  };
+  let asked = false;
+  const agree = async (going: Going): Promise<boolean> => {
+    if (!wanted && !asked && (dialog.peek() || load("daemonAsked", "") === brought)) return false;
+    save("daemonAsked", brought);
+    asked = true;
+    return ask(t("Restart workyd in its new version?", "workyd를 새 버전으로 다시 시작할까요?"), t("Restart", "다시 시작"), consequences(going), going.running + going.runs > 0);
+  };
+  if (!await mayStop(look, agree)) return;
+  replaced = true;
+  announce = wanted || asked;
+  await retryLocal(() => invoke("stop_daemon"));
 }

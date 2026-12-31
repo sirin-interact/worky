@@ -6,32 +6,39 @@ import { t } from "../lib/i18n.ts";
 import { ask, clientOf, dialog, now, report, say, type Dialog } from "../lib/store.ts";
 import { newId, send } from "../lib/teamActions.ts";
 import { lists, showTeam, teamKey, teamOf, type TeamRef } from "../lib/teams.ts";
+import { draftsOf, useDraft } from "../lib/unsent.ts";
 import { ago } from "../lib/util.ts";
 import { messageFor } from "../lib/validation.ts";
 import { close, Field, Foot, Frame } from "./Form.tsx";
 import { Icon } from "./Icons.tsx";
 
+/** What was typed to join a team, while a question stands in the place of the window, and then the answer. */
+let paused: { link: string; name: string; sure: boolean } | undefined;
+
 export function JoinTeam({ hostId }: { hostId: string }) {
-  const [link, setLink] = useState("");
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [before] = useState(paused);
+  const [link, setLink] = useState(before?.link ?? "");
+  const [name, setName] = useState(before?.name ?? "");
+  const [busy, setBusy] = useState(!!before?.sure);
   const [error, setError] = useState("");
-  const submit = async () => {
+  const submit = async (force = false) => {
     setBusy(true);
     setError("");
-    const params = { link, ...(name.trim() ? { as: name.trim() } : {}) };
-    const join = (force: boolean) => clientOf(hostId).request("team.join", { ...params, ...(force ? { force } : {}) });
     try {
-      const { team } = await join(false).catch(async (e) => {
-        if (e.code !== "in_use") throw e;
-        const sure = await ask(t("Give up the list on this computer?", "이 PC의 목록 대신 링크의 목록을 쓸까요?"), t("Use the other one", "링크의 목록 쓰기"), t("The one on this computer is replaced.", "이 PC의 목록은 링크의 목록으로 바뀝니다."), true);
-        if (!sure) throw Error("");
-        return join(true);
-      });
+      const { team } = await clientOf(hostId).request("team.join", { link, ...(name.trim() ? { as: name.trim() } : {}), ...(force ? { force } : {}) });
       close();
       showTeam({ hostId, teamId: team.id });
-    } catch (e) { setError(messageFor(e)); setBusy(false); }
+    } catch (e) {
+      if ((e as { code?: string }).code !== "in_use" || force) { setError(messageFor(e)); return setBusy(false); }
+      const sure = await ask(t("Give up the list on this computer?", "이 PC의 목록 대신 링크의 목록을 쓸까요?"), t("Use the other one", "링크의 목록 쓰기"), t("The one on this computer is replaced.", "이 PC의 목록은 링크의 목록으로 바뀝니다."), true);
+      paused = { link, name, sure };
+      dialog.value = { kind: "team-join", hostId };
+    }
   };
+  useEffect(() => {
+    paused = undefined;
+    if (before?.sure) void submit(true);
+  }, []);
   return <Frame title={t("Join a team", "팀 참여")} width={400} busy={busy} onSubmit={() => { if (link.trim()) void submit(); }}>
     <div class="fields">
       <Field label={t("Link", "링크")} wrong={error}><input data-first class="box mono" aria-label={t("Invitation link", "초대 링크")} placeholder="worky://team/…" value={link} readOnly={busy} spellcheck={false} autoComplete="off"
@@ -82,11 +89,16 @@ export function Members({ hostId, teamId }: TeamRef) {
   </Frame>;
 }
 
+/** What was typed for an item, for a window that was closed by accident. */
+const texts = draftsOf(() => dialog.peek()?.kind === "team-item");
+
 export function ItemDialog({ data }: { data: Extract<Dialog, { kind: "team-item" }> }) {
   // The text it was opened with: what others change meanwhile is not lost.
   const [old] = useState(() => data.itemId ? lists.peek()[teamKey(data)]?.items[data.itemId] : undefined);
-  const [title, setTitle] = useState(old?.title ?? "");
-  const [body, setBody] = useState(old?.body ?? "");
+  // Only good for the text it was begun from: over a newer one it would take back what others wrote.
+  const key = [teamKey(data), old?.id, old?.textRev].join("\n");
+  const [title, setTitle] = useDraft(texts, key + "\ntitle", old?.title);
+  const [body, setBody] = useDraft(texts, key + "\nbody", old?.body);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [id] = useState(newId);
@@ -94,6 +106,7 @@ export function ItemDialog({ data }: { data: Extract<Dialog, { kind: "team-item"
     setBusy(true);
     try {
       await send(data, old ? { kind: "edit", itemId: old.id, title, body, expect: old.textRev } : { kind: "add", title, body }, old ? undefined : id);
+      for (const part of ["title", "body"]) texts.delete(key + "\n" + part);
       close();
     } catch (e) { setError(messageFor(e)); setBusy(false); }
   };

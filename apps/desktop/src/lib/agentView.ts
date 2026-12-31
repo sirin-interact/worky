@@ -6,6 +6,7 @@ import { effect, signal } from "@preact/signals";
 import { MAX_AGENT_MESSAGE, MAX_FILE_CHUNK, type AgentAnswerParams, type AgentCommand, type AgentContextResult, type AgentMode, type Session } from "@worky/protocol";
 
 import { t } from "./i18n.ts";
+import { sentName } from "./agentFiles.ts";
 import { join } from "./paths.ts";
 import { clientOf, hostOf, hosts, report, select, sessions, showTab, supports, type Host, type Workspace } from "./store.ts";
 import { holdsUnsent } from "./unsent.ts";
@@ -18,9 +19,14 @@ export interface Dock {
   whole?: boolean;
 }
 export interface Attached {
+  id: string;
   name: string;
   /** On the agent's device, once it is there. */
   path?: string;
+  /** How much of it is there, from 0 to 1. */
+  part?: number;
+  /** The one of this computer, to show it. */
+  file?: File;
 }
 export interface Outgoing {
   id: string;
@@ -40,6 +46,11 @@ const drafts = signal<Record<string, Draft>>({});
 const outgoing = signal<Record<string, Outgoing[]>>({});
 /** Whether a line was opened or folded by the user, by session and then by step. */
 const folds = new Map<string, Map<string, boolean>>();
+
+/** What was sent from here, the newest last. Of a long conversation only the end is read, and this may be further up. */
+const said = new Map<string, string[]>();
+const MOST_SAID = 50;
+export const saidFrom = (id: string): readonly string[] => said.get(id) ?? [];
 
 /** Whether the app can draw what the agent of a session does. */
 export const isReadable = (host: Host, session: Session): boolean => !!session.readable && supports(host, "agent.open");
@@ -95,11 +106,12 @@ effect(() => {
     if (Object.keys(list).every((id) => alive.has(id))) continue;
     (kept as { value: Record<string, unknown> }).value = Object.fromEntries(Object.entries(list).filter(([id]) => alive.has(id)));
   }
-  for (const id of folds.keys()) if (!alive.has(id)) folds.delete(id);
+  for (const kept of [folds, said]) for (const id of kept.keys()) if (!alive.has(id)) kept.delete(id);
 });
 
-/** Resolves once a device is connected again, or gives up after a minute. */
-function connected(hostId: string): Promise<boolean> {
+/** Resolves once a device has another connection than one that failed, or gives up after a minute. */
+function connected(hostId: string, failed: string | undefined): Promise<boolean> {
+  const again = () => { const host = hostOf(hostId); return !!host?.ready && host.clientId !== failed; };
   return new Promise((resolve) => {
     let stop = () => {};
     let done = false;
@@ -110,7 +122,7 @@ function connected(hostId: string): Promise<boolean> {
       resolve(ok);
     };
     const timer = window.setTimeout(() => end(false), 60_000);
-    stop = hosts.subscribe(() => { if (!done && hostOf(hostId)?.ready) queueMicrotask(() => end(true)); });
+    stop = hosts.subscribe(() => { if (!done && again()) queueMicrotask(() => end(true)); });
     if (done) stop();
   });
 }
@@ -122,15 +134,17 @@ function connected(hostId: string): Promise<boolean> {
 export async function sendMessage(hostId: string, sessionId: string, text: string, files: string[], how: { now?: boolean; clear?: boolean } = {}): Promise<{ queued: boolean }> {
   if (new TextEncoder().encode(text).length > MAX_AGENT_MESSAGE) throw new Error(t("This message is too long. Send it as a file.", "메시지가 너무 깁니다. 파일로 보내세요."));
   const message: Outgoing = { id: crypto.randomUUID(), text, files };
+  if (text) said.set(sessionId, [...(said.get(sessionId) ?? []).filter((other) => other !== text), text].slice(-MOST_SAID));
   const change = (list: (now: Outgoing[]) => Outgoing[]) => { outgoing.value = { ...outgoing.peek(), [sessionId]: list(outgoing.peek()[sessionId] ?? []) }; };
   change((now) => [...now, message]);
   try {
     for (let left = 3; ; left--) {
+      const over = hostOf(hostId)?.clientId;
       try {
         return await clientOf(hostId).request("agent.send", { sessionId, id: message.id, text, ...(files.length ? { files } : {}), ...how });
       } catch (error) {
         const { code } = error as { code?: string };
-        if (!left || code !== "disconnected" && code !== "timeout" || !await connected(hostId)) throw error;
+        if (!left || code !== "disconnected" && code !== "timeout" || !await connected(hostId, over)) throw error;
       }
     }
   } finally {
@@ -145,7 +159,7 @@ export async function takeBack(hostId: string, sessionId: string, id: string): P
     const draft = drafts.peek()[sessionId] ?? EMPTY;
     setDraft(sessionId, {
       text: [text, draft.text].filter(Boolean).join("\n"),
-      files: [...files.map((path) => ({ name: path.split(/[\\/]/).at(-1)!, path })), ...draft.files],
+      files: [...files.map((path) => ({ id: path, name: sentName(path), path })), ...draft.files],
     });
   } catch (error) {
     // The agent has just read it.
@@ -170,18 +184,43 @@ export const setMode = async (hostId: string, sessionId: string, mode: AgentMode
 export const setModel = async (hostId: string, sessionId: string, model: string, effort?: string): Promise<void> =>
   void await clientOf(hostId).request("agent.setModel", { sessionId, model, ...(effort ? { effort } : {}) });
 
-const MOST_UPLOAD = 8 * 1024 * 1024;
-/** Brings a file from this computer to the agent's device. */
-export async function upload(host: Host, folder: string, file: File): Promise<string> {
-  if (file.size > MOST_UPLOAD) throw new Error(t(`${file.name} is over 8 MB.`, `${file.name} 파일이 8MB를 넘습니다.`));
-  const bytes = new Uint8Array(await file.arrayBuffer());
+/** Up to here the daemon keeps a file until all of it has come. A larger one is written piece by piece. */
+const AT_ONCE = 8 * 1024 * 1024;
+const MOST_UPLOAD = 100 * 1024 * 1024;
+/** The upload that each device has to do last. */
+const before = new Map<string, Promise<unknown>>();
+
+/**
+ * Brings a file from this computer to the agent's device. Those for one device go one
+ * after the other, since a daemon takes only a few at a time. `more` hears how far it is,
+ * and says whether it is still wanted.
+ */
+export function upload(host: Host, folder: string, file: File, more: (part: number) => boolean): Promise<string> {
+  const mine = (before.get(host.config.id) ?? Promise.resolve()).then(() => bring(host, folder, file, more));
+  before.set(host.config.id, mine.catch(() => {}));
+  return mine;
+}
+
+async function bring(host: Host, folder: string, file: File, more: (part: number) => boolean): Promise<string> {
+  if (file.size > MOST_UPLOAD) throw new Error(t(`${file.name} is over 100 MB.`, `${file.name} 파일이 100MB를 넘습니다.`));
   const client = clientOf(host.config.id);
-  const name = file.name.replace(/[^\p{L}\p{N}._ -]+/gu, "_").replace(/^\.+|[. ]+$/g, "").slice(-80) || "file";
-  const path = join(folder, Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + "-" + name, host.os);
+  // A Mac takes the syllables of Korean names apart. Others would not find the file by the whole ones.
+  const name = file.name.normalize("NFC").replace(/[^\p{L}\p{N}._ -]+/gu, "_").replace(/^\.+|[. ]+$/g, "").slice(-80) || "file";
+  const path = join(folder, Date.now().toString(36) + Math.random().toString(36).slice(2, 6).padEnd(4, "0") + "-" + name, host.os);
   const id = crypto.randomUUID();
-  if (!bytes.length) await client.request("fs.write", { path, data: "", exclusive: true });
-  for (let offset = 0; offset < bytes.length; offset += MAX_FILE_CHUNK) {
-    await client.request("fs.save", { path, upload: id, data: toBase64(bytes.subarray(offset, offset + MAX_FILE_CHUNK)), offset, size: bytes.length, exclusive: true });
+  const large = file.size > AT_ONCE;
+  if (!file.size) await client.request("fs.write", { path, data: "", exclusive: true });
+  let begun = false;
+  try {
+    for (let offset = 0; offset < file.size && more(offset / file.size); offset += MAX_FILE_CHUNK) {
+      const data = toBase64(new Uint8Array(await file.slice(offset, offset + MAX_FILE_CHUNK).arrayBuffer()));
+      if (large) await client.request("fs.write", { path, data, ...(offset ? { append: true } : { exclusive: true }) });
+      else await client.request("fs.save", { path, upload: id, data, offset, size: file.size, exclusive: true });
+      begun = true;
+    }
+  } catch (error) {
+    if (large && begun) client.request("fs.remove", { path }).catch(() => {});
+    throw error;
   }
   return path;
 }

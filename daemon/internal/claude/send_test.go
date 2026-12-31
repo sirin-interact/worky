@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sirin-interact/worky/daemon/internal/claudetest"
 	"github.com/sirin-interact/worky/daemon/internal/protocol"
 )
 
@@ -203,6 +204,8 @@ func TestTexts(t *testing.T) {
 		strings.TrimSpace(strings.Repeat("line of a long message\n", 60)),
 		strings.TrimSpace(tall.String()),
 		"👩‍💻 ✅ ok",
+		// A name as a Mac has it, longer than a line.
+		"봐 줘: @/tmp/" + strings.Repeat("\u1112\u1161\u11ab\u1100\u1173\u11af", 40) + ".pdf",
 		"-1",
 		"1",
 	} {
@@ -384,4 +387,94 @@ func TestSlowDaemon(t *testing.T) {
 	d.mu.Unlock()
 	c.idle()
 	c.again()
+}
+
+// Whoever sent a message and got no answer sends it again under its id.
+func TestSentOnce(t *testing.T) {
+	d := start(t)
+	c := d.open(d.launch(nil))
+	prompts := func(text string) (n int) {
+		_, steps, _ := c.now()
+		for _, line := range brief(steps) {
+			if line == "prompt done "+text {
+				n++
+			}
+		}
+		return n
+	}
+	// They are gone at any moment on the way.
+	for i, after := range []time.Duration{0, 20, 50, 100, 200, 400} {
+		p := protocol.AgentSendParams{ID: fmt.Sprintf("sent-once-%d", i), Text: fmt.Sprintf("message %d", i)}
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(after*time.Millisecond, cancel)
+		_, _ = c.a.Send(ctx, p)
+		cancel()
+		if queued, perr := c.trySend(p); perr != nil || queued {
+			t.Fatalf("again after %d ms: queued %v, %v", after, queued, perr)
+		}
+		c.says("text done You said:|" + p.Text)
+		c.idle()
+		if n := prompts(p.Text); n != 1 {
+			t.Errorf("after %d ms Claude was told %d times", after, n)
+		}
+	}
+	// One that Claude takes after a long while was taken all the same.
+	c.send("stall and go on")
+	c.says("text done You said:|stall and go on")
+	c.idle()
+	if st, _, _ := c.now(); st.Draft {
+		t.Error("there is a draft")
+	}
+}
+
+// With the keys of vim the first Escape only leaves the mode for writing.
+func TestStopWithVim(t *testing.T) {
+	d := start(t)
+	if err := os.WriteFile(filepath.Join(d.home, "settings.json"), []byte(`{"editorMode":"vim"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := d.launch(nil)
+	c := d.open(s)
+	screen(t, s, "-- INSERT --")
+	for range 2 { // the second time it is in the other mode already
+		c.send("slow 60")
+		if perr := c.a.Interrupt(context.Background(), c.working()); perr != nil {
+			t.Fatal(perr)
+		}
+		c.idle()
+		c.says("notice stopped Request interrupted by user")
+	}
+}
+
+// The second Escape is for a turn, and not for what has opened since the first.
+func TestStopWithVimAtMenu(t *testing.T) {
+	d := start(t)
+	if err := os.WriteFile(filepath.Join(d.home, "settings.json"), []byte(`{"editorMode":"vim"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := d.launch(nil)
+	c := d.open(s)
+	screen(t, s, "-- INSERT --")
+	c.send("slow 200")
+	turn := c.working()
+	over := make(chan *protocol.Error, 1)
+	go func() { over <- c.a.Interrupt(context.Background(), turn) }()
+	look := s.Look()
+	until(t, "the first has changed the mode", func() bool {
+		now := look.Screen()
+		for y := range now.Rows {
+			if strings.Contains(now.Text(y), "-- INSERT --") {
+				return false
+			}
+		}
+		return true
+	})
+	s.Input([]byte("\x1b[200~/menu\x1b[201~\x18\r"))
+	screen(t, s, "1. Keep everything")
+	if perr := <-over; perr == nil {
+		t.Error("the turn is said to be over")
+	}
+	if _, err := os.Stat(filepath.Join(d.home, claudetest.ChosenFile)); err == nil {
+		t.Error("an Escape went to the menu")
+	}
 }

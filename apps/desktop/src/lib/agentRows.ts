@@ -30,7 +30,8 @@ function hidden(step: AgentStep): boolean {
 
 /** What a step can share its line with, or "". Whoever waits for the user or failed has a line of its own. */
 function family(step: AgentStep): "reads" | "agents" | "" {
-  if (step.kind !== "tool" || step.state !== "done" && step.state !== "running") return "";
+  // What it saw is there to be seen.
+  if (step.kind !== "tool" || step.state !== "done" && step.state !== "running" || step.tool?.pictures?.length) return "";
   return step.tool?.type === "read" ? "reads" : step.tool?.type === "agent" ? "agents" : "";
 }
 
@@ -130,7 +131,7 @@ export function asideOf(step: AgentStep, now: number, all = false): string {
   if (tool.exitCode) words.push(t(`exit code ${tool.exitCode}`, `종료 코드 ${tool.exitCode}`));
   if (all) return [...words, clockTime(step.at), time].filter(Boolean).join(" · ");
   if (tool.taskId && tool.type === "command") return t("background", "백그라운드");
-  if (tool.type === "read") words.push(!!tool.output?.lines && many(tool.output.lines, "line", "lines", "#줄"));
+  if (tool.type === "read") words.push(!!tool.output?.lines && !tool.pictures?.length && many(tool.output.lines, "line", "lines", "#줄"));
   else if (tool.type === "todos") words.push(!!tool.todos?.length && `${tool.todos.filter((todo) => todo.state === "done").length}/${tool.todos.length}`);
   else {
     if (tool.count !== undefined) words.push(tool.type === "search" ? many(tool.count, "match", "matches", "#곳") : many(tool.count, "result", "results", "결과 #개"));

@@ -32,6 +32,9 @@ func TestAgentRestartUsesNpmEntryWithoutPrompt(t *testing.T) {
 	if got := TaskAgents(); !slices.Equal(got, []string{"codex"}) {
 		t.Fatalf("available agents: %q", got)
 	}
+	if got := HostInfo().TaskAgents; !slices.Equal(got, []string{"codex"}) {
+		t.Fatalf("available agents, told later: %q", got)
+	}
 
 	command := []string{"codex"}
 	task := "Check & keep %PATH% literal"

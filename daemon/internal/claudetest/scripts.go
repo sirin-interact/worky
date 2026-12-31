@@ -3,6 +3,7 @@ package claudetest
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,32 +13,42 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/sirin-interact/worky/daemon/internal/showtest"
 )
 
 // Script says what the stand-in does when a message begins with a word.
 var Script = map[string]string{
 	"work":       "think, read, edit, keep a list, run a command for a while, and tell of it",
-	"ask":        "ask for leave to run a command, with rules to choose from",
-	"question":   "ask two questions, one with several answers",
+	"ask":        "ask for leave to run a command, with rules to choose from, or with one for the session, as in ask session",
+	"rewritten":  "run three commands at once that a hook has changed, and ask for leave for each",
+	"question":   "ask two questions, one with several answers, or after a slow hook, as in question late",
 	"mute":       "ask a question that only the terminal shows",
 	"plan":       "make a plan and ask for leave to carry it out",
-	"agents":     "start two subagents in the background, one of which asks for leave",
+	"agents":     "start two subagents in the background, one of which asks for leave to run a command that puts out so many lines, as in agents 30",
 	"wait":       "wait for a subagent",
 	"background": "run a command in the background",
 	"twins":      "run two commands at the same moment",
 	"fail":       "run a command that fails",
 	"run":        "run a command that puts out so many lines, as in run 30",
 	"tools":      "use a search, the web, an MCP server and a tool nobody knows",
+	"show":       "look at two pictures, make files and tell of them with formulas and code",
 	"slow":       "write for a while",
 	"ponder":     "think for so many seconds before the first word, as in ponder 20",
 	"lost":       "forget the message, if it is sent while Claude works",
+	"blocked":    "forget the message, as a hook that blocks it does",
+	"checked":    "have a hook look at the message for a while, which Escape ends",
+	"stall":      "do nothing at all for some seconds before it takes the message",
+	"trail":      "show the end of the text after the turn",
 	"long":       "say something long",
 	"history":    "make a conversation with that many steps, as in history 500",
 	"limit":      "end the turn because of a limit",
 	"stop":       "stop a subagent or a command by its name, as in stop explore-a426",
-	"/compact":   "make the conversation shorter",
+	"/compact":   "make the conversation shorter, in so many seconds, as in /compact 9, or not at all, as in /compact blocked",
 	"/clear":     "begin another conversation",
+	"/rewind":    "go back to before the first message",
 	"/context":   "put something out",
 	"/menu":      "open a menu that has nothing to do with a tool",
 	"/model":     "choose a model and an effort",
@@ -74,14 +85,36 @@ func (s *standin) command(text string) {
 		s.say("Context usage 62%")
 	case "/compact":
 		s.hook(context.Background(), "", "PreCompact", object{"trigger": "manual"})
-		s.wait(context.Background(), time.Second)
+		if args == "blocked" {
+			told("Compaction blocked by a hook")
+			return
+		}
+		seconds, _ := strconv.Atoi(args)
+		stopped := make(chan struct{})
+		s.mu.Lock()
+		s.unmade = stopped
+		s.mu.Unlock()
+		select {
+		case <-time.After(time.Duration(float64(max(seconds, 1)) * float64(time.Second) / s.speed)):
+		case <-stopped:
+			return
+		}
+		s.mu.Lock()
+		s.unmade = nil
+		s.mu.Unlock()
 		s.write("", object{
 			"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted", "level": "info", "parentUuid": nil,
 			"compactMetadata": object{"trigger": "manual", "preTokens": 148000, "postTokens": 21000, "durationMs": 8500},
 		})
 		s.write("", object{"type": "user", "isCompactSummary": true, "isVisibleInTranscriptOnly": true, "message": object{"role": "user", "content": "This session is being continued from a previous conversation."}})
 		s.start("compact")
+		s.hook(context.Background(), "", "PostCompact", object{"trigger": "manual"})
 		s.say("Compacted")
+	case "/rewind":
+		s.mu.Lock()
+		s.parent, s.shown = make(map[string]string), nil
+		s.mu.Unlock()
+		s.draw()
 	case "/clear":
 		s.hook(context.Background(), "", "SessionEnd", object{"reason": "clear"})
 		s.mu.Lock()
@@ -137,8 +170,8 @@ func (s *standin) play(ctx context.Context, cancel context.CancelFunc, text stri
 	r := object{"type": "user", "message": object{"role": "user", "content": text}, "promptSource": "typed"}
 	if n := strings.Count(text, "[Image #"); n > 0 {
 		blocks := []any{object{"type": "text", "text": text}}
-		for range n {
-			blocks = append(blocks, object{"type": "image", "source": object{"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}})
+		for i := range min(n, len(s.pictures)) {
+			blocks = append(blocks, picture(s.pictures[i]))
 		}
 		r["message"] = object{"role": "user", "content": blocks}
 	}
@@ -182,6 +215,10 @@ func (s *standin) play(ctx context.Context, cancel context.CancelFunc, text stri
 		s.hook(context.Background(), "", "StopFailure", object{"error": "rate_limit"})
 	default:
 		s.hook(context.Background(), "", "Stop", object{"background_tasks": tasks, "session_crons": []any{}})
+	}
+	if s.trails != nil {
+		s.hook(context.Background(), "", "MessageDisplay", s.trails)
+		s.trails = nil
 	}
 	s.write("", object{"type": "system", "subtype": "turn_duration", "durationMs": 1200})
 	s.draw()
@@ -236,6 +273,11 @@ func (s *standin) think(ctx context.Context, d time.Duration, text string) bool 
 	return true
 }
 
+// picture returns a PNG as the conversation has it.
+func picture(data []byte) object {
+	return object{"type": "image", "source": object{"type": "base64", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString(data)}}
+}
+
 // use is a call of a tool.
 type use struct {
 	agent, name string
@@ -243,6 +285,9 @@ type use struct {
 	asks        bool
 	suggest     []any
 	mute        bool
+	gives       []any         // to the agent, in place of the text
+	changed     object        // the input after a hook of the user's
+	late        time.Duration // how long that takes
 	run         func(ctx context.Context, id string, input object) (text string, result any, err error)
 }
 
@@ -255,17 +300,25 @@ func (s *standin) tool(ctx context.Context, u use) (id string, ok bool) {
 	id = "toolu_" + randomHex(24)
 	call := object{"tool_name": u.name, "tool_input": u.input, "tool_use_id": id}
 	s.hook(ctx, u.agent, "PreToolUse", call)
-	recorded := make(chan struct{})
+	recorded, first := make(chan struct{}), u.input
 	go func() {
 		// The conversation has it a moment later.
 		time.Sleep(60 * time.Millisecond)
-		s.answer(u.agent, nil, object{"type": "tool_use", "id": id, "name": u.name, "input": u.input})
+		s.answer(u.agent, nil, object{"type": "tool_use", "id": id, "name": u.name, "input": first})
 		close(recorded)
 	}()
+	time.Sleep(u.late)
+	if u.changed != nil {
+		u.input = u.changed
+	}
 	result := func(text string, failed bool, more object) {
 		<-recorded
+		content := any(text)
+		if u.gives != nil && !failed {
+			content = u.gives
+		}
 		r := object{"type": "user", "message": object{"role": "user", "content": []any{
-			object{"type": "tool_result", "tool_use_id": id, "content": text, "is_error": failed},
+			object{"type": "tool_result", "tool_use_id": id, "content": content, "is_error": failed},
 		}}}
 		for k, v := range more {
 			r[k] = v
@@ -399,10 +452,13 @@ func (s *standin) leave(ctx context.Context, u use) (object, error) {
 			context.AfterFunc(ctx, cancel)
 			if n == d.esc {
 				cancel()
+				if u.agent != "" {
+					return nil, &refusal{"Permission for this tool use was denied."} // and it goes on
+				}
 				s.mu.Lock()
 				end := s.cancel
 				s.mu.Unlock()
-				if end != nil && u.agent == "" {
+				if end != nil {
 					end()
 				}
 				return nil, errStopped
@@ -602,8 +658,22 @@ func (s *standin) script(ctx context.Context, text string) (limited bool) {
 			object{"type": "addRules", "rules": []any{object{"toolName": "Bash", "ruleContent": "pnpm test *"}}, "behavior": "allow", "destination": "localSettings"},
 			object{"type": "setMode", "mode": "acceptEdits", "destination": "session"},
 		}
+		if rest == "session" {
+			u.suggest = []any{object{"type": "addDirectories", "directories": []any{"/elsewhere"}, "destination": "session"}}
+		}
 		if _, ok := s.tool(ctx, u); ok {
 			s.speak(ctx, "Done.")
+		}
+	case "rewritten":
+		var all sync.WaitGroup
+		for i := range 3 {
+			u := bash(fmt.Sprintf("git show %d", i+1), "Look at a commit", s.shell_([]string{"ok"}, 50*time.Millisecond, 0))
+			u.asks, u.changed = true, object{"command": fmt.Sprintf("brief git show %d", i+1), "description": "Look at a commit"}
+			all.Go(func() { s.tool(ctx, u) })
+		}
+		all.Wait()
+		if ctx.Err() == nil {
+			s.speak(ctx, "I have seen all of them.")
 		}
 	case "question", "mute":
 		option := func(label, about string) any { return object{"label": label, "description": about} }
@@ -614,6 +684,9 @@ func (s *standin) script(ctx context.Context, text string) (limited bool) {
 			said, _ := json.Marshal(input["answers"])
 			return "Your questions have been answered: " + string(said), input, nil
 		}}
+		if rest == "late" {
+			u.late = 2 * time.Second
+		}
 		if _, ok := s.tool(ctx, u); ok {
 			s.speak(ctx, "Then I will do it that way.")
 		}
@@ -627,14 +700,18 @@ func (s *standin) script(ctx context.Context, text string) (limited bool) {
 			s.speak(ctx, "I will begin.")
 		}
 	case "agents":
-		look := func(ask bool) func(context.Context, string) {
+		look := s.shell_([]string{"8e1f0c2 Move the button"}, 50*time.Millisecond, 0)
+		if number > 0 {
+			look = s.shell_(numbered(number, "commit %d"), 500*time.Millisecond, 0)
+		}
+		sub := func(ask bool) func(context.Context, string) {
 			return func(ctx context.Context, id string) {
 				for i := range 200 {
 					if !s.read(ctx, id, fmt.Sprintf("src/orders/part%d.ts", i+1), 20+i) || !s.wait(ctx, 1500*time.Millisecond) {
 						return
 					}
 					if ask && i == 0 {
-						if _, ok := s.tool(ctx, use{agent: id, name: "Bash", asks: true, input: object{"command": "git log --oneline -3", "description": "See what was done"}, run: s.shell_([]string{"8e1f0c2 Move the button"}, 50*time.Millisecond, 0)}); !ok {
+						if _, ok := s.tool(ctx, use{agent: id, name: "Bash", asks: true, input: object{"command": "git log --oneline -3", "description": "See what was done"}, run: look}); !ok {
 							return
 						}
 					}
@@ -644,10 +721,10 @@ func (s *standin) script(ctx context.Context, text string) (limited bool) {
 		if !s.speak(ctx, "I will look at both places at the same time.") {
 			return
 		}
-		if _, ok := s.tool(ctx, s.inBackground("Explore", "Find what calls the refund API", "Find every place that calls refund().", look(false))); !ok {
+		if _, ok := s.tool(ctx, s.inBackground("Explore", "Find what calls the refund API", "Find every place that calls refund().", sub(false))); !ok {
 			return
 		}
-		if _, ok := s.tool(ctx, s.inBackground("Explore", "Check the export", "See whether the export has refunds in it.", look(true))); ok {
+		if _, ok := s.tool(ctx, s.inBackground("Explore", "Check the export", "See whether the export has refunds in it.", sub(true))); ok {
 			s.speak(ctx, "Both are on their way.")
 		}
 	case "wait":
@@ -727,8 +804,30 @@ func (s *standin) script(ctx context.Context, text string) (limited bool) {
 			}
 		}
 		s.speak(ctx, "All of them work.")
+	case "show":
+		if err := showtest.Files(s.cwd); err != nil {
+			s.speak(ctx, err.Error())
+			return
+		}
+		chart := showtest.Picture(640, 360)
+		for _, u := range []use{
+			{name: "Read", input: object{"file_path": filepath.Join(s.cwd, "out/chart.png")}, gives: []any{picture(chart)},
+				run: constant("", object{"type": "image", "file": object{"type": "image/png", "originalSize": len(chart)}})},
+			{name: "mcp__browser__screenshot", input: object{"tab": 1}, gives: []any{object{"type": "text", "text": "The page"}, picture(showtest.Picture(300, 500))},
+				run: constant("", object{})},
+		} {
+			if _, ok := s.tool(ctx, u); !ok {
+				return
+			}
+		}
+		s.speak(ctx, showtest.Text)
 	case "slow":
 		s.speak(ctx, strings.Join(numbered(max(number, 40), "This is line %d of something slow."), "\n"))
+	case "trail":
+		id := newUUID()
+		s.hook(ctx, "", "MessageDisplay", object{"turn_id": s.turnID, "message_id": id, "index": 0, "final": false, "delta": "The start\n"})
+		s.answer("", nil, object{"type": "text", "text": "The start\nand the end"})
+		s.trails = object{"turn_id": s.turnID, "message_id": id, "index": 1, "final": true, "delta": "and the end"}
 	case "ponder":
 		// Nothing tells of a turn before its first word.
 		if s.wait(ctx, time.Duration(max(number, 1))*time.Second) {

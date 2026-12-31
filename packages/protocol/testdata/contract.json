@@ -250,6 +250,12 @@
               ]
             },
             "ms?": "number",
+            "pictures?": [
+              {
+                "ref": "string",
+                "type": "string"
+              }
+            ],
             "pos": "number",
             "quiet?": "boolean",
             "state": {
@@ -291,6 +297,12 @@
                 "text": "string"
               },
               "path?": "string",
+              "pictures?": [
+                {
+                  "ref": "string",
+                  "type": "string"
+                }
+              ],
               "removed?": "number",
               "taskId?": "string",
               "todos?": [
@@ -427,6 +439,12 @@
                   "text": "string"
                 },
                 "path?": "string",
+                "pictures?": [
+                  {
+                    "ref": "string",
+                    "type": "string"
+                  }
+                ],
                 "removed?": "number",
                 "taskId?": "string",
                 "todos?": [
@@ -558,6 +576,12 @@
               ]
             },
             "ms?": "number",
+            "pictures?": [
+              {
+                "ref": "string",
+                "type": "string"
+              }
+            ],
             "pos": "number",
             "quiet?": "boolean",
             "state": {
@@ -599,6 +623,12 @@
                 "text": "string"
               },
               "path?": "string",
+              "pictures?": [
+                {
+                  "ref": "string",
+                  "type": "string"
+                }
+              ],
               "removed?": "number",
               "taskId?": "string",
               "todos?": [
@@ -669,6 +699,15 @@
           }
         ],
         "view": "number"
+      }
+    },
+    "agent.picture": {
+      "params": {
+        "ref": "string",
+        "sessionId": "string"
+      },
+      "result": {
+        "path": "string"
       }
     },
     "agent.read": {
@@ -1422,7 +1461,10 @@
           "map": "string"
         },
         "shell": "string",
-        "sleepAfter?": "number"
+        "sleepAfter?": "number",
+        "taskAgents?": [
+          "string"
+        ]
       }
     },
     "project.add": {
@@ -2932,6 +2974,12 @@
                 "text": "string"
               },
               "path?": "string",
+              "pictures?": [
+                {
+                  "ref": "string",
+                  "type": "string"
+                }
+              ],
               "removed?": "number",
               "taskId?": "string",
               "todos?": [
@@ -3063,6 +3111,12 @@
             ]
           },
           "ms?": "number",
+          "pictures?": [
+            {
+              "ref": "string",
+              "type": "string"
+            }
+          ],
           "pos": "number",
           "quiet?": "boolean",
           "state": {
@@ -3104,6 +3158,12 @@
               "text": "string"
             },
             "path?": "string",
+            "pictures?": [
+              {
+                "ref": "string",
+                "type": "string"
+              }
+            ],
             "removed?": "number",
             "taskId?": "string",
             "todos?": [

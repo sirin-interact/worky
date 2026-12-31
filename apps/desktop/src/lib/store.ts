@@ -24,7 +24,8 @@ import { devices } from "./devices.ts";
 import { found } from "./folders.ts";
 import { t } from "./i18n.ts";
 import type { Dragged } from "./drag.ts";
-import { arrange, neighbor, placeTab, splitTab, type Pane, type PaneLayout } from "./layout.ts";
+import { arrange, dropTab as withoutTab, frontKey, neighbor, PANES, paneOf, placeTab, splitTab, type Edge, type Pane, type PaneLayout } from "./layout.ts";
+import { caughtUp, namesApart } from "./lists.ts";
 import { baseName, samePath } from "./paths.ts";
 import { load, save } from "./util.ts";
 import { canIntegrateClaude } from "./usage.ts";
@@ -167,9 +168,14 @@ type Marks = Record<string, true>;
 export const pinned = signal<Marks>(load("pinned", {}));
 export const archived = signal<Marks>(load("archived", {}));
 export const projectKey = (host: Host, project: Project): string => "project:" + host.config.id + project.id;
+/** What a project goes by in the list, where another one of the device can have the same name. */
+export const listName = (hostId: string, project: Project): string =>
+  groups.peek().find((g) => g.members.some((m) => m.host.config.id === hostId && m.project.id === project.id))?.name ?? project.name;
+/** Its own name, without what tells it from others there. */
+export const ownName = (hostId: string, project: Project): string => projects.peek()[hostId]?.find((other) => other.id === project.id)?.name ?? project.name;
 /** Opens a project in the list, where one of its tasks is about to be shown. */
 export function unfoldProject(hostId: string, project: Project, path?: string): void {
-  closedProjects.value = { ...closedProjects.peek(), [project.name]: false };
+  closedProjects.value = { ...closedProjects.peek(), [listName(hostId, project)]: false };
   mark(archived, ["project:" + hostId + project.id, ...(path ? [workspaceKey({ hostId, path })] : [])], false);
 }
 export function mark(marks: typeof pinned, keys: string[], on: boolean): void {
@@ -260,13 +266,17 @@ export function watch(hostId: string, path: string, fn: Listener): () => void {
   return watchDir(clientOf(hostId), hostId, path, fn);
 }
 
+/** What events said while the lists of a host were still on their way. Null is what is gone. */
 const projectChanges = new Map<string, Map<string, Project | null>>();
+const sessionChanges = new Map<string, Map<string, Session | null>>();
 
 export async function readPrograms(hostId: string): Promise<void> {
   const client = clientOf(hostId);
   if (!client.hello?.capabilities?.includes("host.info")) return;
   const info = await client.request("host.info");
-  if (client === clients.get(hostId) && JSON.stringify(info) !== JSON.stringify(hostOf(hostId)?.info)) patchHost(hostId, { info });
+  if (client !== clients.get(hostId) || JSON.stringify(info) === JSON.stringify(hostOf(hostId)?.info)) return;
+  // hello did not know of an agent that was installed since.
+  patchHost(hostId, { info, ...(info.taskAgents ? { taskAgents: info.taskAgents } : {}) });
 }
 
 /** Sets how many minutes an agent rests before it is put to sleep, or 0 for never. */
@@ -300,6 +310,8 @@ async function loadHost(hostId: string): Promise<void> {
   if (hello.capabilities?.includes("agent.subscribe")) void client.request("agent.subscribe").catch(() => {});
   const changes = new Map<string, Project | null>();
   projectChanges.set(hostId, changes);
+  const heard = new Map<string, Session | null>();
+  sessionChanges.set(hostId, heard);
   void readPrograms(hostId).catch(() => {});
   void loadAccounts(hostId, client).catch(() => {});
   void loadTeams(hostId, client).catch(() => {});
@@ -311,15 +323,8 @@ async function loadHost(hostId: string): Promise<void> {
     if (!live()) return;
     batch(() => {
       patchHost(hostId, { home: roots.home, roots: roots.roots, ready: true });
-      const merged = new Map(projectList.projects.map((p) => [p.id, p]));
-      changes.forEach((p, id) => p ? merged.set(id, p) : merged.delete(id));
-      projects.value = { ...projects.value, [hostId]: [...merged.values()] };
-      const heard = sessions.peek()[hostId] ?? [];
-      const closed = closedWhileLoading.get(hostId) ?? new Set<string>();
-      const listed = sessionList.sessions.filter((s) => !closed.has(s.id))
-        .map((s) => heard.find((h) => h.id === s.id) ?? s);
-      const later = heard.filter((h) => !listed.some((s) => s.id === h.id));
-      sessions.value = { ...sessions.peek(), [hostId]: [...listed, ...later] };
+      projects.value = { ...projects.value, [hostId]: caughtUp(projectList.projects, changes) };
+      sessions.value = { ...sessions.peek(), [hostId]: caughtUp(sessionList.sessions, heard) };
     });
   } catch (error) {
     if (live()) {
@@ -329,13 +334,10 @@ async function loadHost(hostId: string): Promise<void> {
   } finally {
     if (projectChanges.get(hostId) === changes) {
       projectChanges.delete(hostId);
-      closedWhileLoading.delete(hostId);
+      sessionChanges.delete(hostId);
     }
   }
 }
-
-/** Sessions closed by an event while a host's list was still on its way. */
-const closedWhileLoading = new Map<string, Set<string>>();
 
 function onEvent(hostId: string, message: EventMessage): void {
   const list = sessions.value[hostId] ?? [];
@@ -346,6 +348,7 @@ function onEvent(hostId: string, message: EventMessage): void {
     case "session.created":
     case "session.updated": {
       const next = message.data.session;
+      sessionChanges.get(hostId)?.set(next.id, next);
       const at = list.findIndex((s) => s.id === next.id);
       const merged = at < 0 ? [...list, next] : list.map((s, i) => (i === at ? next : s));
       sessions.value = { ...sessions.value, [hostId]: merged };
@@ -364,7 +367,7 @@ function onEvent(hostId: string, message: EventMessage): void {
       break;
     case "folder.found": found.value = { hostId, ...message.data }; break;
     case "session.closed":
-      closedWhileLoading.get(hostId)?.add(message.data.sessionId);
+      sessionChanges.get(hostId)?.set(message.data.sessionId, null);
       sessions.value = {
         ...sessions.value,
         [hostId]: list.filter((s) => s.id !== message.data.sessionId),
@@ -406,7 +409,8 @@ onQuiet((hostId, session) => { if (isShell(session)) lookAgain(hostId); });
 
 const lastOpen = load<Record<string, number>>("lastOpen", {});
 
-function connect(config: HostConfig): void {
+/** Adds a host. With `wait` it is only listed, until it is known where it is. */
+function connect(config: HostConfig, wait = false): void {
   const client = new DaemonClient({
     url: config.url,
     token: config.token,
@@ -422,9 +426,8 @@ function connect(config: HostConfig): void {
         agentsLost(client);
       }
       if (state === "open") {
-        // What was known before the connection dropped may be out of date.
-        sessions.value = { ...sessions.value, [config.id]: [] };
-        closedWhileLoading.set(config.id, new Set());
+        // What was known before the connection dropped may be out of date. It stays
+        // until the new lists are here, or what is open would go and come back.
         void loadHost(config.id);
         reconnected(config.id, client);
       }
@@ -432,19 +435,17 @@ function connect(config: HostConfig): void {
     onEvent: (message) => onEvent(config.id, message),
   });
   clients.set(config.id, client);
-  hosts.value = [
-    ...hosts.value,
-    { config, state: "connecting", detail: "", os: "linux", hostname: "", clientId: "", home: "", roots: [], capabilities: [], version: "", ready: false, lastOpen: lastOpen[config.id] },
-  ];
-  if (!config.old) client.start();
-  else patchHost(config.id, { state: "failed", detail: "old" });
+  const host: Host = { config, state: "connecting", detail: "", os: "linux", hostname: "", clientId: "", home: "", roots: [], capabilities: [], version: "", ready: false, lastOpen: lastOpen[config.id] };
+  hosts.value = config.local ? [host, ...hosts.value] : [...hosts.value, host];
+  if (config.old) patchHost(config.id, { state: "failed", detail: "old" });
+  else if (!wait) client.start();
 }
 
 function forget(hostId: string): void {
   watchRuns(hostId);
   clients.get(hostId)?.stop();
   clients.delete(hostId);
-  closedWhileLoading.delete(hostId);
+  sessionChanges.delete(hostId);
   projectChanges.delete(hostId);
   batch(() => {
     forgetTeams(hostId);
@@ -598,6 +599,14 @@ export async function chooseDirectory(directory?: string): Promise<string | null
 /** Connects to the local daemon again with another token. */
 export function setLocal(token: string, url = LOCAL_URL): void {
   if (!tauri()) save("localToken", token);
+  const known = hostOf("local")?.config;
+  if (known?.url === url && known.token === token) {
+    // What is on the screen stays, as after any other loss of the connection.
+    const client = clientOf("local");
+    client.stop();
+    client.start();
+    return;
+  }
   batch(() => {
     forget("local");
     connect({ id: "local", label: "local", url, token, local: true });
@@ -617,43 +626,47 @@ function tauri(): TauriInternals | undefined {
 /** Finds the local daemon and connects to every known machine. */
 export async function start(): Promise<void> {
   document.documentElement.dataset.theme = theme.value;
-  let token = "";
-  let url = LOCAL_URL;
   const shell = tauri();
-  if (shell) {
-    try {
-      [url, token] = await shell.invoke("local_connection") as [string, string];
-    } catch (error) {
-      report(error);
-    }
-  } else {
-    // In a plain browser, during development, the page's address says
-    // where the daemon is and what its token is.
-    const params = new URLSearchParams(location.search);
-    token = params.get("token") ?? load("localToken", "");
-    url = params.get("daemon") ?? LOCAL_URL;
-  }
-  connect({ id: "local", label: "local", url, token, local: true });
+  // In a plain browser, during development, the page's address says
+  // where the daemon is and what its token is.
+  const params = new URLSearchParams(location.search);
+  const where = shell ? { url: LOCAL_URL, token: "" } : { url: params.get("daemon") ?? LOCAL_URL, token: params.get("token") ?? load("localToken", "") };
+  // The daemon can take long to start. Until then there is a host that says so.
+  connect({ id: "local", label: "local", ...where, local: true }, !!shell);
   // Drops the tokens that the first versions kept here.
   saveHosts(savedHosts());
   for (const { id, label, url, device } of savedHosts()) if (!device) connect({ id, label: label || "?", url: url!, token: "", local: false, old: true });
+  if (shell) await retryLocal();
 }
 
-/** Reads the local token again, for when the daemon was started after the app. */
-export async function retryLocal(): Promise<void> {
+let opening: Promise<void> | undefined;
+
+/**
+ * Finds the local daemon again, and starts it when it does not run. It can have
+ * another address and token than before. `first` is done while nothing here is
+ * connected to it.
+ */
+export function retryLocal(first?: () => Promise<unknown>): Promise<void> {
   const shell = tauri();
-  const before = hostOf("local")?.config;
-  let url = before?.url ?? LOCAL_URL;
-  let token = before?.token ?? "";
-  if (shell) {
-    try {
-      [url, token] = await shell.invoke("local_connection") as [string, string];
-    } catch (error) {
-      report(error);
-      return;
-    }
+  if (!shell) {
+    const { token, url } = hostOf("local")?.config ?? { token: "", url: LOCAL_URL };
+    setLocal(token, url);
+    return Promise.resolve();
   }
-  setLocal(token, url);
+  const open = async () => {
+    clients.get("local")?.stop();
+    patchHost("local", { state: "connecting", detail: "" });
+    await first?.().catch(report);
+    try {
+      const [url, token] = await shell.invoke("local_connection") as [string, string];
+      setLocal(token, url);
+    } catch (error) {
+      // It stays with the device for as long as it is so.
+      patchHost("local", { state: "failed", detail: messageFor(error) });
+      report(error);
+    }
+  };
+  return opening ??= open().finally(() => { opening = undefined; });
 }
 
 window.addEventListener("focus", () => (now.value = Date.now()));
@@ -694,7 +707,11 @@ export const groups = computed<ProjectGroup[]>(() => {
   const byName = new Map<string, ProjectGroup>();
   for (const host of hosts.value) {
     const hostSessions = sessions.value[host.config.id] ?? [];
-    for (const project of projects.value[host.config.id] ?? []) {
+    // Two on one device are two projects, whatever they are called.
+    const names = namesApart(projects.value[host.config.id] ?? []);
+    for (const known of projects.value[host.config.id] ?? []) {
+      const name = names.get(known.id);
+      const project = name ? { ...known, name } : known;
       let group = byName.get(project.name);
       if (!group) {
         group = { name: project.name, members: [], workspaces: [] };
@@ -799,7 +816,7 @@ export { agentOf, modelOf, titleOf };
 
 export function select(ws: WorkspaceRef | null): void {
   if (ws) settings.value = openTeam.value = null;
-  blank.value = "";
+  blank.value = reached = "";
   selected.value = ws ? { hostId: ws.hostId, projectId: ws.projectId, path: ws.path } : null;
 }
 
@@ -808,7 +825,8 @@ export function showTab(ws: Workspace, tabId: string): void {
   if (activeTab.peek()[ws.key] === tabId) return;
   const layout = layouts.peek()[ws.key] ?? {};
   batch(() => {
-    const field = layout.right?.includes(tabId) ? "sideTab" : "mainTab";
+    const right = layout.right?.includes(tabId);
+    const field = frontKey(layout.low?.includes(tabId) ? right ? "sideLow" : "mainLow" : right ? "side" : "main");
     const recent = [tabId, ...(layout.recent ?? []).filter((id) => id !== tabId)].slice(0, 32);
     setLayout(ws, { ...layout, [field]: tabId, recent });
     activeTab.value = { ...activeTab.peek(), [ws.key]: tabId };
@@ -819,33 +837,52 @@ function setLayout(ws: Workspace, layout: PaneLayout): void {
   layouts.value = { ...layouts.peek(), [ws.key]: layout };
 }
 
+/** The tab of a terminal below that was just asked for. It is drawn a moment later. */
+let reached = "";
+/**
+ * Whether a terminal that was just drawn gets the focus. Several can be drawn at
+ * once, and the last one is not the one that is meant.
+ */
+export function takesKeys(sessionId: string): boolean {
+  const id = "s:" + sessionId;
+  if (reached === id) {
+    reached = "";
+    return true;
+  }
+  return frontTab.peek()?.id === id || panes.peek().dock?.id === id && document.activeElement === document.body;
+}
+
 export function moveTab(ws: Workspace, id: string, to: Pane | "dock", before?: string): void {
   if (ws.key !== current.peek()?.key || before === id) return;
   const layout = layouts.peek()[ws.key] ?? {};
   const next = placeTab(tabs.peek(), layout, id, to, before);
+  if (to === "dock" && panes.peek().dock?.id !== id) reached = id;
   batch(() => {
     setLayout(ws, next);
     if (to !== "dock") showTab(ws, id);
   });
 }
 
-/** Puts what was dragged on one side, or among the tabs there in front of another. */
-export function dropAt(ws: Workspace, { key, tab, path }: Dragged, to: Pane, before?: string | null): void {
+/**
+ * Puts what was dragged into a group: among its tabs, in front of another or with
+ * null at the end, or into a part of it that it then has for itself.
+ */
+export function dropAt(ws: Workspace, { key, tab, path }: Dragged, to: Pane, at: { before: string | null } | { edge?: Edge }): void {
   if (key !== ws.key || ws.key !== current.peek()?.key) return;
   batch(() => {
     if (path) openFile(ws, path);
     const id = tab ?? activeTab.peek()[ws.key];
     if (!id || !tabs.peek().some((tab) => tab.id === id)) return;
-    if (before !== undefined) moveTab(ws, id, to, before ?? undefined);
+    if ("before" in at) moveTab(ws, id, to, at.before ?? undefined);
     else {
-      setLayout(ws, splitTab(tabs.peek(), layouts.peek()[ws.key] ?? {}, id, to));
+      setLayout(ws, splitTab(tabs.peek(), layouts.peek()[ws.key] ?? {}, id, to, at.edge));
       showTab(ws, id);
     }
   });
 }
 
 export function mergePanes(ws: Workspace): void {
-  setLayout(ws, { ...layouts.peek()[ws.key], right: [] });
+  setLayout(ws, { ...layouts.peek()[ws.key], right: [], low: [] });
 }
 
 /** Hiding the terminals returns them to the tab strip without stopping them. */
@@ -858,8 +895,10 @@ export function hideDock(ws: Workspace): void {
 export function showDock(ws: Workspace): boolean {
   const layout = layouts.peek()[ws.key];
   const docks = (layout?.parked ?? []).filter((id) => tabs.peek().some((tab) => tab.id === id));
-  if (docks.length) setLayout(ws, { ...layout, docks, dock: docks[0], parked: [] });
-  return docks.length > 0;
+  if (!docks.length) return false;
+  reached = docks[0]!;
+  setLayout(ws, { ...layout, docks, dock: docks[0], parked: [] });
+  return true;
 }
 
 export function markSeen(sessionId: string): void {
@@ -901,18 +940,13 @@ export function closeReview(ws: Workspace): void {
 
 /** Takes a tab away and shows the one beside it. */
 function dropTab(ws: Workspace, id: string, remove: () => void): void {
-  const { main, side, front, mainTab, sideTab } = panes.peek();
-  const next = neighbor(main, id) ?? neighbor(side, id) ?? (sideTab?.id === id ? mainTab?.id : sideTab?.id);
+  const { groups, fronts, front } = panes.peek();
+  const pane = paneOf(groups, id);
+  // The last one of a group leaves its place to another group.
+  const next = pane && neighbor(groups[pane], id) || PANES.map((other) => fronts[other]?.id).find((other) => other && other !== id);
   const layout = layouts.peek()[ws.key];
   batch(() => {
-    if (layout) {
-      setLayout(ws, {
-        ...layout,
-        order: layout.order?.filter((key) => key !== id),
-        recent: layout.recent?.filter((key) => key !== id),
-        right: main.length === 1 && main[0].id === id ? [] : layout.right?.filter((key) => key !== id),
-      });
-    }
+    if (layout) setLayout(ws, withoutTab(tabs.peek(), layout, id));
     remove();
     if (front?.id === id && next) showTab(ws, next);
   });
@@ -971,7 +1005,7 @@ async function startParallel(ws: Workspace, command: string[], request: string, 
 export function startLauncher(
   ws: Workspace, id: string, target: Pane | "dock" = "main", command = agentCommand(ws.host, id, optionsFor(ws.host, id)), task?: string, account?: string, split = true,
 ) {
-  if (task && !canRequest(clientOf(ws.hostId).hello, id, command, !!overrides(ws.hostId)[id])) {
+  if (task && !canRequest(ws.host, id, command,!!overrides(ws.hostId)[id])) {
     report(new Error(t("This launcher cannot start a request.", "이 실행 설정으로 요청을 보낼 수 없습니다.")));
     return Promise.resolve(false);
   }

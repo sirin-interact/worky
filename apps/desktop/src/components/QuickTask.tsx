@@ -3,17 +3,20 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { LAUNCHERS } from "../lib/agents.ts";
 import { t } from "../lib/i18n.ts";
 import { describeStart, fresh, shortName, starts, takesRequest } from "../lib/launch.ts";
-import { parallelEdits, type Workspace } from "../lib/store.ts";
-import { useUnsent } from "../lib/unsent.ts";
+import { allWorkspaces, parallelEdits, type Workspace } from "../lib/store.ts";
+import { draftsOf, useDraft } from "../lib/unsent.ts";
 import { Chip } from "./Form.tsx";
 import { AgentMark, Icon } from "./Icons.tsx";
 import { launch, StartOptions, useStart } from "./Options.tsx";
 import { openPopover, popover } from "./Popover.tsx";
 
+/** What was begun for each task. A look at a file must not cost it. */
+const prompts = draftsOf((key) => allWorkspaces.peek().some((ws) => ws.key === key));
+
 /** The line of a task in which nothing runs: what to do, and who does it.
  * Without a word in it, the agent just opens. */
 export function QuickTask({ ws }: { ws: Workspace }) {
-  const [prompt, write] = useState("");
+  const [prompt, write] = useDraft(prompts, ws.key);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -29,7 +32,6 @@ export function QuickTask({ ws }: { ws: Workspace }) {
   const start = picked.value;
   const kind = LAUNCHERS.find((l) => l.id === start.agent)!;
   const text = prompt.trim();
-  useUnsent(text);
   const accepts = takesRequest(host, start);
   // A plan has no account of its own, so one that was picked keeps it in one session.
   const parallel = accepts && !start.account ? parallelEdits(host, text) : undefined;
@@ -38,8 +40,11 @@ export function QuickTask({ ws }: { ws: Workspace }) {
     if (disabled || sending.current || text && !accepts) return;
     sending.current = true;
     setBusy(true);
+    // On its way, it is not there to be sent again by whoever looks in meanwhile.
+    prompts.delete(key);
     try {
-      if (await launch(ws, start, text)) {
+      if (!await launch(ws, start, text)) write(prompt);
+      else {
         write("");
         const { [key]: _, ...rest } = starts.peek();
         starts.value = rest;

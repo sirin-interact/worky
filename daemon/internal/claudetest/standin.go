@@ -81,6 +81,7 @@ type standin struct {
 	drawn      string // what the screen has, and its size
 	box        string
 	images     int
+	pictures   [][]byte // of the last message that had some
 	shell      bool
 	dialogs    []*dialog
 	cols, rows int
@@ -89,8 +90,14 @@ type standin struct {
 	paste      []byte
 	n          int
 
+	vim     bool // the input has the keys of vim, and normal is in their other mode
+	normal  bool
+	checked string        // a prompt that hooks look at, before it begins a turn
+	unmade  chan struct{} // closed by Escape while the conversation is made shorter
+
 	turnID  string
 	cutOff  object             // the hook of a text that was stopped in the middle
+	trails  object             // the hook of a text that is shown after the turn
 	cancel  context.CancelFunc // of the turn
 	queue   []string
 	nowRead chan struct{} // closed by send-now
@@ -161,6 +168,10 @@ func Main(args []string) int {
 		// Never the directory of a real one.
 		fmt.Fprintln(os.Stderr, "the stand-in needs CLAUDE_CONFIG_DIR")
 		return 1
+	}
+	var mine struct{ EditorMode string }
+	if data, err := os.ReadFile(filepath.Join(s.home, "settings.json")); err == nil && json.Unmarshal(data, &mine) == nil {
+		s.vim = mine.EditorMode == "vim"
 	}
 	if state, err := term.MakeRaw(os.Stdin.Fd()); err == nil {
 		defer func() { _ = term.Restore(os.Stdin.Fd(), state) }()
@@ -318,6 +329,9 @@ func (s *standin) draw() {
 			}
 		}
 		hint := "  " + modeHints[s.mode]
+		if s.vim && !s.normal {
+			hint = "  -- INSERT --" + hint
+		}
 		if s.cancel != nil {
 			hint += " · esc to interrupt"
 		}
@@ -358,6 +372,9 @@ func (s *standin) draw() {
 
 func places(text string) (n int) {
 	for _, r := range text {
+		if r >= 0x1160 && r < 0x1200 {
+			continue // a part of a Korean syllable, which is there already
+		}
 		if n++; r >= 0x1100 && r < 0xffe7 && !(r >= 0x2000 && r < 0x2e80) {
 			n++
 		}
@@ -572,9 +589,18 @@ func (s *standin) key(b byte) (exit bool) {
 	case b == '\n':
 		s.box += "\n"
 	case b == '\x1b':
-		if cancel != nil {
+		if s.vim && !s.normal {
+			s.normal = true // which is all that it does
+		} else if s.checked != "" {
+			s.box, s.checked, s.working = s.checked, "", "" // no hook tells of that
+		} else if s.unmade != nil {
+			close(s.unmade)
+			s.unmade = nil
+		} else if cancel != nil {
 			cancel()
 		}
+	case s.normal && b != 0x03:
+		s.normal = b != 'i' && b != 'a' // and the other keys do other things
 	case b == 0x03:
 		if cancel != nil {
 			cancel()
@@ -616,7 +642,11 @@ func (s *standin) pasted(text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ext := strings.ToLower(filepath.Ext(text)); ext == ".png" && !strings.Contains(text, "\n") {
-		s.images++
+		data, _ := os.ReadFile(text)
+		if s.images++; s.images == 1 {
+			s.pictures = nil
+		}
+		s.pictures = append(s.pictures, data)
 		s.box += fmt.Sprintf("[Image #%d]", s.images)
 		return
 	}
@@ -640,6 +670,11 @@ func (s *standin) submit(now bool) {
 	if s.shell {
 		text = "!" + text
 	}
+	if strings.HasPrefix(text, "stall") {
+		s.mu.Unlock()
+		time.Sleep(4400 * time.Millisecond) // nothing is drawn, and no key read
+		s.mu.Lock()
+	}
 	s.box, s.images, s.shell = "", 0, false
 	busy := s.cancel != nil
 	s.mu.Unlock()
@@ -649,6 +684,12 @@ func (s *standin) submit(now bool) {
 	}
 	go func() {
 		s.hook(context.Background(), "", "UserPromptSubmit", object{"prompt": text})
+		if strings.HasPrefix(text, "blocked") {
+			return // by another hook, and nothing tells of it
+		}
+		if strings.HasPrefix(text, "checked") && !s.check(text) {
+			return
+		}
 		if !busy {
 			s.turn(text)
 			return
@@ -664,6 +705,20 @@ func (s *standin) submit(now bool) {
 			s.mu.Unlock()
 		}
 	}()
+}
+
+// check is a hook of the user's that takes its time with a prompt. It reports
+// whether the prompt goes on, and not back to the input.
+func (s *standin) check(text string) bool {
+	s.mu.Lock()
+	s.checked, s.working = text, "Running a hook…"
+	s.mu.Unlock()
+	s.wait(context.Background(), 12*time.Second)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	goesOn := s.checked == text
+	s.checked = ""
+	return goesOn
 }
 
 func (s *standin) enqueue(text string) {

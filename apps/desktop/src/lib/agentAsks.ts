@@ -13,14 +13,21 @@ export function answersHere(ask: AgentAsk): boolean {
 }
 
 /**
+ * Whether nothing can be sent before an ask has its answer. One of a subagent that
+ * only the terminal can answer does not hold up the agent, and may have its answer
+ * already: nothing tells of that before what was allowed is done.
+ */
+export const holdsUp = (ask: AgentAsk): boolean => !ask.optional && (ask.here || !ask.taskId);
+
+/**
  * Which one is shown. The one that is there stays for as long as it is open, so
  * that none changes places with another under a finger. Only one that the agent
  * can go on without makes room for one that it waits for.
  */
 export function askToShow(asks: readonly AgentAsk[], shown: string | undefined): AgentAsk | undefined {
   const same = asks.find((ask) => ask.id === shown);
-  if (same && !same.optional) return same;
-  return asks.find((ask) => !ask.optional) ?? same ?? asks[0];
+  if (same && holdsUp(same)) return same;
+  return asks.find(holdsUp) ?? (same?.optional ? undefined : same) ?? asks.find((ask) => !ask.optional) ?? same ?? asks[0];
 }
 
 export function askTitle(ask: AgentAsk): string {

@@ -2,6 +2,7 @@ package codextest
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sirin-interact/worky/daemon/internal/showtest"
 )
 
 // Script says what the stand-in does when a message begins with a word. The
@@ -23,22 +26,28 @@ var Script = map[string]string{
 	"plan":       "make a plan and ask whether to carry it out, with \"free\" or \"own\" permissions",
 	"agents":     "start two subagents, one of which asks for leave",
 	"wait":       "wait for a subagent",
+	"errand":     "start a subagent and do not wait for it, which is done after the turn",
 	"background": "run a command in the background",
 	"twins":      "run two commands at the same moment",
 	"fail":       "run a command that fails",
 	"run":        "run a command that puts out so many lines, as in run 30",
 	"tools":      "use a search, the web, an MCP server and something nobody knows",
+	"show":       "look at two pictures, make files and tell of them with formulas and code",
 	"slow":       "write for a while",
 	"ponder":     "think for so many seconds before the first word, as in ponder 20",
 	"lost":       "forget the message, if it is sent while Codex works",
 	"long":       "say something long",
 	"history":    "make a conversation with that many steps, as in history 500",
 	"limit":      "end the turn because of a limit",
+	"flaky":      "lose the model for a moment, and go on",
+	"warn":       "warn so many times, as in warn 300",
 	"stop":       "stop a subagent or a command by its name, as in stop orders-a426",
-	"crash":      "end the server, as a mistake in it would",
+	"crash":      "end the server, as a mistake in it would, and have so many starts fail after that, as in crash 1",
 	"/compact":   "make the conversation shorter",
 	"/new":       "begin another conversation, in the terminal",
 	"/resume":    "go back to a conversation by its ID, in the terminal",
+	"/side":      "begin a chat beside the conversation, in the terminal",
+	"/back":      "go back from that, in the terminal",
 }
 
 // Words returns the words of Script in their order.
@@ -71,6 +80,7 @@ func (s *server) play(t *thread, now *turn, text string) {
 			return
 		}
 		s.begin(t)
+		t.turn.kind = "Compact" // the only one that begins like this
 		s.begun(t)
 		now = t.turn
 		go s.play(t, now, text)
@@ -85,8 +95,11 @@ func (s *server) play(t *thread, now *turn, text string) {
 		// What was sent meanwhile goes on with the turn.
 		s.mu.Lock()
 		p.spend()
+		if now.ctx.Err() != nil {
+			break // and what was sent is forgotten
+		}
 		steer := p.steered()
-		if steer == "" || now.ctx.Err() != nil {
+		if steer == "" {
 			break
 		}
 		s.mu.Unlock()
@@ -113,6 +126,10 @@ func (s *server) play(t *thread, now *turn, text string) {
 	// A message that was being written is no more.
 	t.running = slices.DeleteFunc(t.running, func(it object) bool { return it["type"] != "commandExecution" })
 	now.cancel()
+	if parent := s.threads[t.Parent]; parent != nil && status == "completed" {
+		// It is told in the turn that started the subagent, also when that is over.
+		s.finish(parent, s.start(parent, object{"type": "subAgentActivity", "id": "subagent-completed-" + now.id, "kind": "completed", "agentThreadId": t.ID, "agentPath": t.Path, "turnId": t.Spawned}))
+	}
 	t.turn, t.ended = nil, object{"id": now.id, "status": status, "error": failure, "items": []any{}}
 	s.status(t)
 	s.tell(t.ID, "turn/completed", object{"threadId": t.ID, "turn": t.ended})
@@ -355,7 +372,7 @@ func (p *player) agent(name string, ask bool, parts int) string {
 	p.s.mu.Lock()
 	defer p.s.mu.Unlock()
 	child := p.s.newThread(p.t.Cwd, p.t.Settings["model"].(string))
-	child.Parent, child.Path = p.t.ID, "/root/"+name
+	child.Parent, child.Path, child.Spawned = p.t.ID, "/root/"+name, p.turn.id
 	it := p.s.start(p.t, object{"type": "subAgentActivity", "kind": "started", "agentThreadId": child.ID, "agentPath": child.Path})
 	p.s.finish(p.t, it)
 	// Whoever follows the conversation follows those of its subagents.
@@ -452,6 +469,9 @@ func (p *player) script(text string) (failure object) {
 			p.agent("check_export", true, 200)
 			_ = p.next() && p.say("Both are on their way.")
 		}
+	case "errand":
+		p.agent("fetch_rates", false, 2)
+		_ = p.next() && p.say("It is on its way.")
 	case "wait":
 		child := p.agent("check_totals", false, 5)
 		p.s.mu.Lock()
@@ -507,6 +527,18 @@ func (p *player) script(text string) (failure object) {
 			p.done(object{"type": "mcpToolCall", "server": "sentry", "tool": "search_issues", "status": "completed", "durationMs": 40, "arguments": object{"query": "refund"}, "error": nil,
 				"result": object{"content": []any{object{"type": "text", "text": "No issues"}}}}) &&
 			p.done(object{"type": "brandNewThing", "depth": 3}) && p.next() && p.say("All of them work.")
+	case "show":
+		if err := showtest.Files(p.t.Cwd); err != nil {
+			p.say(err.Error())
+			break
+		}
+		chart := filepath.Join(p.t.Cwd, "out", "chart.png")
+		encoded := base64.StdEncoding.EncodeToString(showtest.Picture(300, 500))
+		_ = p.done(object{"type": "imageView", "path": chart}) &&
+			p.done(object{"type": "mcpToolCall", "server": "browser", "tool": "screenshot", "status": "completed", "durationMs": 40, "arguments": object{"tab": 1}, "error": nil,
+				"result": object{"content": []any{object{"type": "text", "text": "The page"}, object{"type": "image", "data": encoded, "mimeType": "image/png"}}}}) &&
+			p.done(object{"type": "imageGeneration", "status": "completed", "revisedPrompt": "A chart", "result": encoded}) &&
+			p.next() && p.say(showtest.Text)
 	case "slow":
 		p.say(strings.Join(numbered(max(number, 40), "This is line %d of something slow."), "\n"))
 	case "ponder":
@@ -529,13 +561,27 @@ func (p *player) script(text string) (failure object) {
 		p.say("That was long ago.")
 	case "limit":
 		return object{"message": "You’ve hit your usage limit. Try again later.", "codexErrorInfo": "usageLimitExceeded", "additionalDetails": nil}
+	case "flaky":
+		p.s.mu.Lock()
+		p.s.tell(p.t.ID, "error", object{"threadId": p.t.ID, "turnId": p.turn.id, "willRetry": true, "error": object{"message": "Reconnecting... 1/5"}})
+		p.s.mu.Unlock()
+		_ = p.wait(2*time.Second) && p.run(run{command: "make all", lines: numbered(10, "part %d"), every: 500 * time.Millisecond}) && p.next() && p.say("I am back.")
+	case "warn":
+		p.s.mu.Lock()
+		for i := range max(number, 1) {
+			p.s.tell(p.t.ID, "warning", object{"threadId": p.t.ID, "message": fmt.Sprintf("Warning %d", i+1)})
+		}
+		p.s.mu.Unlock()
+		p.say("You were warned.")
 	case "stop":
 		p.s.mu.Lock()
 		found := false
 		for _, t := range p.s.threads {
-			if t.Parent == p.t.ID && t.turn != nil && strings.Contains(strings.ReplaceAll(rest, "-", "_"), strings.TrimPrefix(t.Path, "/root/")) {
-				t.turn.cancel()
-				found = true
+			if t.Parent == p.t.ID && strings.Contains(strings.ReplaceAll(rest, "-", "_"), strings.TrimPrefix(t.Path, "/root/")) {
+				p.s.finish(p.t, p.s.start(p.t, object{"type": "subAgentActivity", "kind": "interrupted", "agentThreadId": t.ID, "agentPath": t.Path}))
+				if found = true; t.turn != nil {
+					t.turn.cancel()
+				}
 			}
 		}
 		if !found && len(p.t.shells) > 0 {
@@ -554,6 +600,9 @@ func (p *player) script(text string) (failure object) {
 		_ = p.done(object{"type": "enteredReviewMode", "review": "current changes"}) && p.wait(300*time.Millisecond) && p.done(object{"type": "exitedReviewMode", "review": "There is nothing wrong with it."})
 	case "crash":
 		p.wait(200 * time.Millisecond) // the answer to the message gets out first
+		conf := readConfig()
+		conf.Fails = number
+		_ = conf.write()
 		exit()
 	case "/compact":
 		p.s.mu.Lock()

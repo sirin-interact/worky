@@ -30,6 +30,8 @@ type screen struct {
 	shown   []string
 	box     string
 	thread  string
+	main    string // the one that a chat on the side is beside, or ""
+	given   string // the model that its user asked for, or ""
 	turn    string
 	working string
 	asks    []object
@@ -42,7 +44,7 @@ type screen struct {
 
 // show runs the terminal, with a server or without.
 func show(args []string) int {
-	s := &screen{waits: make(map[int64]func(json.RawMessage)), model: modelOf(args)}
+	s := &screen{waits: make(map[int64]func(json.RawMessage)), model: modelOf(args), given: option(args, "-m")}
 	s.cwd, _ = os.Getwd()
 	remote := option(args, "--remote")
 	if state, err := term.MakeRaw(os.Stdin.Fd()); err == nil {
@@ -74,11 +76,23 @@ func show(args []string) int {
 	if remote == "" {
 		return s.alone(keys, prompt)
 	}
+	if resume != "" && option(args, "-s")+option(args, "-a") != "" {
+		fmt.Print("\r\nError: Permission overrides are not supported when resuming a remote task.\r\n")
+		return 1
+	}
 	if err := s.connect(remote, os.Getenv(option(args, "--remote-auth-token-env"))); err != nil {
 		fmt.Printf("\r\nError: failed to connect to remote app server at `%s`: %v\r\n", remote, err)
 		return 1
 	}
 	go s.stay(remote, os.Getenv(option(args, "--remote-auth-token-env")))
+	if readConfig().Hooks {
+		fmt.Print("\x1b[H\x1b[2JHooks need review\r\n2 hooks are new or changed.\r\n\r\n› 1. Review hooks\r\n  2. Trust all and continue\r\n  3. Continue without trusting (hooks won't run)\r\n")
+		for p := range keys {
+			if strings.ContainsAny(string(p), "\r123") {
+				break
+			}
+		}
+	}
 	if resume != "" {
 		s.resume(resume)
 	} else {
@@ -304,7 +318,28 @@ func (s *screen) new() {
 }
 
 func (s *screen) resume(id string) {
-	s.call("thread/resume", object{"threadId": id}, func(result json.RawMessage) { s.turnTo(result, id) })
+	params := object{"threadId": id}
+	if s.given != "" {
+		params["model"] = s.given
+	}
+	s.call("thread/resume", params, func(result json.RawMessage) { s.turnTo(result, id) })
+}
+
+// aside opens a chat beside the conversation, or goes back to that. The server
+// is told nothing of the way back. The terminal of 0.180.0 begins one that is
+// ephemeral. This is one that is kept, as its server can do as well.
+func (s *screen) aside(open bool) {
+	s.mu.Lock()
+	id, main := s.thread, s.main
+	if s.main = ""; open {
+		s.main = id
+	} else if main != "" {
+		s.thread, s.shown = main, nil
+	}
+	s.mu.Unlock()
+	if open {
+		s.call("thread/fork", object{"threadId": id, "attachToSource": true}, func(result json.RawMessage) { s.turnTo(result, id) })
+	}
 }
 
 func (s *screen) turnTo(result json.RawMessage, id string) {
@@ -316,6 +351,7 @@ func (s *screen) turnTo(result json.RawMessage, id string) {
 		s.say("■ no such conversation: " + id)
 		return
 	}
+	s.turn, s.working = "", ""
 	s.shown = []string{">_ OpenAI Codex (v" + version() + ")"}
 }
 
@@ -327,9 +363,13 @@ func (s *screen) send(text string) {
 	input := []object{{"type": "text", "text": text}}
 	switch id, back := strings.CutPrefix(text, "/resume "); {
 	case text == "/new":
+		s.call("thread/unsubscribe", object{"threadId": thread}, nil)
 		s.new()
 	case back:
+		s.call("thread/unsubscribe", object{"threadId": thread}, nil)
 		s.resume(id)
+	case text == "/side", text == "/back":
+		s.aside(text == "/side")
 	case text == "/compact":
 		s.call("thread/compact/start", object{"threadId": thread}, nil)
 	case turn != "":

@@ -46,7 +46,7 @@ async function list(ws: Workspace, dir: string): Promise<void> {
     // A folder that was deleted simply closes.
     const open = { ...(expanded.value[ws.key] ?? {}) };
     if (dir !== "" && open[dir]) {
-      report(error);
+      if ((error as { code?: string }).code !== "not_found") report(error);
       delete open[dir];
       expanded.value = { ...expanded.value, [ws.key]: open };
     }
@@ -88,8 +88,8 @@ export function Files({ ws }: { ws: Workspace }) {
   useEffect(() => {
     const stops = shown.split("\n").map((dir) => {
       void list(ws, dir);
-      return watch(ws.hostId, join(ws.path, dir, ws.host.os), (names, ended) => {
-        if (!ended) void list(ws, dir);
+      return watch(ws.hostId, join(ws.path, dir, ws.host.os), (names) => {
+        void list(ws, dir);
         // What changed on disk has likely changed what git says, too. When
         // nothing is known to have changed, an answer on its way will do.
         void refreshGit(ws, names === null);
@@ -133,6 +133,8 @@ export function Files({ ws }: { ws: Workspace }) {
   const drag = (event: DragEvent, path: string) => startDrag(event, { key: ws.key, path: join(ws.path, path, ws.host.os) });
 
   const begin = (folder: boolean, dir = "") => {
+    // The field stands in the folder.
+    if (dir && !open[dir]) toggle(dir);
     setDraft({ folder, dir });
     setNeedle("");
     focusField("entry-name");
