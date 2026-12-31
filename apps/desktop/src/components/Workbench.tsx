@@ -9,7 +9,7 @@ import { lazy, Suspense } from "preact/compat";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { isShell, labelOf, STATUS_LABEL, statusOf, type Status } from "../lib/agents.ts";
-import { handBack, isReadable, showsView } from "../lib/agentView.ts";
+import { handBack, isReadable, opensView, showsView, uncover } from "../lib/agentView.ts";
 import { totals, sides } from "../lib/changes.ts";
 import { docKey, docs, saveAll, saveDoc, saved, unsavedKeys } from "../lib/docs.ts";
 import { terminals } from "../lib/docViews.ts";
@@ -32,6 +32,7 @@ import { AgentTools } from "./AgentTools.tsx";
 import { ResizeHandle } from "./Chrome.tsx";
 import { closeFileTab, FileView } from "./FileView.tsx";
 import { hostName } from "./Form.tsx";
+import { Opening } from "./Greeting.tsx";
 import { Home, TaskStart } from "./Home.tsx";
 import { openLaunch } from "./Options.tsx";
 import { AgentMark, FileMark, Icon, StateMark, type IconName } from "./Icons.tsx";
@@ -408,8 +409,12 @@ function SessionTerminal({ ws, session, children }: { ws: Workspace; session: Se
   // The agent holds back a question that the app could show, and here only the terminal can.
   const asks = isReadable(host, session) && (session.state === "waiting" || !!session.agents?.some((agent) => agent.waiting));
   useEffect(() => { if (asks && host.ready) handBack(host, session); }, [asks, session.stateAt, host.ready]);
+  // The terminal is there from the start, as the agent asks it for its size and the
+  // like. Until the conversation can be drawn nobody has to see it, or types into it.
+  const covered = opensView(host, session);
   return <>
-    <div class="body"><Suspense fallback={null}><TerminalView key={session.id} host={host} session={session} takes={() => takesKeys(session.id)} /></Suspense></div>
+    <div class="body"><div class="under" inert={covered}><Suspense fallback={null}><TerminalView key={session.id} host={host} session={session} takes={() => !covered && takesKeys(session.id)} /></Suspense></div>
+      {covered && <Opening key={session.id} name={agentOf(session).name} uncover={() => { uncover(session); requestAnimationFrame(() => terminals.get(session.id)?.focus()); }} />}</div>
     <SessionStrips ws={ws} session={session} />
     {children}
     <SessionFoot ws={ws} session={session} />

@@ -25,6 +25,10 @@ const (
 	MethodAgentContext   = "agent.context"
 	MethodAgentPicture   = "agent.picture"
 
+	// AgentModelVersions says that agent.setModel takes one version of a model,
+	// also when that is not the newest of its kind.
+	AgentModelVersions = "agent.modelVersions"
+
 	EventAgentChanged = "agent.changed"
 	EventAgentOutput  = "agent.output"
 )

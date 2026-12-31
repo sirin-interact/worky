@@ -109,12 +109,14 @@ const (
 
 // Methods.
 const (
-	MethodHello          = "hello"
-	MethodDaemonStop     = "daemon.stop"
-	MethodSessionList    = "session.list"
-	MethodSessionCreate  = "session.create"
-	MethodSessionAnswer  = "session.answer"
-	TaskOptionsV1        = "task.options.v1"
+	MethodHello         = "hello"
+	MethodDaemonStop    = "daemon.stop"
+	MethodSessionList   = "session.list"
+	MethodSessionCreate = "session.create"
+	MethodSessionAnswer = "session.answer"
+	TaskOptionsV1       = "task.options.v1"
+	// TaskFilesV1 says that session.create takes files along with a task.
+	TaskFilesV1          = "task.files.v1"
 	MethodSessionRename  = "session.rename"
 	MethodSessionRestart = "session.restart"
 	MethodSessionClose   = "session.close"
@@ -226,6 +228,9 @@ type Session struct {
 	Limited bool `json:"limited,omitempty"`
 	// Readable says that agent.open can show the conversation of the agent.
 	Readable bool `json:"readable,omitempty"`
+	// Opening says that it will be able to, once the agent has started. Until
+	// then only the terminal shows what the agent may ask.
+	Opening bool `json:"opening,omitempty"`
 	// Agents are the subagents that run now.
 	Agents []SessionAgent `json:"agents,omitempty"`
 	// Asleep is set when the daemon ended the agent because it had nothing to
@@ -288,14 +293,17 @@ type SessionListResult struct {
 }
 
 type SessionCreateParams struct {
-	ClaudeStatusLine bool              `json:"claudeStatusLine,omitempty"`
-	Cwd              string            `json:"cwd"`
-	Cols             int               `json:"cols"`
-	Rows             int               `json:"rows"`
-	Command          []string          `json:"command,omitempty"`
-	Task             *string           `json:"task,omitempty"`
-	Env              map[string]string `json:"env,omitempty"`
-	Name             string            `json:"name,omitempty"`
+	ClaudeStatusLine bool     `json:"claudeStatusLine,omitempty"`
+	Cwd              string   `json:"cwd"`
+	Cols             int      `json:"cols"`
+	Rows             int      `json:"rows"`
+	Command          []string `json:"command,omitempty"`
+	Task             *string  `json:"task,omitempty"`
+	// Files go along with Task, which can be empty then. They are in the
+	// directory that HostInfo.Uploads names, and are moved to the session.
+	Files []string          `json:"files,omitempty"`
+	Env   map[string]string `json:"env,omitempty"`
+	Name  string            `json:"name,omitempty"`
 	// Account is the ID of the account to use, or "" for the one set for cwd.
 	Account string `json:"account,omitempty"`
 }

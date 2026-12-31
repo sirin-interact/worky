@@ -43,10 +43,12 @@ type Source struct {
 
 	mu     sync.Mutex
 	closed bool
-	loops  bool   // that the files are looked at
-	conv   string // the conversation
-	file   string // where it is, once it is known
-	tails  map[string]*tail
+	// declined is that the user does not trust the directory, and Claude ends.
+	declined bool
+	loops    bool   // that the files are looked at
+	conv     string // the conversation
+	file     string // where it is, once it is known
+	tails    map[string]*tail
 	// watchers follow what nobody looks at: the conversation while Claude asks,
 	// and that of a subagent while the terminal asks for it.
 	watchers map[string]*tail
@@ -127,6 +129,9 @@ func New(sess *session.Session, a *agentview.Agent) agentview.Source {
 	c.free = startsFree(info.Command)
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	c.SessionChanged()
+	if live && !sess.Heard() {
+		c.wg.Go(c.watchTrust)
+	}
 	return c
 }
 
@@ -146,10 +151,13 @@ func (c *Source) SessionChanged() {
 	if info.Status != protocol.StatusRunning {
 		c.live = false
 	}
-	live, offered := c.live, c.offered()
+	live, offered, declined := c.live, c.offered(), c.declined
 	c.mu.Unlock()
 	if live && !heard {
-		return // it may still ask whether to trust the directory
+		return // it may still ask whether to trust the directory, see watchTrust
+	}
+	if !heard && info.Conversation == "" && !declined {
+		c.a.Converse("") // it ended before there was one, and the terminal may say why
 	}
 	c.converse(info.Conversation)
 	draft := live && c.sess.Unsent()

@@ -99,6 +99,7 @@ type Manager struct {
 	executable string
 	env        Environment
 	accounts   Accounts
+	files      string // see SetFiles
 	hold       time.Duration
 	// See agent.go.
 	hookURL    string
@@ -215,6 +216,7 @@ func (m *Manager) HostInfo() protocol.HostInfo {
 	}
 	info := HostInfo()
 	info.SleepAfter = &sleepAfter
+	info.Uploads = m.uploads()
 	return info
 }
 
@@ -409,8 +411,13 @@ func (m *Manager) create(p protocol.SessionCreateParams, id string, owner *proto
 		return nil, protocolError(protocol.ErrInvalidRequest, "a managed session cannot start a direct task")
 	}
 	sp := spec{cwd: filepath.Clean(p.Cwd), command: p.Command, env: p.Env, key: newID(""), statusLine: p.ClaudeStatusLine, account: p.Account}
-	run, argv, perr := m.launch(sp, p.Cols, p.Rows, p.Task, owner != nil)
+	task, pictures, giveBack, perr := m.takeFiles(id, p)
 	if perr != nil {
+		return nil, perr
+	}
+	run, argv, perr := m.launch(sp, p.Cols, p.Rows, task, pictures, owner != nil)
+	if perr != nil {
+		giveBack()
 		return nil, perr
 	}
 	sp.account = run.account
@@ -525,7 +532,7 @@ func (m *Manager) restart(s *Session, p protocol.SessionRestartParams) (*Session
 		sp.account = p.Account
 	}
 	sp.key = newID("")
-	run, argv, perr := m.launch(sp, cols, rows, nil, false)
+	run, argv, perr := m.launch(sp, cols, rows, nil, nil, false)
 	if perr != nil {
 		return nil, perr
 	}
@@ -557,8 +564,9 @@ func (m *Manager) restart(s *Session, p protocol.SessionRestartParams) (*Session
 }
 
 // launch starts a process in a new PTY. argv is the public command. A direct
-// task belongs only to this launch and is never replayed on restart.
-func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (run *process, argv []string, perr *protocol.Error) {
+// task belongs only to this launch and is never replayed on restart, and so do
+// the pictures that a Codex is given with it.
+func (m *Manager) launch(sp spec, cols, rows int, task *string, pictures []string, managed bool) (run *process, argv []string, perr *protocol.Error) {
 	m.mu.Lock()
 	hold := m.hold
 	m.mu.Unlock()
@@ -569,6 +577,9 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 	path, program, args, perr := m.find(argv, sp.cwd, task)
 	if perr != nil {
 		return nil, nil, perr
+	}
+	for _, picture := range pictures {
+		args = append(args, "--image", picture) // after the task, which it would take for one more
 	}
 
 	// Where a script is the program, only the command says whose it is.
@@ -648,6 +659,7 @@ func (m *Manager) launch(sp spec, cols, rows int, task *string, managed bool) (r
 	run = &process{
 		direct: direct,
 		hooked: hooks.url != "",
+		viewed: hooks.url != "" || server != nil,
 		home:   claudeHome(login),
 		pty:    pty,
 		output: make(chan []byte, 32),
@@ -798,6 +810,7 @@ func (r *process) wroteAt() time.Time { return begun.Add(time.Duration(r.lastRea
 type process struct {
 	direct   bool
 	hooked   bool      // it is a Claude that calls the daemon
+	viewed   bool      // its conversation can be shown once it has one
 	heard    bool      // it has said which conversation it is in, protected by Session.mu
 	home     string    // the directory of a Claude
 	question *question // protected by Session.mu
@@ -899,7 +912,7 @@ func (s *Session) begin(run *process, argv []string) {
 	s.run = run
 	s.info.Command, s.info.Account = argv, run.account
 	s.info.Question = nil
-	s.info.Readable, s.info.Agents = false, nil
+	s.info.Readable, s.info.Opening, s.info.Agents = false, run.viewed, nil
 	s.info.Conversation, s.info.Limited = s.spec.conversation, false
 	s.typing = typing{}
 	s.info.Status, s.info.ExitCode = protocol.StatusRunning, nil
@@ -1350,7 +1363,7 @@ drain:
 		s.mu.Unlock()
 		return
 	}
-	s.info.Status = protocol.StatusExited
+	s.info.Status, s.info.Opening = protocol.StatusExited, false
 	s.info.Question = nil
 	// One that sleeps still has the state it was put to sleep in.
 	if s.info.Asleep = s.dozing; !s.dozing {
@@ -1607,6 +1620,10 @@ func buildEnv(base []string, extra ...map[string]string) []string {
 	if runtime.GOOS != "windows" {
 		set("TERM", "xterm-256color")
 		set("COLORTERM", "truecolor")
+	} else if i, ok := index["TERM"]; ok && strings.EqualFold(env[i], "TERM=dumb") {
+		// The daemon has that from whoever started it, and it is not so here:
+		// Codex would ask whether to start at all.
+		env[i] = "TERM=xterm-256color"
 	}
 	for _, vars := range extra {
 		for key, value := range vars {

@@ -16,6 +16,8 @@
 }
 .sheet > .body { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; margin: 1px; border-radius: 9px 9px 0 0; }
 .body > * { flex: 1; min-width: 0; min-height: 0; }
+.under { display: flex; }
+.under > * { flex: 1; min-width: 0; min-height: 0; }
 .foot { display: flex; align-items: center; gap: 14px; flex: none; min-width: 0; height: 40px; padding: 0 8px 0 16px; border-top: 1px solid var(--seam); color: var(--dim); font-size: 13px; }
 .foot > * { flex: none; }
 .foot > .cut { flex: 0 1 auto; }
@@ -248,13 +250,22 @@ mark { border-radius: 3px; background: color-mix(in oklab, var(--wait) 30%, tran
 
 /* ---- The line of an empty task ---- */
 .quick-task { flex: none; padding: 0 12px 12px; }
-.say { display: flex; align-items: flex-start; gap: 8px; min-height: 46px; padding: 0 9px 0 12px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--edge); }
+.say { display: flex; align-items: flex-start; gap: 8px; min-height: 50px; padding: 0 9px 0 12px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--edge); }
 .say:focus-within { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text) 34%, transparent); }
-.say > span { padding: 13px 0; color: var(--dim); font: 14px/20px var(--mono); }
-.say textarea { flex: 1; min-width: 0; max-height: 40vh; padding: 13px 0; resize: none; field-sizing: content; color: var(--text); font-size: 14px; line-height: 20px; }
-.say .ib { align-self: flex-end; margin: 10px 0; }
+.say > span { padding: 13px 0; color: var(--dim); font: 15px/24px var(--mono); }
+.say textarea { flex: 1; min-width: 0; max-height: 40vh; padding: 13px 0; resize: none; field-sizing: content; color: var(--text); font-size: 16px; line-height: 24px; }
+.say .ib { align-self: flex-end; margin: 12px 0; }
+.quick-task .cli-files { margin-bottom: 8px; }
 .say-foot { display: flex; align-items: center; gap: 10px; height: 34px; margin-bottom: -8px; padding: 0 4px 0 12px; color: var(--muted); font-size: 12.5px; }
 .say-foot .chip { height: 26px; color: var(--muted); font-size: 12.5px; }
+
+/* ---- Where there is no conversation yet ---- */
+.greeting { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-width: 0; padding: 24px; text-align: center; }
+.greeting .logo { flex: none; margin-bottom: 12px; color: var(--text); }
+.greeting h1 { max-width: 100%; color: var(--text); font: 500 24px/34px var(--sans); letter-spacing: -0.02em; }
+.greeting p { max-width: 100%; color: var(--muted); font-size: 13.5px; }
+.greeting.cover { position: absolute; z-index: 2; inset: 0; background: var(--main); }
+.greeting .strip { max-width: 520px; margin-top: 12px; text-align: left; }
 
 /* ---- What waits for the user, and runs beside each other ---- */
 .questions { display: flex; align-items: center; gap: 11px; flex: none; height: 38px; margin: 0 10px 6px; padding: 0 10px; border-radius: var(--r); background: color-mix(in oklab, var(--wait) 12%, transparent); color: var(--wait); font-size: 13.5px; }

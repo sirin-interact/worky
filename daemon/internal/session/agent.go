@@ -246,6 +246,7 @@ func (s *Session) Report(r protocol.Report) { _ = s.mgr.Report(s.Key(), r) }
 func (s *Session) ShowAgent(readable bool, agents []protocol.SessionAgent) {
 	s.mu.Lock()
 	s.info.Readable, s.info.Agents = readable, agents
+	s.info.Opening = s.info.Opening && !readable
 	s.mu.Unlock()
 	s.mgr.emitUpdated(s)
 }

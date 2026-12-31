@@ -182,6 +182,38 @@ func TestModel(t *testing.T) {
 	}
 }
 
+// A version that the list does not have is taken by its name, and one that is not
+// there changes nothing.
+func TestModelVersion(t *testing.T) {
+	d := start(t)
+	c := d.open(d.launch(nil))
+	c.send("hello")
+	c.idle()
+	set := func(name string) *protocol.Error { return c.a.SetModel(context.Background(), name, "") }
+	if perr := set("claude-sonnet-5-6"); perr != nil {
+		t.Fatal(perr)
+	}
+	c.model("claude-sonnet-5-6", "high")
+	if _, err := os.Stat(filepath.Join(d.home, claudetest.ModelFile)); err == nil {
+		t.Error("one from the list is the default now")
+	}
+	if perr := set("claude-opus-5-5"); perr != nil {
+		t.Fatal(perr)
+	}
+	c.model("claude-opus-5-5", "")
+	if perr := set("claude-opus-3-9"); perr == nil || perr.Code != protocol.ErrNotFound {
+		t.Errorf("a version that is not there: %v", perr)
+	}
+	c.model("claude-opus-5-5", "")
+	c.send("again")
+	c.says("text done You said:|again")
+	c.model("claude-opus-5-5", "high")
+	if perr := set("claude-opus-5-6"); perr != nil {
+		t.Fatal(perr)
+	}
+	c.model("claude-opus-5-6", "high")
+}
+
 // A question that Claude has about it is its user's to answer.
 // A mode that one model has not can be there with another one.
 func TestModelHasModes(t *testing.T) {

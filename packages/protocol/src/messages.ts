@@ -100,6 +100,9 @@ export interface Session {
   limited?: boolean;
   /** `agent.open` can show the conversation of the agent. */
   readable?: boolean;
+  /** It will be able to, once the agent has started. Until then only the terminal
+   * shows what the agent may ask. */
+  opening?: boolean;
   /** The subagents that run now. */
   agents?: SessionAgent[];
   /** The daemon ended the agent because it had nothing to do. The session is
@@ -353,6 +356,9 @@ export interface SessionCreateParams {
   command?: string[];
   /** Only with a hello.taskAgents launcher. task.options.v1 accepts the built-in launch options. */
   task?: string;
+  /** Files that go along with `task`, which can be empty then. They are in
+   * `HostInfo.uploads`, and are moved to the session. With `task.files.v1`. */
+  files?: string[];
   env?: Record<string, string>;
   name?: string;
   /** Id of the account to use. Omit for the one set for `cwd`. */
@@ -425,6 +431,8 @@ export interface HostInfo {
   taskAgents?: string[];
   /** Minutes an agent rests before it is put to sleep, or 0 for never. */
   sleepAfter?: number;
+  /** The directory for files that go along with the task of a new session. */
+  uploads?: string;
 }
 
 export interface Repository {

@@ -15,14 +15,14 @@ import { Guard } from "../lib/agentKeys.ts";
 import { isGap, isRunning } from "../lib/agentRows.ts";
 import { commandWords, span, tokens } from "../lib/agentWords.ts";
 import {
-  answerAsk, commandsOf, dockOf, draftOf, foldsOf, forgetAsked, interrupt, isUnfolded, outgoingOf, saidFrom, sendMessage, setDock, setDraft, setMode, setModel, showTerminal, takeBack, unfoldAll, upload,
+  answerAsk, commandsOf, dockOf, draftOf, filesIn, foldsOf, forgetAsked, interrupt, isRecalled, isUnfolded, outgoingOf, recall, saidFrom, sendMessage, setDock, setDraft, setMode, setModel, showTerminal, takeBack, unfoldAll, upload,
   type Attached,
 } from "../lib/agentView.ts";
 import { terminals } from "../lib/docViews.ts";
 import { docKey, reveal } from "../lib/docs.ts";
 import { many, t } from "../lib/i18n.ts";
 import { baseName, dirName, isWithin, relative } from "../lib/paths.ts";
-import { clientOf, dialog, fileTabs, frontTab, markSeen, openFile, report, say, type Workspace } from "../lib/store.ts";
+import { clientOf, dialog, fileTabs, frontTab, markSeen, openFile, report, say, supports, type Workspace } from "../lib/store.ts";
 import { canShowFolder, changeMode, showFolder } from "../lib/ui.ts";
 import { classes } from "../lib/util.ts";
 import { viewerOf } from "../lib/viewers.ts";
@@ -34,6 +34,7 @@ import { FilesContext, type Files } from "./AgentFiles.tsx";
 import { AgentFlow, type FlowControl } from "./AgentFlow.tsx";
 import { ContextButton } from "./AgentContext.tsx";
 import { ModeButton, ModelButton } from "./AgentLine.tsx";
+import { Greeting } from "./Greeting.tsx";
 import { Ring, StageContext, useNow, type Stage } from "./AgentRows.tsx";
 import { FileMark, Icon } from "./Icons.tsx";
 
@@ -104,6 +105,9 @@ export function AgentView({ ws, session, children }: { ws: Workspace; session: S
     terminals.get(id)?.focus();
   };
   if (failed) return null;
+  // Nothing was said yet, and nothing is on its way or asked.
+  const status = feed.status.value;
+  const fresh = session.status === "running" && feed.state.value === "open" && !feed.items.value.length && !!status && !status.now && !status.asks.length && !status.queue.length && !outgoingOf(id).length;
   return (
     <FilesContext.Provider value={files}><StageContext.Provider value={stage}>
       <div class="cli" ref={root} onKeyDown={(e) => {
@@ -118,6 +122,7 @@ export function AgentView({ ws, session, children }: { ws: Workspace; session: S
         {task?.type === "agent" ? <Helper key={task.id} ws={ws} stage={stage} agentId={task.id} label={[task.name, task.title].join(", ")} flow={flow} onType={focus} />
           : task ? <WholeOutput key={task.id} task={task} />
           : <AgentFlow stage={stage} label={t("Conversation", "대화")} control={flow} onType={focus} />}
+        {!task && fresh && <div class="cli-fresh"><Greeting /></div>}
         {children}
         {feed.status.value && <Bottom ws={ws} session={session} feed={feed} status={feed.status.value} flow={flow} root={root} setOver={setOver} />}
         {over && <div class="cli-drop" aria-hidden="true"><Icon name="paperclip" size={18} />{t("Attach", "첨부")}</div>}
@@ -151,15 +156,36 @@ function Work({ now, all }: { now: AgentNow; all: boolean }) {
     <span class="d num">{[span(Math.max(0, time)), used && t(`${used} tokens`, `${used} 토큰`)].filter(Boolean).join(" · ")}</span></div>;
 }
 
-function Waiting({ ws, session, status }: { ws: Workspace; session: Session; status: AgentStatus }) {
-  const known = new Set(status.queue.map((message) => message.id));
-  const next = status.queue.find((message) => !message.fixed)?.id;
-  return <>
-    {status.queue.map((message) => ({ ...message, text: saidOf(message.text, session.id).text })).map((message) => <div class="cli-queue" key={message.id}><span class="mono" aria-hidden="true">&gt;</span><span class="cut grow" title={message.text}>{message.text}{!!message.files && ` (${many(message.files, "file", "files", "파일 #개")})`}</span>
-      <span>{message.fixed ? t("Read soon", "곧 읽음") : message.id === next ? t("Next", "다음 차례") : t("Waiting", "대기 중")}</span>
-      {!message.fixed && <button type="button" class="ib s" aria-label={t("Don't send", "보내지 않기")} title={t("Don't send", "보내지 않기")} onClick={() => { void takeBack(ws.hostId, session.id, message.id); terminals.get(session.id)?.focus(); }}><Icon name="x" size={13} /></button>}</div>)}
-    {outgoingOf(session.id).filter((message) => !known.has(message.id)).map((message) => <div class="cli-queue" key={message.id}><span class="mono" aria-hidden="true">&gt;</span><span class="cut grow">{message.text}</span><span role="status">{t("Sending", "보내는 중")}</span></div>)}
-  </>;
+interface WaitingProps {
+  sessionId: string;
+  status: AgentStatus;
+  /** Has the agent read one while it still works. Not every agent can. */
+  onNow?: (id: string) => void;
+  onEdit: (id: string) => void;
+  onDrop: (id: string) => void;
+}
+
+/** What the agent gets once it is through with what it does. */
+function Waiting({ sessionId, status, onNow, onEdit, onDrop }: WaitingProps) {
+  const queue = status.queue.filter((message) => !isRecalled(message.id));
+  const known = new Set(queue.map((message) => message.id));
+  const sending = outgoingOf(sessionId).filter((message) => !known.has(message.id));
+  const next = queue.find((message) => !message.fixed)?.id;
+  if (!queue.length && !sending.length) return null;
+  return <section class="cli-waiting scroll" aria-label={t("Messages that wait", "대기 중인 메시지")}>
+    {queue.map((message) => {
+      const text = saidOf(message.text, sessionId).text;
+      const when = message.fixed ? t("Read soon", "곧 읽습니다") : message.id === next ? t("Sent when this is done", "지금 작업이 끝나면 보냅니다") : t("Sent after the one before", "앞 메시지 다음에 보냅니다");
+      return <div class="cli-queue" key={message.id}>
+        <div class="grow"><p title={text}>{text}</p><span class="d">{[when, !!message.files && many(message.files, "file", "files", "파일 #개")].filter(Boolean).join(" · ")}</span></div>
+        {!message.fixed && <>
+          {onNow && <button type="button" class="btn s" title={t("The agent reads it in the middle of its work", "작업을 멈추지 않고 중간에 바로 읽게 합니다")} onClick={() => onNow(message.id)}><Icon name="arrow-up" size={14} />{t("Send now", "바로 보내기")}</button>}
+          <button type="button" class="ib s" aria-label={t("Edit", "고치기")} title={t("Edit it in the input", "입력창에서 고치기")} onClick={() => onEdit(message.id)}><Icon name="pencil" size={14} /></button>
+          <button type="button" class="ib s" aria-label={t("Don't send", "보내지 않기")} title={t("Don't send", "보내지 않기")} onClick={() => onDrop(message.id)}><Icon name="x" size={14} /></button></>}
+      </div>;
+    })}
+    {sending.map((message) => <div class="cli-queue" key={message.id}><div class="grow"><p title={message.text}>{message.text}</p><span class="d" role="status">{t("Sending…", "보내는 중…")}</span></div></div>)}
+  </section>;
 }
 
 interface BottomProps {
@@ -307,6 +333,12 @@ function Bottom({ ws, session, feed, status, flow, root, setOver }: BottomProps)
       else report(error);
     }
   };
+  /** Takes one that waits out of the queue, and has it read right away. */
+  const hurry = async (message: string) => {
+    field.current?.focus({ preventScroll: true });
+    const back = await recall(hostId, id, message);
+    if (back) await deliver(back.text, back.files, { now: true });
+  };
   /* What the agent is set to */
   const [waits, setWaits] = useState(false);
   const change = async (call: Promise<unknown>, missing: string) => {
@@ -380,12 +412,6 @@ function Bottom({ ws, session, feed, status, flow, root, setOver }: BottomProps)
   const picker = useRef<HTMLInputElement>(null);
   const canAttach = can.has("send_files") && !!feed.files;
 
-  /** What was dropped or pasted. A folder would come as an empty file. */
-  const filesIn = (from: DataTransfer | null): File[] => {
-    const folders = [...from?.items ?? []].filter((item) => item.kind === "file").map((item) => !!item.webkitGetAsEntry?.()?.isDirectory);
-    if (folders.includes(true)) say(t("Folders can't be attached.", "폴더는 첨부할 수 없습니다."));
-    return [...from?.files ?? []].filter((_, i) => !folders[i]);
-  };
   const onPaste = (event: ClipboardEvent) => {
     const at = event.target as Element;
     // Elsewhere in the window others take it. Where nothing has the focus, it is for what is in front.
@@ -478,7 +504,8 @@ function Bottom({ ws, session, feed, status, flow, root, setOver }: BottomProps)
       {session.status === "running" && host.ready && !can.has("send") && !ask && !status.now && <NotYet name={agentOf(session).name} toTerminal={toTerminal} />}
       {status.now && !blocks && <Work now={status.now} all={all} />}
       {dock && (!blocks || !dock.whole) && <DockList host={host} sessionId={id} tasks={tasks} dock={dock} set={(next) => setDock(id, next)} onLeave={() => field.current?.focus()} />}
-      {!blocks && <Waiting ws={ws} session={session} status={status} />}
+      {!blocks && <Waiting sessionId={id} status={status} onNow={status.now && can.has("send_now") && host.ready ? (message) => void hurry(message) : undefined}
+        onEdit={(message) => { void takeBack(hostId, id, message); field.current?.focus(); }} onDrop={(message) => { void recall(hostId, id, message); field.current?.focus(); }} />}
       {stuck && <div class="strip in-sheet" role="alert"><span class="grow">{stuck === "conflict" || stuck === "held" ? t("The terminal has text that was not sent", "터미널에 보내지 않은 글이 있습니다") : t("The terminal waits for something", "터미널이 입력을 기다리고 있습니다")}</span>
         <button type="button" class="btn quiet s" onClick={() => { setStuck(null); toTerminal(); }}>{t("Show the terminal", "터미널로 보기")}</button>
         {stuck === "conflict" && <button type="button" class="btn s" onClick={() => send({ clear: true })}>{t("Clear it and send", "지우고 보내기")}</button>}</div>}
@@ -506,7 +533,7 @@ function Bottom({ ws, session, feed, status, flow, root, setOver }: BottomProps)
         <span class="grow" />
         <SessionAccount ws={ws} session={session} />
         <ContextButton hostId={hostId} id={id} status={status} live={() => feed.status.value} commands={new Set(commands.map((command) => command.name))} send={(command) => { flow.current?.toEnd(); void change(sendMessage(hostId, id, command, []), t("This command is not available here.", "여기서는 쓸 수 없는 명령입니다.")); }} />
-        <ModelButton agent={kind} status={status} waits={waits} told={host.info ?? {}} set={(model, effort) => void change(setModel(hostId, id, model, effort), t("This model is not available here.", "여기서는 쓸 수 없는 모델입니다."))} />
+        <ModelButton agent={kind} status={status} waits={waits} told={host.info ?? {}} versions={supports(host, "agent.modelVersions")} set={(model, effort) => void change(setModel(hostId, id, model, effort), t("This model is not available here.", "여기서는 쓸 수 없는 모델입니다."))} />
       </div>
     </div>
   );

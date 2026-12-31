@@ -75,6 +75,16 @@ export function FileMark({ path, size = 15 }: { path: string; size?: number }) {
   return <Icon name={name} size={size} color={`var(--${color})`} />;
 }
 
+/** The mark of Worky's logo, in the colours of the text around it. */
+export function Logo({ width }: { width: number }) {
+  return (
+    <svg class="logo" width={width} height={Math.round(width * 0.65)} viewBox="-2 -6 124 82" aria-hidden="true">
+      <path d={FACE} fill="currentColor" />
+      <g fill="var(--main)"><circle cx="44" cy="34" r="5" /><circle cx="76" cy="34" r="5" /></g>
+    </svg>
+  );
+}
+
 const EYES: Partial<Record<Status, string>> = { run: "M40 26l10 9-10 9M66 44h16", done: "M35 38q8-15 16 0M69 38q8-15 16 0", idle: "M36 35h14M70 35h14" };
 
 /** Worky's face. In the app it has its place on the home screen, and only there. */

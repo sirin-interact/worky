@@ -1003,25 +1003,26 @@ async function startParallel(ws: Workspace, command: string[], request: string, 
 /** Only launches made from the agent picker can enable CLI integrations.
  * Manual commands, shell sessions and existing --settings are left intact. */
 export function startLauncher(
-  ws: Workspace, id: string, target: Pane | "dock" = "main", command = agentCommand(ws.host, id, optionsFor(ws.host, id)), task?: string, account?: string, split = true,
+  ws: Workspace, id: string, target: Pane | "dock" = "main", command = agentCommand(ws.host, id, optionsFor(ws.host, id)), task?: string, account?: string, split = true, files: string[] = [],
 ) {
-  if (task && !canRequest(ws.host, id, command,!!overrides(ws.hostId)[id])) {
+  if ((task || files.length) && !canRequest(ws.host, id, command, !!overrides(ws.hostId)[id])) {
     report(new Error(t("This launcher cannot start a request.", "이 실행 설정으로 요청을 보낼 수 없습니다.")));
     return Promise.resolve(false);
   }
   const statusLine = id === "claude" && showsUsage(ws.hostId, "claude") &&
     !!ws.host.info?.claudeStatusLine && canIntegrateClaude(command);
-  // A plan has no account of its own: its workers get the project's.
-  const edits = task && !account && split ? parallelEdits(ws.host, task) : undefined;
+  // A plan has no account of its own: its workers get the project's. Files are for one session.
+  const edits = task && !account && split && !files.length ? parallelEdits(ws.host, task) : undefined;
   if (edits && command && task) return startParallel(ws, command, task, edits, statusLine);
-  return startSession(ws, command, target, statusLine, task, account);
+  return startSession(ws, command, target, statusLine, task, account, files);
 }
 
-export async function startSession(ws: Workspace, command?: string[], target: Pane | "dock" = "main", statusLine = false, task?: string, account?: string): Promise<boolean> {
+export async function startSession(ws: Workspace, command?: string[], target: Pane | "dock" = "main", statusLine = false, task?: string, account?: string, files: string[] = []): Promise<boolean> {
   try {
     const start = performance.now();
     const result = await clientOf(ws.hostId).request("session.create", {
-      ...(task ? { task } : {}),
+      ...(task || files.length ? { task: task ?? "" } : {}),
+      ...(files.length ? { files } : {}),
       cwd: ws.path,
       cols: 100,
       rows: 30,
